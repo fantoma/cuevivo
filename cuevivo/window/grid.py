@@ -300,6 +300,9 @@ class GridMixin:
         for k, why in (("Space", "GO"), ("Esc", tr("STOP / esci")), ("Return", "modifica"), ("Enter", "modifica"),
                        ("Del", "elimina"), ("Backspace", "elimina"), ("Tab", "navigazione")):
             out.setdefault(k, why)
+        from ..ui_inputs import presenter_keys
+        for k in presenter_keys():                     # mappatura Presenter (Periferiche › Tastiera, presenter e mouse)
+            out.setdefault(k, tr("telecomando presenter"))
         return out
 
     def _used_keys(self, exclude=None):

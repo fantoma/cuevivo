@@ -1565,6 +1565,26 @@ duplicate · Del delete · Ctrl+↑/↓ move · Ctrl+G geometry · Ctrl+S save �
 Ctrl+H history · Ctrl+Alt+V show versions. Files and folders can be dragged from the file manager into the list and
 cues can be reordered with the mouse.
 
+### Presenter remote and mouse
+
+**Keys STD / PRES** in the top bar, next to “GO on”: switches at once between the standard keys and the
+*Presenter* mapping, so the right mouse button is GO only when you need it. More options in
+**Devices › Keyboard, presenter and mouse…** (settings of this computer, not of the show):
+
+- **Key mapping**: *Standard* (the keys above) or *Presenter*, for presentation remotes (Logitech, Kensington and
+  the like are seen as keyboards). With *Presenter* also: **Next (PgDown) = GO**, **Back (PgUp) = previous cue** in
+  standby, **F5 / Shift+F5 = opens / closes the output full screen**; Esc stays Stop all. Optionally also the
+  **→ / ←** arrows (some remotes send these; then the arrows no longer move selection and cursors). The remote keys
+  work even when the cursor is in a numeric field of the inspector, not in text fields, and not in dialog windows;
+  holding a key down does not repeat the GO. Cue keyboard shortcuts on these keys are ignored (with a warning).
+- **Right mouse button = GO** in *Presenter* (on by default, can be switched off): a right click anywhere in the
+  control windows starts GO; **Ctrl + right click** opens the usual menus.
+- **Mouse side buttons**: Forward = GO, Back = previous cue (the right button keeps its menus).
+- **Double GO guard**: a GO from keyboard, remote or mouse arriving within this time of the previous one is ignored
+  (radio remotes sometimes repeat the key; 300 ms is a good value). MIDI, OSC and the web interface are not affected.
+
+As with the keyboard, the remote works when Cuevivo is the active window.
+
 Small screens (e.g. 1366×768 laptops): on screens narrower than 1500 pixels the Pause / Resume / STOP buttons show
 only their symbol (full name in the tooltip), the clock is hidden and the cue preset bar next to the inspector tabs
 becomes a list plus a “Preset ▾” menu with all its commands; in the Video / Image tab of the inspector the

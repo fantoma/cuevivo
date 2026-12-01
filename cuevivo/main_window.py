@@ -282,6 +282,10 @@ class MainWindow(HardwareMixin, ClusterMixin, PlaybackMixin, EditingMixin, Group
         self.go_target = GoTarget()
         self.go_target.changed.connect(self._go_target_changed)
         bar.addWidget(self.go_target, 0, Qt.AlignVCenter)
+        from .ui_inputs import KeysMode
+        self.keys_mode = KeysMode()                   # tasti STD / PRES (telecomando presenter, tasto destro = GO)
+        self.keys_mode.changed.connect(self.set_keys_mode)
+        bar.addWidget(self.keys_mode, 0, Qt.AlignVCenter)
         bar.addSpacing(6)
         sb = QVBoxLayout()
         from .ui_elide import ElidedLabel
@@ -747,6 +751,8 @@ class MainWindow(HardwareMixin, ClusterMixin, PlaybackMixin, EditingMixin, Group
         m.addSeparator()
         add(m, tr("Regie video…"), self.switchers_dialog)
         add(m, tr("Pannello regie video"), self.toggle_switcher_panel, "F11")
+        m.addSeparator()
+        add(m, tr("Tastiera, presenter e mouse…"), self.inputs_dialog)
 
         from . import i18n
         lm = mb.addMenu(tr("&Lingue") + ("" if i18n.language() == "en" else " / Languages"))
@@ -802,11 +808,74 @@ class MainWindow(HardwareMixin, ClusterMixin, PlaybackMixin, EditingMixin, Group
     def _build_shortcuts(self, widget=None):
         """Scorciatoie di regia, installate sia sulla finestra principale che sull'uscita."""
         widget = widget or self
-        for key, fn in (("Space", self.go), ("Escape", self.stop_all), ("F7", self.pause_all),
-                        ("F8", self.resume_all)):
+        for key, fn in (("Space", lambda: self.input_action("go", "keyboard")), ("Escape", self.stop_all),
+                        ("F7", self.pause_all), ("F8", self.resume_all)):
             sc = QShortcut(QKeySequence(key), widget)
             sc.setContext(Qt.WindowShortcut)
             sc.activated.connect(fn)
+        if getattr(self, "input_filter", None) is None:
+            # tasti del telecomando presenter e tasti laterali del mouse (Periferiche › Tastiera, presenter e mouse)
+            from .ui_inputs import InputFilter
+            self.input_filter = InputFilter(self)        # si mette sull'applicazione solo se serve
+
+    def control_windows(self):
+        """Finestre di regia: principale, uscita, pannelli staccati, cue attive in finestra separata."""
+        from PySide6.QtWidgets import QDockWidget
+        wins = [self]
+        for x in [getattr(self, "output", None), getattr(self, "active_window", None)] + \
+                self.findChildren(QDockWidget):
+            try:
+                if x is not None:
+                    wins.append(x.window())
+            except RuntimeError:
+                pass
+        return wins
+
+    def input_action(self, act, source="keyboard"):
+        """GO / cue precedente / schermo intero da tastiera, telecomando presenter o mouse. Il GO rispetta il
+        blocco del doppio GO (Periferiche › Tastiera, presenter e mouse)."""
+        import time
+        if act == "go":
+            guard = (getattr(self, "input_filter", None) and self.input_filter.p.get("guard_ms")) or 0
+            now = time.monotonic()
+            last = getattr(self, "_last_input_go", None)
+            if guard and last is not None and (now - last) * 1000.0 < guard:
+                self.status(tr("GO ignorato: doppio GO entro {0} ms", guard))
+                return False
+            self._last_input_go = now
+            self.go()
+            return True
+        if act == "prev":
+            self.ctrl.step_playhead(-1)
+            self._update_standby()
+            return True
+        if act == "fullscreen":
+            out = getattr(self, "output", None)
+            self._output_request("close" if (out is not None and out.isVisible() and out.isFullScreen())
+                                 else "open")
+            return True
+        return False
+
+    def inputs_dialog(self):
+        from .ui_inputs import InputsDialog, save_prefs
+        d = InputsDialog(self)
+        if d.exec():
+            save_prefs(d.result_prefs())
+            self._inputs_changed()
+
+    def set_keys_mode(self, mode):
+        """Pulsanti STD / PRES della barra in alto."""
+        from .ui_inputs import set_mode
+        set_mode(mode)
+        self._inputs_changed()
+        self.status(tr("Tasti: presenter (PagGiù / tasto destro = GO, Ctrl + tasto destro = menu)")
+                    if mode == "presenter" else tr("Tasti: standard"))
+
+    def _inputs_changed(self):
+        self.input_filter.reload()
+        self.keys_mode.set_value(self.input_filter.p["mode"])
+        self._rebuild_hotkeys(force=True)            # tasti del presenter: tolti alle scorciatoie delle cue
+        self._confirm_hotkey_conflicts()
 
     # =========================================================== impostazioni
     def _apply_settings(self, first=False, old=None):

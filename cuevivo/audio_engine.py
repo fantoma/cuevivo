@@ -840,6 +840,8 @@ class AudioEngine:
         idx = np.empty(frames, np.int64)
         idx2 = None                      # crossfade del loop: posizione all'inizio del loop e peso (0→1)
         filled = 0
+        gen = v.seek_gen                 # un salto (seek) arrivato durante questo blocco vince sul blocco
+        ended = False
         p = v.pos
         while filled < frames:
             looping = v.loop and v.loops_left != 0
@@ -873,12 +875,16 @@ class AudioEngine:
                     p = v.ls
                     v.wraps += 1
                     continue
-                v.done = True
+                ended = True
                 break
             idx[filled:filled + take] = np.arange(p, p + take)
             p += take
             filled += take
+        if v.seek_gen != gen:
+            return                       # la voce è stata spostata nel frattempo: questo blocco si scarta
         v.pos = p
+        if ended:
+            v.done = True
         if filled == 0:
             return
         idx = idx[:filled]
@@ -998,6 +1004,7 @@ class Voice:
         self.stop_after_loop = False   # finite le ripetizioni la voce si ferma a fine loop (non va fino a OUT)
         self.loops_left = (loop_count - 1) if loop_count and loop_count > 0 else -1
         self.pos = s
+        self.seek_gen = 0               # cresce a ogni salto: il mixer scarta il blocco calcolato da prima
         self.played = 0
         self.wraps = 0
         self.curve = curve  # (tempi, dB) o None
@@ -1080,6 +1087,7 @@ class Voice:
         """Porta la voce a «t» secondi dall'avvio (loop compresi), come se suonasse da allora: fade d'ingresso
         già finito. Serve per allinearsi a un'altra istanza (ridondanza)."""
         n = max(0, int(t * SR))
+        self.seek_gen += 1                                # il blocco in corso nel mixer non lo sovrascrive
         xf, pre = self.loop_xfade() if self.loop else (0, False)
         back = 0 if pre else xf                           # dove riparte ogni giro: ls (o ls + xf)
         first = self.le - self.start if self.loop else self.end - self.start

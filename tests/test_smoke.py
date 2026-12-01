@@ -4655,8 +4655,11 @@ def t_text_srt(w):
     ti = w.ctrl.instances[sc.id]
     assert wait_until(lambda: ti._srt_text == "One", 8), ti._srt_text
     assert wait_until(lambda: ti._srt_text == "Two", 8), ti._srt_text
+    w.ctrl.pause_cue(v.id, True)                 # fermo dentro il sottotitolo 2: niente gara con le macchine lente
+    run(0.1)
     w._osc_message("/text/lang", ["ita"])
-    assert wait_until(lambda: ti._srt_text == "Due", 2), ti._srt_text
+    assert wait_until(lambda: ti._srt_text == "Due", 3), (ti._srt_text, w.ctrl.instances[v.id].position())
+    w.ctrl.pause_cue(v.id, False)
     assert ti.status_text().startswith("SRT it")
     w.ctrl.stop_cue(v.id, 0.0)
     assert wait_until(lambda: ti.done, 3), "la cue SRT non finisce con il video"
@@ -5272,6 +5275,22 @@ def t_marker_pause(w):
     from PySide6.QtCore import Qt
     from cuevivo.i18n import tr
     from cuevivo.markers import due_markers
+    # salto arrivato mentre il mixer calcola il blocco della voce: il salto vince (prima il blocco lo annullava)
+    import numpy as _np
+    from cuevivo.audio_engine import SR as _SR, Voice as _Voice
+    vv = _Voice(_np.zeros((_SR * 20, 2), _np.float32), 0.0, 0.0, False, 0.0, 0.0, 0, 1.0, None, 0.0, 0.0)
+    vv.seek(12.0)
+    _oe = vv.out_end
+    hit = []
+
+    def _out_end():
+        if not hit:
+            hit.append(1)
+            vv.seek(1.0)                         # «Ricomincia da qui» dal thread della regia, a metà blocco
+        return _oe()
+    vv.out_end = _out_end
+    w.ctrl.audio._mix_voice(vv, _np.zeros((512, 2), _np.float32), 512, 2)
+    assert hit and abs(vv.position() - 1.0) < 0.01 and not vv.done, vv.position()
     its = [(1.0, 0, {"name": "A"}), (2.0, 0, {"name": "B"}), (5.0, 0, {"name": "C"})]
     assert due_markers(its, 5.0005, 5.0) == []                     # appena indietro: nessun marker
     assert [m["name"] for m, _d in due_markers(its, 6.0, 1.5)] == ["A"]    # giro del loop: sì
@@ -5673,6 +5692,143 @@ def t_crop_snap(w):
     ov.grab()                                                  # disegna le guide senza errori
     cp.snap.setChecked(False)
     assert ov.snap_fn() == 0 and not cp.snap_div.isEnabled()
+
+
+def t_inputs_presenter(w):
+    """Periferiche › Tastiera, presenter e mouse: mappatura standard / presenter (PagGiù = GO anche da un campo
+    numerico, non da un campo di testo; PagSu = cue precedente; F5 = schermo intero; ripetizione ignorata),
+    tasti laterali del mouse, blocco del doppio GO, scorciatoie delle cue sui tasti del presenter ignorate."""
+    from PySide6.QtCore import QEvent, QPointF, Qt
+    from PySide6.QtGui import QKeyEvent, QMouseEvent
+    from PySide6.QtWidgets import QAbstractSpinBox, QLineEdit
+    from cuevivo import ui_inputs
+
+    def press(wd, key):
+        """Tasto mandato al widget (come fa il sistema al widget col fuoco), senza dipendere dalla finestra attiva."""
+        for typ in (QEvent.ShortcutOverride, QEvent.KeyPress, QEvent.KeyRelease):
+            app.sendEvent(wd, QKeyEvent(typ, key, Qt.NoModifier))
+    sh = Show()
+    sh.settings["output_fullscreen"] = False
+    cues = [Cue("wait", number=str(i + 1), name=f"W{i + 1}", duration=30.0) for i in range(4)]
+    cues[3].hotkey = "F5"
+    sh.cues[:] = cues
+    w._set_show(sh)
+    run(0.2)
+    try:
+        ui_inputs.save_prefs({"mode": "standard", "arrows": False, "mouse_side": False, "guard_ms": 0})
+        w.input_filter.reload()
+        w.ctrl.set_playhead(0)
+        w.table.setFocus()
+        run(0.1)
+        press(w.table, Qt.Key_PageDown)
+        run(0.1)
+        assert cues[0].id not in w.ctrl.instances                  # standard: PagGiù non è GO
+        assert "PgDown" not in w._reserved_keys()
+        assert not w.input_filter._installed                        # standard: nessun filtro sugli eventi
+        # presenter
+        ui_inputs.save_prefs({"mode": "presenter", "arrows": False, "mouse_side": True, "guard_ms": 0})
+        w.input_filter.reload()
+        assert w._reserved_keys().get("F5") and w._reserved_keys().get("PgDown")
+        w.ctrl.set_playhead(0)
+        press(w.table, Qt.Key_PageDown)
+        run(0.1)
+        assert cues[0].id in w.ctrl.instances and w.ctrl.playhead == 1, w.ctrl.playhead
+        # dal campo numerico dell'ispettore: GO lo stesso
+        w._select_row(0)
+        run(0.2)
+        spin = next(x for x in w.inspector.findChildren(QAbstractSpinBox) if x.isVisible())
+        w.ctrl.set_playhead(1)                                      # (la selezione sposta lo standby)
+        spin.setFocus()
+        run(0.05)
+        v0 = spin.value()
+        press(spin, Qt.Key_PageDown)
+        run(0.1)
+        assert cues[1].id in w.ctrl.instances and w.ctrl.playhead == 2, w.ctrl.playhead
+        assert spin.value() == v0                                   # il campo non è cambiato
+        # da un campo di testo: il tasto resta al campo
+        w.inspector.tabs.setCurrentIndex(0)                         # Base (nome della cue)
+        run(0.1)
+        ed = next(x for x in w.inspector.findChildren(QLineEdit) if x.isVisible() and not x.isReadOnly()
+                  and not isinstance(x.parent(), QAbstractSpinBox))
+        ed.setFocus()
+        run(0.05)
+        press(ed, Qt.Key_PageDown)
+        run(0.1)
+        assert cues[2].id not in w.ctrl.instances and w.ctrl.playhead == 2
+        # ripetizione automatica del tasto: ignorata
+        w.table.setFocus()
+        app.sendEvent(w.table, QKeyEvent(QEvent.KeyPress, Qt.Key_PageDown, Qt.NoModifier, "", True))
+        run(0.1)
+        assert cues[2].id not in w.ctrl.instances
+        # Indietro: cue precedente in standby
+        w.ctrl.set_playhead(2)                                      # (il fuoco sulla lista sposta lo standby)
+        press(w.table, Qt.Key_PageUp)
+        run(0.1)
+        assert w.ctrl.playhead == 1, w.ctrl.playhead
+        # F5: schermo intero dell'uscita (con un solo schermo resta in finestra); la scorciatoia della cue è ignorata
+        press(w.table, Qt.Key_F5)
+        run(0.3)
+        assert w.output is not None and w.output.isVisible() and cues[3].id not in w.ctrl.instances
+        # tasti laterali del mouse
+        w.ctrl.set_playhead(2)
+        vp = w.table.viewport()
+        for kind in (QEvent.MouseButtonPress, QEvent.MouseButtonRelease):
+            app.sendEvent(vp, QMouseEvent(kind, QPointF(5, 5), QPointF(vp.mapToGlobal(QPointF(5, 5).toPoint())),
+                                          Qt.ForwardButton, Qt.ForwardButton if kind == QEvent.MouseButtonPress
+                                          else Qt.NoButton, Qt.NoModifier))
+        run(0.1)
+        assert cues[2].id in w.ctrl.instances, w.ctrl.playhead
+        # pulsanti STD / PRES nella barra in alto; in PRES il tasto destro del mouse è GO (Ctrl + destro = menu)
+        from PySide6.QtGui import QContextMenuEvent
+
+        def right(mods=Qt.NoModifier):
+            p0 = QPointF(5, 5)
+            gp = QPointF(vp.mapToGlobal(p0.toPoint()))
+            app.sendEvent(vp, QMouseEvent(QEvent.MouseButtonPress, p0, gp, Qt.RightButton, Qt.RightButton, mods))
+            app.sendEvent(vp, QMouseEvent(QEvent.MouseButtonRelease, p0, gp, Qt.RightButton, Qt.NoButton, mods))
+            # il menu del tasto destro: il filtro lo blocca (True) o lo lascia aprire (False); non lo si apre davvero
+            ev = QContextMenuEvent(QContextMenuEvent.Mouse, p0.toPoint(), gp.toPoint(), mods)
+            return w.input_filter._installed and w.input_filter.eventFilter(vp, ev)
+        w.ctrl.stop_all(0)
+        run(0.2)
+        w.keys_mode.btns["standard"].click()
+        assert ui_inputs.prefs()["mode"] == "standard" and w.keys_mode.value() == "standard"
+        w.ctrl.set_playhead(0)
+        assert not right()                                          # standard: il menu si apre
+        run(0.1)
+        assert cues[0].id not in w.ctrl.instances                  # standard: il destro non è GO
+        w.keys_mode.btns["presenter"].click()
+        assert ui_inputs.prefs()["mode"] == "presenter" and w.input_filter.right_go
+        w.ctrl.set_playhead(0)
+        assert right()                                              # presenter: niente menu
+        run(0.1)
+        assert cues[0].id in w.ctrl.instances and w.ctrl.playhead == 1, w.ctrl.playhead
+        assert not right(Qt.ControlModifier)                        # Ctrl + destro: menu, niente GO
+        run(0.1)
+        assert cues[1].id not in w.ctrl.instances and w.ctrl.playhead == 1
+        # blocco del doppio GO
+        ui_inputs.save_prefs({"mode": "presenter", "arrows": False, "mouse_side": False, "guard_ms": 400})
+        w.input_filter.reload()
+        w.ctrl.set_playhead(3)
+        w._last_input_go = None
+        assert w.input_action("go") is True
+        assert w.input_action("go") is False                       # subito dopo: ignorato
+        run(0.5)
+        assert w.input_action("go") is not False
+        # finestra delle impostazioni
+        d = ui_inputs.InputsDialog(w)
+        assert d.pres.isChecked() and d.guard.value() == 400 and d.arrows.isEnabled()
+        d.std.setChecked(True)
+        assert not d.arrows.isEnabled() and not d.right.isEnabled() and d.result_prefs()["mode"] == "standard"
+        d.close()
+    finally:
+        ui_inputs.save_prefs({"mode": "standard", "arrows": False, "mouse_side": False, "guard_ms": 0})
+        w.input_filter.reload()
+        w.keys_mode.set_value("standard")
+        w.ctrl.stop_all(0)
+        run(0.2)
+        if w.output is not None:
+            w.output.hide()
 
 
 def make_pdf(name, n=4):
@@ -6650,6 +6806,7 @@ if __name__ == "__main__":
     check("Pacchetto «cuevivo»: i plugin con «import cuestage» funzionano ancora", t_legacy_package_name)
     check("Prospettiva della cue: segue la dimensione (non sembra ruotare), show precedenti convertiti", t_warp_follows_scale)
     check("Crop · uscita: Snap 1/2…1/8, guide e maniglie agganciate alle intersezioni", lambda: t_crop_snap(w))
+    check("Tastiera, presenter e mouse: PagGiù/PagSu/F5, tasti laterali, doppio GO", lambda: t_inputs_presenter(w))
     check("Normalizza: LUFS delle cue, correzione relativa del volume, misuratore in tempo reale", lambda: t_normalize(w))
     check("durante il play: ispettore fermo sulla cue scelta, marker creati e spostati, «Ricomincia da qui»", lambda: t_markers_live(w))
     check("schermo 1366×768: la finestra non esce dallo schermo", lambda: t_small_screen(w))
