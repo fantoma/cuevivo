@@ -2714,7 +2714,12 @@ class Controller(QObject):
             self._images[path] = img
             return img
         if img is None:
-            img = QImage(path)
+            # QImageReader con autoTransform: applica l'orientamento EXIF (foto del telefono tenuto in verticale);
+            # QImage(path) lo ignora e la foto verticale usciva coricata
+            from PySide6.QtGui import QImageReader
+            reader = QImageReader(str(path))
+            reader.setAutoTransform(True)
+            img = reader.read()
             if not img.isNull():
                 img = img.convertToFormat(QImage.Format_ARGB32_Premultiplied)
             self._images[path] = img

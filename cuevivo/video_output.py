@@ -10,6 +10,15 @@ except Exception:  # pragma: no cover
     QOpenGLWidget = None
 
 
+def frame_quarter_turn(frame):
+    """True se il fotogramma va mostrato ruotato di 90° o 270° (rotazione del formato + del fotogramma)."""
+    try:
+        r = int(frame.surfaceFormat().rotation().value) + int(frame.rotation().value)
+    except (AttributeError, TypeError, ValueError, RuntimeError):
+        return False
+    return r % 180 == 90
+
+
 class FrameRef:
     """Fotogramma video come arriva dal decoder (QVideoFrame), con le dimensioni di un QImage. La conversione
     in QImage (costosa: YUV → RGB sul processore) si fa solo se qualcuno lo disegna con QPainter, una volta
@@ -21,6 +30,10 @@ class FrameRef:
         self._img = None
         s = frame.size()
         self._w, self._h = s.width(), s.height()
+        if frame_quarter_turn(frame):
+            # video del telefono girato (rotazione nei metadati): si mostra ruotato (toImage() e VideoOutput lo
+            # ruotano), quindi le dimensioni da usare per la geometria sono quelle scambiate
+            self._w, self._h = self._h, self._w
 
     def width(self):
         return self._w

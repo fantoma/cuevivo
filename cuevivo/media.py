@@ -49,6 +49,22 @@ def probe(path):
                 info["has_video"] = True
                 info["width"] = st.get("width", 0)
                 info["height"] = st.get("height", 0)
+                # video girato (telefono in verticale): rotazione nei metadati → dimensioni come si vede
+                rot = 0
+                for sd in st.get("side_data_list") or ():
+                    if "rotation" in sd:
+                        try:
+                            rot = int(round(float(sd["rotation"])))
+                        except (TypeError, ValueError):
+                            pass
+                if not rot:
+                    try:
+                        rot = int((st.get("tags") or {}).get("rotate") or 0)
+                    except (TypeError, ValueError):
+                        rot = 0
+                if rot % 180 in (90, -90):
+                    info["width"], info["height"] = info["height"], info["width"]
+                info["rotation"] = rot
     except Exception as e:
         LAST_PROBE_ERROR = f"ffprobe: {type(e).__name__}: {e}"
     if not info["has_audio"] and not info["has_video"]:

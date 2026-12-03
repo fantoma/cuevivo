@@ -5879,6 +5879,102 @@ def t_loop_xfade_outgoing(w):
             run(0.2)
 
 
+def t_image_exif(w):
+    """Foto con orientamento EXIF (telefono tenuto in verticale): l'immagine si mostra ruotata come va, con le
+    dimensioni giuste (crop, ispettore); senza EXIF resta com'è."""
+    import struct
+    from PySide6.QtCore import QBuffer, QByteArray, QIODevice
+    from PySide6.QtGui import QColor, QImage
+
+    def jpeg(name, orientation):
+        im = QImage(400, 200, QImage.Format_RGB32)
+        im.fill(QColor(200, 50, 50))
+        for x in range(100):
+            for y in range(50):
+                im.setPixelColor(x, y, QColor(0, 0, 255))   # blu in alto a sinistra nei dati grezzi
+        ba = QByteArray()
+        buf = QBuffer(ba)
+        buf.open(QIODevice.WriteOnly)
+        im.save(buf, "JPG", 95)
+        data = bytes(ba)
+        if orientation:
+            # segmento APP1 EXIF minimo: TIFF little endian, un IFD con Orientation (0x0112, SHORT)
+            tiff = b"II*\x00" + struct.pack("<I", 8) + struct.pack("<H", 1) + \
+                struct.pack("<HHIHH", 0x0112, 3, 1, orientation, 0) + struct.pack("<I", 0)
+            body = b"Exif\x00\x00" + tiff
+            data = data[:2] + b"\xff\xe1" + struct.pack(">H", len(body) + 2) + body + data[2:]
+        p = os.path.join(TMP, name)
+        with open(p, "wb") as f:
+            f.write(data)
+        return p
+    p6, p1 = jpeg("exif6.jpg", 6), jpeg("exif0.jpg", 0)
+    img = w.ctrl.image(p6)
+    assert (img.width(), img.height()) == (200, 400), (img.width(), img.height())
+    c = img.pixelColor(img.width() - 10, 10)                    # ruotata di 90° in senso orario: blu in alto a dx
+    assert c.blue() > 150 and c.red() < 100, c.name()
+    plain = w.ctrl.image(p1)
+    assert (plain.width(), plain.height()) == (400, 200)
+    cue = Cue("image", number="1", name="Foto", file=p6)
+    assert w._visual_size(cue) == (200, 400)
+
+
+def t_video_rotation(w):
+    """Video del telefono girato (rotazione nei metadati): dimensioni come si vede (info del file, fotogramma),
+    immagine disegnata in verticale senza schiacciarla."""
+    import subprocess
+    from PySide6.QtCore import QUrl
+    from PySide6.QtGui import QImage, QPainter
+    from PySide6.QtMultimedia import QMediaPlayer, QVideoSink
+    from cuevivo.media import FFMPEG, FFPROBE, probe
+    from cuevivo.video_output import Compositor, FrameRef, render
+    base = os.path.join(TMP, "rot_base.mp4")
+    subprocess.run([FFMPEG, "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=white:size=320x180:rate=25",
+                    "-t", "1", "-c:v", "libx264", "-pix_fmt", "yuv420p", base], check=True, capture_output=True)
+    path = os.path.join(TMP, "rot_90.mp4")
+    for args in (["-display_rotation", "90", "-i", base, "-c", "copy"],          # ffmpeg 6+
+                 ["-i", base, "-c", "copy", "-metadata:s:v:0", "rotate=270"]):   # ffmpeg più vecchi
+        r = subprocess.run([FFMPEG, "-v", "error", "-y", *args, path], capture_output=True)
+        if r.returncode != 0:
+            continue
+        q = subprocess.run([FFPROBE, "-v", "error", "-show_streams", "-show_entries", "stream_side_data=rotation:"
+                            "stream_tags=rotate", "-of", "json", path], capture_output=True, text=True)
+        if any(k in q.stdout for k in ('"rotation": 90', '"rotation": -90', '"rotate": "270"', '"rotate": "90"')):
+            break
+    else:
+        print("   (ffmpeg non sa scrivere la rotazione: prova del video ruotato saltata)")
+        return
+    info = probe(path)
+    assert (info["width"], info["height"]) == (180, 320), info
+    assert (probe(base)["width"], probe(base)["height"]) == (320, 180)
+    # fotogramma dal decoder come lo riceve Cuevivo
+    pl = QMediaPlayer()
+    sink = QVideoSink()
+    pl.setVideoSink(sink)
+    got = []
+    sink.videoFrameChanged.connect(lambda fr: got.append(fr) if fr.isValid() and not got else None)
+    pl.setSource(QUrl.fromLocalFile(path))
+    pl.play()
+    assert wait_until(lambda: bool(got), 10)
+    pl.stop()
+    fr = FrameRef(got[0])
+    assert (fr.width(), fr.height()) == (180, 320), (fr.width(), fr.height())
+    qi = fr.qimage()
+    assert (qi.width(), qi.height()) == (fr.width(), fr.height()), (qi.width(), qi.height())
+    # disegnata in un'uscita 16:9 «fit»: una striscia verticale bianca al centro, bande nere ai lati
+    comp = Compositor()
+    comp.out_size = (640, 360)
+    lay = comp.add("v", 1, "fit", Cue("video", name="R"))
+    lay.image = fr
+    out = QImage(640, 360, QImage.Format_RGB32)
+    out.fill(0)
+    p = QPainter(out)
+    render(p, comp, 640, 360, output=True)
+    p.end()
+    white = [x for x in range(640) if out.pixelColor(x, 180).lightness() > 200]
+    assert white and abs((white[-1] - white[0] + 1) - 360 * 180 / 320) < 6, (white[:1], white[-1:])
+    assert out.pixelColor(320, 5).lightness() > 200 and out.pixelColor(320, 354).lightness() > 200  # alta come l'uscita
+
+
 def make_pdf(name, n=4):
     """PDF di prova: n pagine A4 orizzontali, ognuna di un colore diverso con il suo numero."""
     from PySide6.QtCore import QMarginsF, QRectF
@@ -6856,6 +6952,8 @@ if __name__ == "__main__":
     check("Crop · uscita: Snap 1/2…1/8, guide e maniglie agganciate alle intersezioni", lambda: t_crop_snap(w))
     check("Tastiera, presenter e mouse: PagGiù/PagSu/F5, tasti laterali, doppio GO", lambda: t_inputs_presenter(w))
     check("Loop e Random loop: nel crossfade sfuma anche l'immagine che esce (se non è coperta)", lambda: t_loop_xfade_outgoing(w))
+    check("Foto con orientamento EXIF: mostrate ruotate come vanno", lambda: t_image_exif(w))
+    check("Video del telefono girato: dimensioni e immagine in verticale", lambda: t_video_rotation(w))
     check("Normalizza: LUFS delle cue, correzione relativa del volume, misuratore in tempo reale", lambda: t_normalize(w))
     check("durante il play: ispettore fermo sulla cue scelta, marker creati e spostati, «Ricomincia da qui»", lambda: t_markers_live(w))
     check("schermo 1366×768: la finestra non esce dallo schermo", lambda: t_small_screen(w))
