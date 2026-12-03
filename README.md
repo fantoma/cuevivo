@@ -472,7 +472,8 @@ Loop on a projection surface with its own position and perspective).
   screen, **perspective** of the 4 corners (output px at 100% size), **opacity** (multiplied by the cues' one),
   **crop** (output px from the edges of the group frame: it is a mask that moves with the group).
 - The preview on the right shows the output with the cue playing and the **group frame** (cyan; the crop is
-  dashed): drag inside = move, drag a corner = perspective, wheel = size, Shift+wheel = rotation.
+  dashed): drag inside = move, drag a corner = perspective, **Ctrl+drag on the edge = crop** (near a corner:
+  two sides together), wheel = size, Shift+wheel = rotation.
 - **Groups inside groups**: the innermost correction first, then the outer one. Then the output's 4-corner
   correction.
 - **Presets**: the “Presets” bar next to the tabs saves the correction of the group; a **Change preset** cue

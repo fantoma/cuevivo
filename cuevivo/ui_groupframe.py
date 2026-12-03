@@ -3,7 +3,7 @@
 Mostra l'uscita come la disegna Cuevivo (le cue in esecuzione, con la correzione del gruppo) e, sopra, il «quadro»
 del gruppo: il rettangolo dello schermo portato dove la correzione lo mette (dimensione, posizione, rotazione,
 prospettiva), con il ritaglio tratteggiato. Trascina dentro = sposta, trascina un angolo = prospettiva, rotella =
-dimensione (Maiusc+rotella = rotazione)."""
+dimensione (Maiusc+rotella = rotazione), Ctrl+trascina sul perimetro = ritaglio."""
 from PySide6.QtCore import QRectF, Qt, Signal
 from PySide6.QtGui import QBrush, QColor, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QWidget
@@ -30,7 +30,8 @@ class GroupFrameView(QWidget):
         self._timer.timeout.connect(lambda: self.update() if self.isVisible() else None)
         self._timer.start(100)
         self.setToolTip(tr("Quadro del gruppo: trascina dentro = sposta · trascina un angolo = prospettiva · "
-                           "rotella = dimensione · Maiusc+rotella = rotazione"))
+                           "Ctrl+trascina sul perimetro = ritaglio · rotella = dimensione · Maiusc+rotella = "
+                           "rotazione"))
 
     # ---- geometria
     def _area(self):
@@ -78,6 +79,55 @@ class GroupFrameView(QWidget):
                    tr("Uscita · quadro del gruppo"))
         p.end()
 
+    # ---- ritaglio (Ctrl+trascina sul perimetro)
+    def _frame_t(self):
+        """Dal quadro del gruppo (0..w, 0..h) al widget: correzione del gruppo, poi quella a 4 angoli."""
+        ox, oy, w, h = self._area()
+        return group_transform(self.state_fn(), w, h, self.comp.out_size) * self._screen()
+
+    def _crop_rect(self):
+        """Rettangolo che resta dopo il ritaglio, nelle coordinate del quadro (tutto il quadro se non ritaglia)."""
+        ox, oy, w, h = self._area()
+        r = group_clip(self.state_fn(), w, h, self.comp.out_size)
+        return r if r is not None else QRectF(0, 0, w, h)
+
+    def _crop_edges_at(self, pos, tol=8.0):
+        """Lati del ritaglio vicini al punto (nel widget): sottoinsieme di "l", "t", "r", "b"."""
+        t = self._frame_t()
+        r = self._crop_rect()
+        tl, tr_, br, bl = (t.map(p) for p in (r.topLeft(), r.topRight(), r.bottomRight(), r.bottomLeft()))
+        edges = {"t": (tl, tr_), "r": (tr_, br), "b": (bl, br), "l": (tl, bl)}
+
+        def dist(p, a, b):
+            ax, ay, bx, by = a.x(), a.y(), b.x(), b.y()
+            dx, dy = bx - ax, by - ay
+            L = dx * dx + dy * dy
+            u = 0.0 if L <= 0 else max(0.0, min(1.0, ((p.x() - ax) * dx + (p.y() - ay) * dy) / L))
+            qx, qy = ax + u * dx - p.x(), ay + u * dy - p.y()
+            return (qx * qx + qy * qy) ** 0.5
+        return {k for k, (a, b) in edges.items() if dist(pos, a, b) <= tol}
+
+    def _apply_crop(self, edges, pos):
+        """Sposta i lati del ritaglio al punto del mouse (coordinate del quadro → px d'uscita)."""
+        inv, ok = self._frame_t().inverted()
+        if not ok:
+            return
+        q = inv.map(pos)
+        ox, oy, w, h = self._area()
+        ow, oh = self.comp.out_size
+        kx, ky = ow / max(1.0, w), oh / max(1.0, h)
+        c = self.cue
+        x, y = max(0.0, min(w, q.x())) * kx, max(0.0, min(h, q.y())) * ky     # px d'uscita dal bordo sx / alto
+        cl, ct, cr, cb = (float(getattr(c, k, 0) or 0) for k in ("crop_l", "crop_t", "crop_r", "crop_b"))
+        if "l" in edges:
+            c.crop_l = int(round(max(0.0, min(x, ow - cr - 4))))
+        if "r" in edges:
+            c.crop_r = int(round(max(0.0, min(ow - x, ow - cl - 4))))
+        if "t" in edges:
+            c.crop_t = int(round(max(0.0, min(y, oh - cb - 4))))
+        if "b" in edges:
+            c.crop_b = int(round(max(0.0, min(oh - y, oh - ct - 4))))
+
     # ---- mouse
     def _corner_at(self, pos):
         q = self._quad()
@@ -90,8 +140,14 @@ class GroupFrameView(QWidget):
         if e.button() != Qt.LeftButton:
             return
         pos = e.position()
-        i = self._corner_at(pos)
         c = self.cue
+        if e.modifiers() & Qt.ControlModifier:          # Ctrl: ritaglio dal perimetro
+            edges = self._crop_edges_at(pos)
+            if edges:
+                self.drag = ("crop", pos, edges)
+                self.update()
+            return
+        i = self._corner_at(pos)
         if i is not None:
             self.drag = (i, pos, [list(x) for x in (c.warp or [[0, 0]] * 4)])
         elif self._quad().containsPoint(pos, Qt.OddEvenFill):
@@ -100,11 +156,21 @@ class GroupFrameView(QWidget):
 
     def mouseMoveEvent(self, e):
         if not self.drag:
+            if e.modifiers() & Qt.ControlModifier:
+                ed = self._crop_edges_at(e.position())
+                self.setCursor(Qt.SizeFDiagCursor if len(ed) >= 2 else Qt.SizeHorCursor if ed & {"l", "r"} else
+                               Qt.SizeVerCursor if ed else Qt.ArrowCursor)
+                return
             q = self._quad()
             self.setCursor(Qt.CrossCursor if self._corner_at(e.position()) is not None else
                            Qt.SizeAllCursor if q.containsPoint(e.position(), Qt.OddEvenFill) else Qt.ArrowCursor)
             return
         kind, start, orig = self.drag
+        if kind == "crop":
+            self._apply_crop(orig, e.position())
+            self.changed.emit()
+            self.update()
+            return
         ox, oy, w, h = self._area()
         ow, oh = self.comp.out_size
         d = e.position() - start

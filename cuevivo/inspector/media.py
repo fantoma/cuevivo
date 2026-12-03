@@ -1561,9 +1561,10 @@ class MediaTabsMixin:
             view.update()
         reset.clicked.connect(do_reset)
         f.addRow(reset)
-        hint = QLabel(tr("Anteprima: trascina dentro il quadro = sposta, trascina un angolo = prospettiva, rotella = "
-                         "dimensione, Maiusc+rotella = rotazione. Preset: barra «Preset» accanto ai tab; si "
-                         "richiamano con la cue «Cambia preset» mentre il gruppo è in esecuzione."))
+        hint = QLabel(tr("Anteprima: trascina dentro il quadro = sposta, trascina un angolo = prospettiva, "
+                         "Ctrl+trascina sul perimetro = ritaglio, rotella = dimensione, Maiusc+rotella = rotazione. "
+                         "Preset: barra «Preset» accanto ai tab; si richiamano con la cue «Cambia preset» mentre il "
+                         "gruppo è in esecuzione."))
         hint.setWordWrap(True)
         hint.setStyleSheet("color:#888; font-size:10px;")
         f.addRow(hint)

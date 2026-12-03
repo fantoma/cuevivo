@@ -6090,6 +6090,31 @@ def t_group_correction(w):
         app.sendEvent(gv, QMouseEvent(kind, pos, QPointF(gv.mapToGlobal(pos.toPoint())), btn, btns,
                                       Qt.NoModifier))
     assert inner.off_x > x0, (x0, inner.off_x)
+
+    def drag(a_pt, b_pt, mods):
+        for kind, pos, btn, btns in ((QEvent.MouseButtonPress, a_pt, Qt.LeftButton, Qt.LeftButton),
+                                     (QEvent.MouseMove, b_pt, Qt.NoButton, Qt.LeftButton),
+                                     (QEvent.MouseButtonRelease, b_pt, Qt.LeftButton, Qt.NoButton)):
+            app.sendEvent(gv, QMouseEvent(kind, pos, QPointF(gv.mapToGlobal(pos.toPoint())), btn, btns, mods))
+    # Ctrl+trascina sul perimetro = ritaglio (lato sinistro verso destra; poi l'angolo in basso a destra)
+    inner.rotation = 15.0                                       # anche col quadro ruotato
+    gv.update()
+    ft, r = gv._frame_t(), gv._crop_rect()
+    assert inner.crop_l == 0
+    drag(ft.map(QPointF(r.left(), r.center().y())), ft.map(QPointF(r.left() + r.width() * 0.25, r.center().y())),
+         Qt.ControlModifier)
+    q = w.comp.out_size[0] / 4                                  # un quarto della larghezza d'uscita
+    assert abs(inner.crop_l - q) <= max(8, q * 0.06), (inner.crop_l, w.comp.out_size)
+    assert inner.crop_t == 0 and inner.crop_r == 0 and inner.crop_b == 0
+    ft, r = gv._frame_t(), gv._crop_rect()
+    drag(ft.map(r.bottomRight()), ft.map(QPointF(r.right() - r.width() * 0.1, r.bottom() - r.height() * 0.2)),
+         Qt.ControlModifier)
+    assert inner.crop_r > 50 and inner.crop_b > 100, (inner.crop_r, inner.crop_b)
+    c0 = (inner.crop_l, inner.crop_t, inner.crop_r, inner.crop_b)
+    ctr = gv._quad().boundingRect().center()
+    drag(ctr, ctr + QPointF(10, 0), Qt.NoModifier)              # senza Ctrl: sposta, il ritaglio resta
+    assert (inner.crop_l, inner.crop_t, inner.crop_r, inner.crop_b) == c0
+    inner.rotation = 0.0
     # salvata e riaperta: la correzione del gruppo resta
     d = Show.from_data(sh.to_data(None), None)
     g2 = d.by_id(inner.id)
