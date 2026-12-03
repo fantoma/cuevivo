@@ -174,6 +174,59 @@ def layer_rotation(cue):
         return 0.0
 
 
+_OPAQUE = {}          # cacheKey dell'immagine → nessun pixel trasparente (calcolato una volta)
+
+
+def image_opaque(img):
+    """True se l'immagine non ha pixel trasparenti (i fotogrammi video lo sono sempre). Le foto caricate hanno
+    comunque un canale alfa: si guarda se è davvero usato, una volta per immagine."""
+    if isinstance(img, FrameRef):
+        return True
+    if not img.hasAlphaChannel():
+        return True
+    key = img.cacheKey()
+    v = _OPAQUE.get(key)
+    if v is None:
+        import numpy as np
+        from PySide6.QtGui import QImage
+        a = img.convertToFormat(QImage.Format_Alpha8)
+        arr = np.frombuffer(a.constBits(), np.uint8, a.sizeInBytes()).reshape(a.height(), a.bytesPerLine())
+        v = bool(arr[:, :a.width()].min() >= 250)
+        if len(_OPAQUE) > 256:
+            _OPAQUE.clear()
+        _OPAQUE[key] = v
+    return v
+
+
+def layer_covers(top, under, out_size=(1920, 1080)):
+    """True se il layer «top» copre del tutto «under»: immagine opaca (video, foto senza trasparenza), cue al 100%
+    di opacità e il suo quadrilatero contiene tutto quello di «under». Serve al crossfade: solo allora la cue che
+    esce può restare piena sotto quella che entra senza che si veda (altrimenti deve sfumare anche lei)."""
+    from PySide6.QtGui import QPolygonF
+    try:
+        ti, ui = top.image, under.image
+        if ti is None or ui is None or ti.isNull() or ui.isNull():
+            return False
+        if not image_opaque(ti):
+            return False
+        c = top.cue
+        if c is not None and float(getattr(c, "opacity", 1.0) or 0) < 0.995:
+            return False
+        W, H = out_size
+        tq = QPolygonF([layer_quad(top, layer_geometry(top, ti, W, H, out_size)[1], W, H, out_size).at(i)
+                        for i in range(4)])
+        uq = layer_quad(under, layer_geometry(under, ui, W, H, out_size)[1], W, H, out_size)
+        # con un pixel di tolleranza (arrotondamenti del fit)
+        grown = QPolygonF([p for p in tq])
+        cx = sum(p.x() for p in grown) / 4
+        cy = sum(p.y() for p in grown) / 4
+        grown = QPolygonF([QPointF(p.x() + (1.5 if p.x() >= cx else -1.5), p.y() + (1.5 if p.y() >= cy else -1.5))
+                           for p in grown])
+        return all(grown.containsPoint(uq.at(i), Qt.OddEvenFill) for i in range(4))
+    except (AttributeError, TypeError, ValueError, RuntimeError):
+        return False
+
+
 def layer_quad(lay, dst, W, H, out_size=None):
     """I 4 angoli (alto-sx, alto-dx, basso-dx, basso-sx) del layer dopo la rotazione (attorno al centro) e la
     deformazione prospettica."""

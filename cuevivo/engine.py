@@ -2894,10 +2894,21 @@ class Controller(QObject):
         # dissolvenza senza «buco»: la cue che sta sopra sfuma, quella sotto resta piena
         b_on_top = (not vis_a or not vis_b or
                     max(int(i.cue.layer) for i in vis_b) >= max(int(i.cue.layer) for i in vis_a))
+        # la cue che esce resta piena sotto quella che entra solo se questa la copre del tutto (opaca, al 100%,
+        # e grande almeno quanto lei): con immagini di forma o misura diverse, PNG trasparenti, testi… deve
+        # sfumare anche lei, altrimenti resta visibile intorno e sparisce di colpo alla fine
+        covered = {}
+        if b_on_top and vis_b:
+            from .video_output import layer_covers
+            out = getattr(getattr(self, "comp", None), "out_size", None) or (1920, 1080)
+            tops = [getattr(b, "layer", None) for b in vis_b]
+            for a in vis_a:
+                la = getattr(a, "layer", None)
+                covered[id(a)] = la is not None and any(lb is not None and layer_covers(lb, la, out) for lb in tops)
         for i in st["A"]:
             if not i.done:
                 i.xf_gain = ga
-                i.xf_op = 1.0 if (b_on_top and vis_b) else 1.0 - t
+                i.xf_op = 1.0 if (b_on_top and vis_b and covered.get(id(i), False)) else 1.0 - t
         for i in st["B"]:
             if not i.done:
                 i.xf_gain = gb

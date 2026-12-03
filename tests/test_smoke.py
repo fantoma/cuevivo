@@ -5831,6 +5831,54 @@ def t_inputs_presenter(w):
             w.output.hide()
 
 
+def t_loop_xfade_outgoing(w):
+    """Gruppo Loop / Random loop con crossfade: l'immagine che esce sfuma anche lei se quella che entra non la
+    copre del tutto (forme o misure diverse, trasparenza); resta piena sotto solo se è coperta (niente «buco»)."""
+    from PySide6.QtGui import QImage
+    from cuevivo.video_output import layer_covers
+
+    def img(name, wd, ht, alpha=False):
+        p = os.path.join(TMP, name)
+        im = QImage(wd, ht, QImage.Format_ARGB32 if alpha else QImage.Format_RGB32)
+        im.fill(0x80336699 if alpha else 0x336699)
+        im.save(p)
+        return p
+    # (nome, file A, file B, fit, copre se entra A, copre se entra B)
+    # (None: dipende dalla forma dello schermo d'uscita: si controlla solo che sia coerente)
+    cases = (("diverse", img("lx_land.png", 640, 360), img("lx_port.png", 200, 400), "fit", None, False),
+             ("coperta", img("lx_a.png", 640, 360), img("lx_b.png", 640, 360), "fill", True, True),
+             ("trasparente", img("lx_c.png", 640, 360), img("lx_d.png", 640, 360, alpha=True), "fill", True, False))
+    for mode in ("loop", "rloop"):
+        for name, fa, fb, fit, cov_a, cov_b in cases:
+            sh = Show()
+            sh.settings["output_fullscreen"] = False
+            g = Cue("group", number="9", name="L", group_mode=mode, group_xfade=1.2, group_hold=3.0)
+            a = Cue("image", number="9.1", name="A", group=g.id, file=fa, fit=fit)
+            b = Cue("image", number="9.2", name="B", group=g.id, file=fb, fit=fit)
+            sh.cues = [g, a, b]
+            w._set_show(sh)
+            run(0.2)
+            w.go()
+            assert wait_until(lambda: getattr(w.ctrl.instances.get(g.id), "xf", None) is not None, 6), (mode, name)
+            gi = w.ctrl.instances[g.id]
+            out_i = gi.xf["A"][0]
+            in_i = gi.xf["B"][0]
+            covered = cov_a if in_i.cue.id == a.id else cov_b     # (random loop: l'ordine è casuale)
+            run(0.5)                                       # a metà del crossfade
+            lo, li = out_i.layer, in_i.layer
+            assert lo is not None and li is not None
+            if covered is None:
+                covered = layer_covers(li, lo, w.comp.out_size)
+            assert layer_covers(li, lo, w.comp.out_size) is covered, (mode, name, w.comp.out_size)
+            if covered:
+                assert out_i.xf_op == 1.0, (mode, name, out_i.xf_op)        # coperta: resta piena sotto
+            else:
+                assert out_i.xf_op < 0.8 and lo.opacity < 0.8, (mode, name, out_i.xf_op, lo.opacity)
+            assert 0.1 < in_i.xf_op < 1.0, (mode, name, in_i.xf_op)        # quella che entra sfuma in entrata
+            w.ctrl.stop_all(0)
+            run(0.2)
+
+
 def make_pdf(name, n=4):
     """PDF di prova: n pagine A4 orizzontali, ognuna di un colore diverso con il suo numero."""
     from PySide6.QtCore import QMarginsF, QRectF
@@ -6807,6 +6855,7 @@ if __name__ == "__main__":
     check("Prospettiva della cue: segue la dimensione (non sembra ruotare), show precedenti convertiti", t_warp_follows_scale)
     check("Crop · uscita: Snap 1/2…1/8, guide e maniglie agganciate alle intersezioni", lambda: t_crop_snap(w))
     check("Tastiera, presenter e mouse: PagGiù/PagSu/F5, tasti laterali, doppio GO", lambda: t_inputs_presenter(w))
+    check("Loop e Random loop: nel crossfade sfuma anche l'immagine che esce (se non è coperta)", lambda: t_loop_xfade_outgoing(w))
     check("Normalizza: LUFS delle cue, correzione relativa del volume, misuratore in tempo reale", lambda: t_normalize(w))
     check("durante il play: ispettore fermo sulla cue scelta, marker creati e spostati, «Ricomincia da qui»", lambda: t_markers_live(w))
     check("schermo 1366×768: la finestra non esce dallo schermo", lambda: t_small_screen(w))
