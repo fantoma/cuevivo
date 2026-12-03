@@ -50,7 +50,8 @@ EVENT_LABELS = {
 TRIGGER_SHORT = {"manual": "GO", "with_prev": tr("⇉ con prec."), "after_prev": tr("↳ dopo prec."),
                  "trigger": tr("T solo trigger")}
 # preset di una cue: tipi di valori salvati insieme in ogni preset (audio e/o video)
-PRESET_KINDS_FOR = {"audio": ("audio",), "video": ("audio", "visual"), "image": ("visual",), "pdf": ("visual",)}
+PRESET_KINDS_FOR = {"audio": ("audio",), "video": ("audio", "visual"), "image": ("visual",), "pdf": ("visual",),
+                    "group": ("visual",)}      # gruppo: correzione dell'immagine applicata a tutte le sue cue
 
 CONTROL_ACTIONS = ["start", "stop", "pause", "resume", "exit_loop", "stop_all", "playhead"]
 CONTROL_LABELS = {

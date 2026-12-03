@@ -5975,6 +5975,127 @@ def t_video_rotation(w):
     assert out.pixelColor(320, 5).lightness() > 200 and out.pixelColor(320, 354).lightness() > 200  # alta come l'uscita
 
 
+def t_group_correction(w):
+    """Correzione dell'immagine dei gruppi: dopo quella di ogni cue; dimensione, posizione, ritaglio, opacità,
+    gruppi dentro gruppi, preset con «Cambia preset» (la cue del gruppo non cambia), stessa geometria su GPU
+    (catena di ritagli), scheda Video / Immagine del gruppo con anteprima e preset."""
+    from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
+    from PySide6.QtGui import QColor, QImage, QMouseEvent, QPainter, QWheelEvent
+    from cuevivo.video_output import layer_groups, render
+    p = os.path.join(TMP, "grp_white.png")
+    im = QImage(640, 360, QImage.Format_RGB32)
+    im.fill(QColor(255, 255, 255))
+    im.save(p)
+    sh = Show()
+    sh.settings["output_fullscreen"] = False
+    outer = Cue("group", number="1", name="Esterno", group_mode="all")
+    inner = Cue("group", number="1.1", name="Interno", group_mode="all", group=outer.id)
+    a = Cue("image", number="1.1.1", name="A", group=inner.id, file=p, fit="fill")
+    sh.cues = [outer, inner, a]
+    w._set_show(sh)
+    run(0.2)
+    W, H = 960, 540
+
+    def shot():
+        w.comp.out_size = (1920, 1080)
+        out = QImage(W, H, QImage.Format_RGB32)
+        out.fill(0)
+        pa = QPainter(out)
+        render(pa, w.comp, W, H, output=True)
+        pa.end()
+        xs = [x for x in range(W) if out.pixelColor(x, H // 2).lightness() > 100]
+        return out, (xs[0], xs[-1]) if xs else None
+
+    def ys(out, x):
+        v = [y for y in range(H) if out.pixelColor(x, y).lightness() > 100]
+        return (v[0], v[-1]) if v else None
+    w.go()
+    assert wait_until(lambda: a.id in w.ctrl.instances and w.ctrl.instances[a.id].layer.image is not None, 5)
+    run(0.3)
+    out, xr = shot()
+    assert xr == (0, 959), xr                                   # nessuna correzione: tutto lo schermo
+    inner.scale, inner.off_x = 50.0, 480                        # metà, spostato a destra (px d'uscita)
+    run(0.1)
+    out, xr = shot()
+    assert abs(xr[0] - 480) <= 2 and abs(xr[1] - 959) <= 2, xr
+    assert ys(out, 720) and abs(ys(out, 720)[0] - 135) <= 2 and abs(ys(out, 720)[1] - 404) <= 2, ys(out, 720)
+    outer.off_y = -270                                          # gruppo esterno: dopo quello interno
+    run(0.1)
+    out, xr = shot()
+    assert abs(ys(out, 720)[0] - 0) <= 2 and abs(ys(out, 720)[1] - 269) <= 2, ys(out, 720)
+    outer.off_y = 0
+    inner.crop_l = 960                                          # ritaglio: resta la metà destra del quadro
+    run(0.1)
+    out, xr = shot()
+    assert abs(xr[0] - 720) <= 2 and abs(xr[1] - 959) <= 2, xr
+    inner.crop_l = 0
+    outer.opacity = 0.5
+    run(0.1)
+    out, xr = shot()
+    assert 100 < out.pixelColor(720, 270).lightness() < 160, out.pixelColor(720, 270).lightness()
+    outer.opacity = 1.0
+    # stessa geometria sull'uscita GPU: matrice del layer × catena dei ritagli = trasformazione del disegno
+    try:
+        from cuevivo.video_quick import layer_chain, layer_matrix
+    except Exception:   # noqa: BLE001 - Qt Quick non disponibile qui
+        layer_chain = None
+    if layer_chain is not None:
+        inner.crop_l = 300
+        outer.rotation = 10.0
+        lay = w.ctrl.instances[a.id].layer
+        src, m, clips = layer_chain(lay, lay.image, W, H, (1920, 1080), w.comp.corners)
+        assert len(clips) == 1
+        tot = m
+        for _r, t in clips:
+            tot = tot * t
+        from cuevivo.video_output import corner_transform, groups_transform
+        ref = layer_matrix(lay, lay.image, W, H, (1920, 1080), None)[1] * \
+            groups_transform(layer_groups(lay), W, H, (1920, 1080)) * corner_transform(W, H, w.comp.corners)
+        for pt in (QPointF(0, 0), QPointF(src.width(), src.height()), QPointF(37, 211)):
+            p1, p2 = tot.map(pt), ref.map(pt)
+            assert abs(p1.x() - p2.x()) < 0.01 and abs(p1.y() - p2.y()) < 0.01, (p1, p2)
+        inner.crop_l = 0
+        outer.rotation = 0.0
+    # preset del gruppo con «Cambia preset»: vale per l'esecuzione, la cue del gruppo resta com'è
+    inner.preset_dict("visual")["pieno"] = {"scale": 100.0, "off_x": 0, "off_y": 0}
+    rp = Cue("preset", number="2", name="Pieno", target=inner.id, preset_visual="pieno", fade_duration=0.0)
+    sh.cues.append(rp)
+    w.ctrl.start_cue(rp)
+    run(0.3)
+    out, xr = shot()
+    assert xr == (0, 959), xr
+    assert inner.scale == 50.0 and inner.off_x == 480
+    # scheda Video / Immagine del gruppo
+    w.ctrl.stop_all(0)
+    run(0.3)
+    w._select_row(1)
+    run(0.3)
+    ins = w.inspector
+    assert ins.cue is inner and "Video / Immagine" in ins._tab_keys
+    ins.tabs.setCurrentIndex(ins._tab_keys.index("Video / Immagine"))
+    run(0.3)
+    assert ins.preset_bar is not None and ins.preset_bar.isVisible()
+    gv = ins.group_frame
+    gv.resize(480, 300)
+    run(0.1)
+    s0 = inner.scale
+    ctr = gv._quad().boundingRect().center()
+    app.sendEvent(gv, QWheelEvent(ctr, QPointF(gv.mapToGlobal(ctr.toPoint())), QPoint(0, 0), QPoint(0, 120),
+                                  Qt.NoButton, Qt.NoModifier, Qt.NoScrollPhase, False))
+    assert inner.scale > s0
+    x0 = inner.off_x
+    for kind, pos, btn, btns in ((QEvent.MouseButtonPress, ctr, Qt.LeftButton, Qt.LeftButton),
+                                 (QEvent.MouseMove, ctr + QPointF(30, 0), Qt.NoButton, Qt.LeftButton),
+                                 (QEvent.MouseButtonRelease, ctr + QPointF(30, 0), Qt.LeftButton, Qt.NoButton)):
+        app.sendEvent(gv, QMouseEvent(kind, pos, QPointF(gv.mapToGlobal(pos.toPoint())), btn, btns,
+                                      Qt.NoModifier))
+    assert inner.off_x > x0, (x0, inner.off_x)
+    # salvata e riaperta: la correzione del gruppo resta
+    d = Show.from_data(sh.to_data(None), None)
+    g2 = d.by_id(inner.id)
+    assert g2.scale == inner.scale and g2.off_x == inner.off_x and "pieno" in g2.preset_dict("visual")
+
+
 def make_pdf(name, n=4):
     """PDF di prova: n pagine A4 orizzontali, ognuna di un colore diverso con il suo numero."""
     from PySide6.QtCore import QMarginsF, QRectF
@@ -6954,6 +7075,7 @@ if __name__ == "__main__":
     check("Loop e Random loop: nel crossfade sfuma anche l'immagine che esce (se non è coperta)", lambda: t_loop_xfade_outgoing(w))
     check("Foto con orientamento EXIF: mostrate ruotate come vanno", lambda: t_image_exif(w))
     check("Video del telefono girato: dimensioni e immagine in verticale", lambda: t_video_rotation(w))
+    check("Correzione dell'immagine dei gruppi: dopo quella delle cue, annidata, ritaglio, preset, GPU, scheda", lambda: t_group_correction(w))
     check("Normalizza: LUFS delle cue, correzione relativa del volume, misuratore in tempo reale", lambda: t_normalize(w))
     check("durante il play: ispettore fermo sulla cue scelta, marker creati e spostati, «Ricomincia da qui»", lambda: t_markers_live(w))
     check("schermo 1366×768: la finestra non esce dallo schermo", lambda: t_small_screen(w))

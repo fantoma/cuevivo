@@ -60,7 +60,7 @@ def as_qimage(img):
 
 
 class Layer:
-    __slots__ = ("key", "z", "order", "opacity", "image", "fit", "cue", "preview_only")
+    __slots__ = ("key", "z", "order", "opacity", "image", "fit", "cue", "preview_only", "groups_fn")
 
     def __init__(self, key, z, order, fit="fit", cue=None):
         self.key = key
@@ -73,6 +73,7 @@ class Layer:
         # solo nell'anteprima: non va sullo schermo di uscita di questa istanza, se non è uno slave
         # (testo «non inviare allo schermo master»: lo mostrano le istanze slave collegate)
         self.preview_only = False
+        self.groups_fn = None   # cue → gruppi che la contengono (dal più interno), con la loro correzione
 
 
 class Compositor:
@@ -86,9 +87,12 @@ class Compositor:
         self.counter = 0
         self.listeners = []
 
+    group_resolver = None   # impostato dal controller: cue → [stato dei gruppi che la contengono, dal più interno]
+
     def add(self, key, z, fit, cue=None):
         self.counter += 1
         lay = Layer(key, z, self.counter, fit, cue)
+        lay.groups_fn = self.group_resolver
         self.layers[key] = lay
         return lay
 
@@ -261,6 +265,108 @@ def layer_quad(lay, dst, W, H, out_size=None):
     return QPolygonF(pts)
 
 
+# ------------------------------------------------------------------ correzione dei gruppi
+# Un gruppo può avere la sua correzione dell'immagine (posizione, dimensione, rotazione, prospettiva, opacità,
+# ritaglio): si applica a tutte le sue cue DOPO quella di ciascuna, come se il gruppo fosse un suo «schermo»
+# (il quadro WxH) che viene spostato, ingrandito, ruotato, deformato e ritagliato. Gruppi dentro gruppi: prima il
+# più interno. Unità: px d'uscita come per le cue (la prospettiva vale alla dimensione 100%).
+
+def group_active(g):
+    """True se il gruppo ha una correzione dell'immagine (valori diversi da quelli neutri)."""
+    try:
+        if any(float(getattr(g, k, 0) or 0) for k in ("off_x", "off_y", "rotation",
+                                                       "crop_l", "crop_t", "crop_r", "crop_b")):
+            return True
+        if any(abs(float(getattr(g, k, 100) or 0) - 100.0) > 1e-6 for k in ("scale", "scale_x", "scale_y")):
+            return True
+        if abs(float(getattr(g, "opacity", 1.0)) - 1.0) > 1e-6:
+            return True
+        return has_warp(g)
+    except (TypeError, ValueError):
+        return False
+
+
+def layer_groups(lay):
+    """Stato dei gruppi (con correzione) che contengono la cue del layer, dal più interno al più esterno."""
+    fn = getattr(lay, "groups_fn", None)
+    if fn is None or lay.cue is None:
+        return []
+    try:
+        return [g for g in fn(lay.cue) if group_active(g)]
+    except Exception:  # noqa: BLE001 - mai bloccare il disegno dell'uscita
+        return []
+
+
+def group_quad(g, W, H, out_size=None):
+    """I 4 angoli del quadro WxH del gruppo dopo dimensione, posizione, rotazione e prospettiva."""
+    ow, oh = out_size if out_size else (W, H)
+    kx, ky = W / max(1, ow), H / max(1, oh)
+    sc = max(0.01, float(getattr(g, "scale", 100) or 100) / 100.0)
+    sx = sc * max(0.01, float(getattr(g, "scale_x", 100) or 100) / 100.0)
+    sy = sc * max(0.01, float(getattr(g, "scale_y", 100) or 100) / 100.0)
+    cx = W / 2.0 + float(getattr(g, "off_x", 0) or 0) * kx
+    cy = H / 2.0 + float(getattr(g, "off_y", 0) or 0) * ky
+    hw, hh = W * sx / 2.0, H * sy / 2.0
+    pts = [QPointF(cx - hw, cy - hh), QPointF(cx + hw, cy - hh), QPointF(cx + hw, cy + hh), QPointF(cx - hw, cy + hh)]
+    rot = layer_rotation(g)
+    if rot:
+        t = QTransform()
+        t.translate(cx, cy)
+        t.rotate(rot)
+        t.translate(-cx, -cy)
+        pts = [t.map(p) for p in pts]
+    if has_warp(g):
+        fx, fy = warp_factors(g)
+        pts = [QPointF(p.x() + float(w[0]) * kx * fx, p.y() + float(w[1]) * ky * fy) for p, w in zip(pts, g.warp)]
+    return QPolygonF(pts)
+
+
+def group_transform(g, W, H, out_size=None):
+    """Trasformazione (proiettiva) dal quadro WxH del gruppo alla sua posizione nell'uscita."""
+    src = QPolygonF([QPointF(0, 0), QPointF(W, 0), QPointF(W, H), QPointF(0, H)])
+    t = QTransform()
+    if not QTransform.quadToQuad(src, group_quad(g, W, H, out_size), t):
+        t = QTransform()
+    return t
+
+
+def group_clip(g, W, H, out_size=None):
+    """Ritaglio del gruppo: il rettangolo che resta del suo quadro (None se non ritaglia)."""
+    ow, oh = out_size if out_size else (W, H)
+    kx, ky = W / max(1, ow), H / max(1, oh)
+    l, t_, r, b = (max(0.0, float(getattr(g, k, 0) or 0)) for k in ("crop_l", "crop_t", "crop_r", "crop_b"))
+    if not (l or t_ or r or b):
+        return None
+    return QRectF(l * kx, t_ * ky, max(0.0, W - (l + r) * kx), max(0.0, H - (t_ + b) * ky))
+
+
+def groups_transform(groups, W, H, out_size=None):
+    """Trasformazione complessiva dei gruppi (dal più interno al più esterno) dal quadro all'uscita."""
+    t = QTransform()
+    for g in groups:
+        t = t * group_transform(g, W, H, out_size)
+    return t
+
+
+def groups_opacity(groups):
+    op = 1.0
+    for g in groups:
+        try:
+            op *= max(0.0, min(1.0, float(getattr(g, "opacity", 1.0))))
+        except (TypeError, ValueError):
+            pass
+    return op
+
+
+def apply_groups(p, groups, W, H, out_size=None):
+    """Sul QPainter: trasformazioni e ritagli dei gruppi (dal più esterno al più interno), prima del layer."""
+    for g in reversed(groups):
+        p.setTransform(group_transform(g, W, H, out_size), True)
+        clip = group_clip(g, W, H, out_size)
+        if clip is not None:
+            p.setClipRect(clip, Qt.IntersectClip)
+
+
 def draw_layer(p, lay, img, W, H, out_size):
     """Disegna un layer (crop, posizione, scala, prospettiva) nel sistema di coordinate corrente."""
     img = as_qimage(img)
@@ -336,6 +442,17 @@ def render(p, comp, W, H, ox=0.0, oy=0.0, sx=1.0, sy=1.0, handles=False, active_
     for lay in layers:
         img = lay.image
         if img is None or img.isNull() or lay.opacity <= 0.001:
+            continue
+        groups = layer_groups(lay)
+        if groups:                                  # correzione dei gruppi: dopo quella della cue
+            op = lay.opacity * groups_opacity(groups)
+            if op <= 0.001:
+                continue
+            p.save()
+            apply_groups(p, groups, cw, ch, comp.out_size)
+            p.setOpacity(max(0.0, min(1.0, op)))
+            draw_layer(p, lay, img, cw, ch, comp.out_size)
+            p.restore()
             continue
         p.setOpacity(max(0.0, min(1.0, lay.opacity)))
         draw_layer(p, lay, img, cw, ch, comp.out_size)

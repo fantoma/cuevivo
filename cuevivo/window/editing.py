@@ -416,6 +416,7 @@ class EditingMixin:
             self._structure_changed(select=[r] if r >= 0 else None)
             self.inspector.refresh_fields()
         if cue is not None and cue.type == "group":
+            self.comp.changed()                         # correzione dell'immagine del gruppo: subito in uscita
             need = cue.group_mode == "rloop" and cue.group_advance == "go"
             has = any(c.type == "groupexit" and c.group == cue.id for c in self.show_data.cues)
             if need and not has:

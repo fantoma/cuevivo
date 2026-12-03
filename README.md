@@ -460,6 +460,27 @@ How it behaves (and where it makes no sense):
 - **Random, All, Playlist, Random playlist** — the option is disabled: Random starts a single cue and All all of
   them together (there is no sequence to pace); playlists follow the natural duration of the cues (in time they
   would become a Loop: use Loop or Random loop).
+
+### Image correction of a group
+
+A group has its own **Video / Image** tab: a correction applied to **every cue of the group** (video, images,
+texts, PDF) **after each cue's own correction**, as if the group were a screen that is moved, scaled, rotated,
+distorted and cropped. Useful to give the same transformation to many cues at once (e.g. all the images of a
+Loop on a projection surface with its own position and perspective).
+
+- **Size** (and **width / height** separately), **position** (output px), **rotation** around the centre of the
+  screen, **perspective** of the 4 corners (output px at 100% size), **opacity** (multiplied by the cues' one),
+  **crop** (output px from the edges of the group frame: it is a mask that moves with the group).
+- The preview on the right shows the output with the cue playing and the **group frame** (cyan; the crop is
+  dashed): drag inside = move, drag a corner = perspective, wheel = size, Shift+wheel = rotation.
+- **Groups inside groups**: the innermost correction first, then the outer one. Then the output's 4-corner
+  correction.
+- **Presets**: the “Presets” bar next to the tabs saves the correction of the group; a **Change preset** cue
+  with the group as target brings it there (also with a transition) while the group is running. As for cues,
+  the values change only for that run: the group stays as saved. (A *Sequence* group ends as soon as it has
+  started its first cue, so its presets cannot be recalled; its saved correction always applies.)
+- The “Output · rendering” preview of a cue inside the group also shows the group correction, and its handles
+  stay on the image.
 - Below 100 ms between one cue and the next (e.g. 1/16 at high tempos) the inspector warns you; the absolute
   minimum is 50 ms. Video and images cannot keep up at those speeds.
 - A TAP key that matches a Cuevivo command is not accepted; if it is already used by another cue it moves to

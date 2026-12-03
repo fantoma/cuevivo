@@ -7,7 +7,8 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QHBoxLayout, QLabel, QToolB
 
 from . import keyframes as kf
 from .media import fmt_time
-from .video_output import Layer, corner_transform, layer_geometry, layer_quad, render, warp_factors
+from .video_output import (Layer, corner_transform, groups_transform, layer_geometry, layer_groups, layer_quad,
+                           render, warp_factors)
 
 SNAP_DIVS = (2, 3, 4, 5, 6, 8)      # Snap: guide ogni 1/n dello schermo
 SNAP_PX = 10                        # distanza (px della vista) entro cui una maniglia si aggancia
@@ -469,6 +470,7 @@ class OutputFrameView(QWidget):
             # in riproduzione: fotogramma e valori dal vivo (compresi i cambi preset)
             lay = Layer(self.cue.id, live.z, 10 ** 9, live.fit, live.cue)
             lay.image, lay.opacity = live.image, live.opacity
+            lay.groups_fn = self.comp.group_resolver        # correzione dei gruppi che la contengono
             return lay
         img = self.image_fn()
         if img is None or img.isNull():
@@ -477,7 +479,14 @@ class OutputFrameView(QWidget):
         lay = Layer(self.cue.id, int(self.cue.layer), 10 ** 9, st.fit, st)
         lay.image = img
         lay.opacity = float(st.opacity)
+        lay.groups_fn = self.comp.group_resolver
         return lay
+
+    def _screen_t(self, lay, ox, oy, w, h):
+        """Dal quadro (della cue) al widget: correzione dei gruppi che la contengono, poi quella a 4 angoli."""
+        groups = layer_groups(lay) if lay is not None else []
+        t = corner_transform(w, h, self.comp.corners, ox, oy)
+        return groups_transform(groups, w, h, self.comp.out_size) * t if groups else t
 
     def _geometry(self):
         lay = self._layer()
@@ -486,7 +495,7 @@ class OutputFrameView(QWidget):
         ox, oy, w, h = self._area()
         _, dst = layer_geometry(lay, lay.image, w, h, self.comp.out_size)
         quad = layer_quad(lay, dst, w, h, self.comp.out_size)
-        t = corner_transform(w, h, self.comp.corners, ox, oy)
+        t = self._screen_t(lay, ox, oy, w, h)
         return lay, dst, (quad, t)
 
     def paintEvent(self, e):
@@ -536,7 +545,7 @@ class OutputFrameView(QWidget):
 
     def _canvas(self, pos):
         ox, oy, w, h = self._area()
-        inv, ok = corner_transform(w, h, self.comp.corners, ox, oy).inverted()
+        inv, ok = self._screen_t(self._layer(), ox, oy, w, h).inverted()
         return (inv.map(pos) if ok else pos), w, h
 
     def mousePressEvent(self, e):

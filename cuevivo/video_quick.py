@@ -9,7 +9,8 @@ from PySide6.QtGui import QImage, QMatrix4x4, QPainter, QPolygonF, QTransform
 from PySide6.QtWidgets import QWidget
 
 from .video_output import (
-    FrameRef, _OutputMixin, corner_transform, has_warp, layer_geometry, layer_quad, layer_rotation, render,
+    FrameRef, _OutputMixin, corner_transform, group_clip, group_transform, groups_opacity, has_warp,
+    layer_geometry, layer_groups, layer_quad, layer_rotation, render,
 )
 
 QML_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "qml")
@@ -49,8 +50,40 @@ def layer_matrix(lay, img, W, H, out_size, corners):
         lt = QTransform()
         if QTransform.quadToQuad(rect_poly, layer_quad(lay, dst, W, H, out_size), lt):
             m = m * lt
-    m = m * corner_transform(W, H, corners)
+    if corners is not None:
+        m = m * corner_transform(W, H, corners)
     return src, m
+
+
+def layer_chain(lay, img, W, H, out_size, corners):
+    """Come layer_matrix, con la correzione dei gruppi. Restituisce (src, matrice del layer, ritagli): i ritagli
+    sono [(QRectF, matrice)] dal più interno al più esterno; la matrice del layer porta nel primo ritaglio (o
+    nell'uscita), quella di ogni ritaglio nel successivo (l'ultimo nell'uscita)."""
+    groups = layer_groups(lay)
+    if not groups:
+        src, m = layer_matrix(lay, img, W, H, out_size, corners)
+        return src, m, []
+    src, m = layer_matrix(lay, img, W, H, out_size, None)
+    clips = []                      # [rettangolo, matrice fino al livello successivo] in costruzione
+    cur = m                         # matrice in costruzione (verso il ritaglio successivo o l'uscita)
+    for g in groups:                # dal più interno
+        clip = group_clip(g, W, H, out_size)
+        if clip is not None:
+            tl = QTransform.fromTranslate(-clip.x(), -clip.y())
+            cur = cur * tl          # fino al riquadro di questo ritaglio (origine in alto a sinistra)
+            if clips:
+                clips[-1][1] = cur
+            else:
+                m = cur
+            clips.append([clip, None])
+            cur = QTransform.fromTranslate(clip.x(), clip.y())
+        cur = cur * group_transform(g, W, H, out_size)
+    cur = cur * corner_transform(W, H, corners)
+    if clips:
+        clips[-1][1] = cur
+    else:
+        m = cur
+    return src, m, [(r, t) for r, t in clips]
 
 
 if QQuickWidget is not None:
@@ -99,6 +132,8 @@ if QQuickWidget is not None:
             self.setSource(QUrl.fromLocalFile(os.path.join(QML_DIR, "output.qml")))
             self.root = self.rootObject()
             self.layer_comp = QQmlComponent(self.engine(), QUrl.fromLocalFile(os.path.join(QML_DIR, "layer.qml")))
+            # ritagli della correzione dei gruppi (contenitori che tagliano il layer)
+            self.clip_comp = QQmlComponent(self.engine(), QUrl.fromLocalFile(os.path.join(QML_DIR, "groupclip.qml")))
             self.items = {}                   # chiave layer -> (elemento, sink video, ultimo fotogramma/immagine)
             self.gen = 0
             self.engine_name = "quick"
@@ -196,8 +231,33 @@ if QQuickWidget is not None:
                 vo = obj.findChild(QObject, "vo")
                 img = obj.findChild(QObject, "img")
                 sink = vo.property("videoSink") if vo is not None else None
-                it = self.items[key] = {"obj": obj, "sink": sink, "img": img, "last": None}
+                it = self.items[key] = {"obj": obj, "sink": sink, "img": img, "last": None, "clips": []}
             return it
+
+        def _clips(self, it, clips):
+            """Contenitori di ritaglio dei gruppi per un layer: tanti quanti i ritagli, incatenati dal più esterno
+            (figlio della scena) al più interno (che contiene il layer). Restituisce l'elemento in cima."""
+            have = it["clips"]
+            while len(have) > len(clips):
+                c = have.pop()
+                it["obj"].setParentItem(self.root)
+                c.setProperty("visible", False)
+                c.deleteLater()
+            while len(have) < len(clips):
+                c = self.clip_comp.create()
+                if c is None:
+                    return it["obj"]
+                c.setParent(self.root)
+                have.append(c)
+            parent = self.root
+            for c, (rect, t) in zip(reversed(have), reversed(clips)):     # dal più esterno
+                c.setParentItem(parent)
+                c.setProperty("width", rect.width())
+                c.setProperty("height", rect.height())
+                c.setProperty("m", qt_matrix(t))
+                parent = c
+            it["obj"].setParentItem(parent)
+            return have[-1] if have else it["obj"]
 
         def sync(self):
             """Porta la scena allo stato del compositore (chiamata a ogni cambiamento dei layer)."""
@@ -220,7 +280,8 @@ if QQuickWidget is not None:
                     return
                 seen.add(lay.key)
                 obj = it["obj"]
-                src, m = layer_matrix(lay, img, W, H, comp.out_size, comp.corners)
+                src, m, clips = layer_chain(lay, img, W, H, comp.out_size, comp.corners)
+                top = self._clips(it, clips) if (clips or it["clips"]) else obj
                 video = isinstance(img, FrameRef)
                 obj.setProperty("isVideo", video)
                 obj.setProperty("srcX", src.x())
@@ -230,9 +291,10 @@ if QQuickWidget is not None:
                 obj.setProperty("width", src.width())
                 obj.setProperty("height", src.height())
                 obj.setProperty("m", qt_matrix(m))
-                obj.setProperty("opacity", max(0.0, min(1.0, float(lay.opacity))))
-                obj.setProperty("visible", lay.opacity > 0.001)
-                obj.setProperty("z", float(lay.z) * 1e6 + float(lay.order % 1000000))
+                op = float(lay.opacity) * groups_opacity(layer_groups(lay))
+                obj.setProperty("opacity", max(0.0, min(1.0, op)))
+                obj.setProperty("visible", op > 0.001)
+                top.setProperty("z", float(lay.z) * 1e6 + float(lay.order % 1000000))
                 if it["last"] is not img:
                     it["last"] = img
                     if video:
@@ -247,6 +309,9 @@ if QQuickWidget is not None:
                 self.images.images.pop(key, None)
                 it["obj"].setProperty("visible", False)
                 it["obj"].deleteLater()
+                for c in it["clips"]:
+                    c.setProperty("visible", False)
+                    c.deleteLater()
             self.overlay.update()
 
         def place_on_screen(self, screen, fullscreen):

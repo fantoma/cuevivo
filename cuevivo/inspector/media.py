@@ -1491,6 +1491,109 @@ class MediaTabsMixin:
         split.setSizes([w.sizeHint().width() + 20, 600])
         return outer
 
+    def _tab_group_visual(self):
+        """Gruppo › Video / Immagine: correzione dell'immagine applicata a tutte le cue del gruppo, dopo quella
+        di ciascuna (dimensione, larghezza e altezza, posizione, rotazione, prospettiva, opacità, ritaglio)."""
+        cue = self.cue
+        outer = QWidget()
+        h = QHBoxLayout(outer)
+        h.setContentsMargins(0, 0, 0, 0)
+        w = QWidget()
+        f = QFormLayout(w)
+        note = QLabel(tr("Vale per tutte le cue del gruppo (video, immagini, testi, PDF), dopo la correzione di "
+                         "ciascuna: come se il gruppo fosse uno schermo che si sposta, ingrandisce, ruota, deforma "
+                         "e ritaglia. Gruppi dentro gruppi: prima il più interno."))
+        note.setWordWrap(True)
+        note.setStyleSheet("color:#888;")
+        f.addRow(note)
+        f.addRow(tr("Dimensione"), self._size_row())
+        wh = QHBoxLayout()
+        wh.addWidget(QLabel(tr("larghezza")))
+        wh.addWidget(self._dspin("scale_x", 1, 1000, 1, 1, " %"))
+        wh.addWidget(QLabel(tr("altezza")))
+        wh.addWidget(self._dspin("scale_y", 1, 1000, 1, 1, " %"))
+        wh.addStretch(1)
+        f.addRow(tr("Deformazione"), wh)
+        f.addRow(tr("Opacità"), self._opacity_spin())
+        rot = QHBoxLayout()
+        rsp = self._dspin("rotation", -360, 360, 1, 1, "°")
+        rot.addWidget(rsp)
+        for text, fn in (("↺ 90°", lambda v: v - 90), ("↻ 90°", lambda v: v + 90), ("0°", lambda v: 0.0)):
+            b = QPushButton(text)
+            b.setFixedWidth(52)
+
+            def turn(_c=False, fn=fn):
+                nv = fn(float(cue.rotation or 0))
+                rsp.setValue(nv % 360 if abs(nv) > 360 else nv)
+            b.clicked.connect(turn)
+            rot.addWidget(b)
+        rot.addStretch(1)
+        f.addRow(tr("Rotazione"), rot)
+        pos = QGridLayout()
+        pos.addWidget(QLabel("X"), 0, 0)
+        pos.addWidget(self._ispin("off_x", -16384, 16384, suffix=" px"), 0, 1)
+        pos.addWidget(QLabel("Y"), 0, 2)
+        pos.addWidget(self._ispin("off_y", -16384, 16384, suffix=" px"), 0, 3)
+        f.addRow(tr("Spostamento (px uscita)"), pos)
+        warp = QGridLayout()
+        for i, lab in enumerate((tr("↖ alto sx"), tr("↗ alto dx"), tr("↘ basso dx"), tr("↙ basso sx"))):
+            warp.addWidget(QLabel(lab), i, 0)
+            for j, ax in enumerate(("x", "y")):
+                warp.addWidget(QLabel(ax), i, 1 + j * 2)
+                warp.addWidget(self._warp_spin(i, j), i, 2 + j * 2)
+        f.addRow(tr("Prospettiva (px uscita alla dimensione 100%)"), warp)
+        crop = QGridLayout()
+        for i, (lab, attr) in enumerate((("sx", "crop_l"), ("dx", "crop_r"), ("alto", "crop_t"), ("basso", "crop_b"))):
+            crop.addWidget(QLabel(lab), i // 2, (i % 2) * 2)
+            crop.addWidget(self._ispin(attr, 0, 16384, suffix=" px"), i // 2, (i % 2) * 2 + 1)
+        f.addRow(tr("Ritaglio (px uscita, dai bordi del quadro)"), crop)
+        reset = QPushButton(tr("Reimposta la correzione del gruppo"))
+
+        def do_reset():
+            for a in ("crop_l", "crop_t", "crop_r", "crop_b", "off_x", "off_y"):
+                setattr(cue, a, 0)
+            cue.rotation = 0.0
+            cue.scale = cue.scale_x = cue.scale_y = 100.0
+            cue.opacity = 1.0
+            cue.warp = [[0, 0], [0, 0], [0, 0], [0, 0]]
+            self.refresh_fields()
+            self._emit()
+            view.update()
+        reset.clicked.connect(do_reset)
+        f.addRow(reset)
+        hint = QLabel(tr("Anteprima: trascina dentro il quadro = sposta, trascina un angolo = prospettiva, rotella = "
+                         "dimensione, Maiusc+rotella = rotazione. Preset: barra «Preset» accanto ai tab; si "
+                         "richiamano con la cue «Cambia preset» mentre il gruppo è in esecuzione."))
+        hint.setWordWrap(True)
+        hint.setStyleSheet("color:#888; font-size:10px;")
+        f.addRow(hint)
+        left = self._scrolled(w)
+        left.setMinimumWidth(min(w.sizeHint().width() + 20, 260))
+        left.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        from PySide6.QtWidgets import QSplitter
+        from ..ui_groupframe import GroupFrameView
+        split = QSplitter(Qt.Horizontal)
+        split.setChildrenCollapsible(False)
+        split.addWidget(left)
+        view = GroupFrameView(cue, self.ctrl.comp)
+        self.group_frame = view
+
+        def state():
+            inst = self.ctrl.instances.get(cue.id)
+            return getattr(inst, "view", None) or cue
+        view.state_fn = state
+
+        def dragged():
+            self.refresh_fields()
+            self._emit()
+        view.changed.connect(dragged)
+        split.addWidget(view)
+        split.setStretchFactor(0, 0)
+        split.setStretchFactor(1, 1)
+        split.setSizes([w.sizeHint().width() + 20, 500])
+        h.addWidget(split, 1)
+        return outer
+
     def _update_px_labels(self):
         """Mostra la risoluzione del sorgente e dell'uscita accanto ai campi in pixel."""
         cue = self.cue

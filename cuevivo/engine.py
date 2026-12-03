@@ -178,9 +178,9 @@ def _warp_list(w):
 class Morph:
     """Transizione dei valori visivi (crop, posizione, scala, prospettiva) di un'istanza verso un preset."""
 
-    def __init__(self, view, pv, dur, shape):
+    def __init__(self, view, pv, dur, shape, keys=VIS_MORPH):
         self.view = view
-        self.start = {k: float(getattr(view, k)) for k in VIS_MORPH if k in pv}
+        self.start = {k: float(getattr(view, k)) for k in keys if k in pv}
         self.end = {k: float(pv[k]) for k in self.start}
         self.w0 = _warp_list(getattr(view, "warp", None))
         self.w1 = _warp_list(pv.get("warp")) if "warp" in pv else None
@@ -259,6 +259,12 @@ class SendsMorph:
 def start_preset(inst, target, vis_name, aud_name, dur, shape):
     """«Cambia preset»: porta un'istanza in esecuzione verso un preset della sua cue. La corsia
     interessata smette di seguire i keyframe e parte dal valore che ha in quel momento."""
+    if isinstance(inst, GroupInstance):
+        # gruppo: correzione dell'immagine del gruppo (anche l'opacità, che sfuma con gli altri valori)
+        if vis_name and getattr(inst, "view", None) is not None:
+            pv = target.preset_dict("visual").get(vis_name) or {}
+            inst.morph = Morph(inst.view, pv, dur, shape, VIS_MORPH + ("opacity",))
+        return
     voice = getattr(inst, "voice", None)
     if aud_name:
         pa = target.preset_dict("audio").get(aud_name) or {}
@@ -1890,6 +1896,8 @@ class GroupInstance(Instance):
         from .groups import members
         c = self.cue
         ctrl = self.ctrl
+        self.view = CueView(c)            # correzione dell'immagine del gruppo (con i «Cambia preset»)
+        self.morph = None
         self.lst, i = ctrl.show.list_of(c.id)
         self.pool = members(self.lst.cues, i, playable=True) if self.lst is not None else []
         self.pool = [m for m in self.pool if not ctrl.show.cue_disabled(m, self.lst)]   # senza le disabilitate
@@ -2044,6 +2052,12 @@ class GroupInstance(Instance):
         self._play(nxt, float(self.cue.group_xfade or 0) if xfade is None else xfade)
 
     def tick(self, now, dt):
+        m = getattr(self, "morph", None)
+        if m is not None and not m.done:
+            m.step(dt)
+        self._tick_group(now, dt)
+
+    def _tick_group(self, now, dt):
         if self.done or self.paused:
             return
         self.elapsed += dt
@@ -2635,6 +2649,8 @@ class Controller(QObject):
         self.audio = audio
         self.loader = loader
         self.comp = comp
+        comp.group_resolver = self.group_states      # correzione dell'immagine dei gruppi (video_output)
+        self._gtable = (None, -1.0, {})              # (show, ora, id → gruppo): rifatta ogni mezzo secondo
         self.instances = {}
         self.pending = []      # [scatto_al_clock, cue, cascade]
         self.playheads = {}    # id lista -> indice della cue in standby
@@ -2704,6 +2720,29 @@ class Controller(QObject):
         if self.show.settings.get("go_target", "main") == "panel":
             return self.show.current
         return self.show.main
+
+    def group_states(self, cue):
+        """Gruppi che contengono la cue, dal più interno: per ciascuno la vista dell'istanza in esecuzione (con
+        i «Cambia preset» in corso) oppure la cue del gruppo. Serve alla correzione dell'immagine dei gruppi."""
+        gid = getattr(cue, "group", "") or ""
+        if not gid:
+            return []
+        show, when, table = self._gtable
+        now = time.monotonic()
+        if show is not self.show or now - when > 0.5:
+            table = {c.id: c for c in self.show.all_cues() if c.type == "group"}
+            self._gtable = (self.show, now, table)
+        out, seen = [], set()
+        while gid and gid not in seen:
+            seen.add(gid)
+            g = table.get(gid)
+            if g is None:
+                break
+            inst = self.instances.get(gid)
+            view = getattr(inst, "view", None) if isinstance(inst, GroupInstance) and not inst.done else None
+            out.append(view if view is not None else g)
+            gid = getattr(g, "group", "") or ""
+        return out
 
     def image(self, path):
         img = self._images.get(path)

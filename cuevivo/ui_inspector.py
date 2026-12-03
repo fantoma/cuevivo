@@ -365,6 +365,12 @@ class Inspector(MediaTabsMixin, TextTabMixin, ControlTabsMixin, MixerTabMixin, S
             add(self._tab_midiout(), tr("MIDI out"), key="MIDI out")
         if t == "group":
             add(self._tab_group(), tr("Gruppo"), key="Gruppo")
+            # correzione dell'immagine del gruppo (dopo quella di ciascuna cue), con i suoi preset
+            add(self._tab_group_visual(), tr("Video / Immagine"), scroll=False, key="Video / Immagine")
+            self.preset_bar = self._preset_bar("visual")
+            self._compact_preset_bar()
+            self.tabs.setCornerWidget(self.preset_bar, Qt.TopRightCorner)
+            self.preset_bar.show()
         if t == "groupexit":
             add(self._tab_groupexit(), tr("Esci dal gruppo"), key="Esci dal gruppo")
         if t == "stoppanel":
