@@ -58,20 +58,22 @@ def export_bundle(show, zip_path, progress=None):
     data = show.to_data(None)
     data["original_path"] = None
     used, files, missing = {}, {}, []
+    from .masks import file_shapes
     for d in _cue_dicts(data):
-        f = d.get("file") or ""
-        d.pop("file_rel", None)
-        if not f:
-            continue
-        if not os.path.isfile(f):
-            if f not in missing:
-                missing.append(f)
-            continue
-        ap = os.path.abspath(f)
-        if ap not in files:
-            files[ap] = _arcname(ap, base, used)
-        d["file"] = MISSING_PREFIX + files[ap]
-        d["file_rel"] = files[ap]
+        for s in [d] + list(file_shapes(d)):        # il file della cue e le immagini PNG delle sue maschere
+            f = s.get("file") or ""
+            s.pop("file_rel", None)
+            if not f:
+                continue
+            if not os.path.isfile(f):
+                if f not in missing:
+                    missing.append(f)
+                continue
+            ap = os.path.abspath(f)
+            if ap not in files:
+                files[ap] = _arcname(ap, base, used)
+            s["file"] = MISSING_PREFIX + files[ap]
+            s["file_rel"] = files[ap]
     show_name = file_basename(show.path) if show.path else "show.cueshow"
     if not show_name.lower().endswith(".cueshow"):
         show_name += ".cueshow"

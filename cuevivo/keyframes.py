@@ -8,6 +8,7 @@ prima del primo e dopo l'ultimo restano fermi.
 from .i18n import tr
 
 BASE = "__base__"
+VIS_SWITCH = ("mask", "mask_space", "mask_invert")     # maschera: non si anima, cambia all'inizio del passaggio
 BASE_LABEL = tr("Valori base della cue")
 KINDS = ("visual", "audio")
 KIND_LABELS = {"visual": tr("Immagine"), "audio": tr("Audio")}
@@ -107,6 +108,8 @@ def visual_values(cue, name):
     v = {k: float(getattr(cue, k)) for k in VIS_NUM}
     v["warp"] = _warp4(cue.warp)
     v["fit"] = cue.fit
+    for k in VIS_SWITCH:
+        v[k] = getattr(cue, k, None)
     if name != BASE:
         p = cue.preset_dict("visual").get(name) or {}
         for k in VIS_NUM:
@@ -116,6 +119,9 @@ def visual_values(cue, name):
             v["warp"] = _warp4(p["warp"])
         if "fit" in p:
             v["fit"] = p["fit"]
+        for k in VIS_SWITCH:
+            if k in p:
+                v[k] = p[k]
     return v
 
 
@@ -123,6 +129,8 @@ def interp_visual(a, b, f):
     out = {k: _lerp(a[k], b[k], f) for k in VIS_NUM}
     out["warp"] = [[_lerp(p[0], q[0], f), _lerp(p[1], q[1], f)] for p, q in zip(a["warp"], b["warp"])]
     out["fit"] = a["fit"] if f < 1.0 else b["fit"]
+    for k in VIS_SWITCH:
+        out[k] = a.get(k) if f <= 0.0 else b.get(k)
     return out
 
 

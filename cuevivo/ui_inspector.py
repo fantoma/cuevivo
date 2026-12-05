@@ -43,6 +43,7 @@ class Inspector(MediaTabsMixin, TextTabMixin, ControlTabsMixin, MixerTabMixin, S
         self.info_label = None
         self.src_label = self.out_label = None
         self.crop_panel = None
+        self.mask_panel = None
         self.file_edit = self.file_state = self.preset_bar = None
         self.size_fn = None       # cue -> (w, h) del sorgente
         self.out_size_fn = None   # -> (w, h) dell'uscita
@@ -247,6 +248,11 @@ class Inspector(MediaTabsMixin, TextTabMixin, ControlTabsMixin, MixerTabMixin, S
                 pass
         if self.crop_panel is not None:
             self.crop_panel.refresh()
+        if getattr(self, "mask_panel", None) is not None:
+            try:
+                self.mask_panel.reload()
+            except RuntimeError:
+                pass
         mp = getattr(self, "markers_panel", None)
         if mp is not None:
             try:
@@ -299,6 +305,7 @@ class Inspector(MediaTabsMixin, TextTabMixin, ControlTabsMixin, MixerTabMixin, S
         self.file_state = None
         self.src_label = self.out_label = None
         self.crop_panel = None
+        self.mask_panel = None
         self.audio_kbar = None
         self.preset_bar = None
         self.markers_panel = None
@@ -339,6 +346,7 @@ class Inspector(MediaTabsMixin, TextTabMixin, ControlTabsMixin, MixerTabMixin, S
             add(self._tab_image_time(), tr("Tempi"), key="Tempi e loop")
         if visual is not None:
             add(visual, tr("Video / Immagine"), scroll=False, key="Video / Immagine")
+            add(self._tab_mask(), tr("Maschera"), scroll=False, key="Maschera")
         if t in ("audio", "video", "image", "pdf"):
             # preset della cue (audio e video insieme), sulla riga dei tab
             self.preset_bar = self._preset_bar()
@@ -395,6 +403,21 @@ class Inspector(MediaTabsMixin, TextTabMixin, ControlTabsMixin, MixerTabMixin, S
             self._tab_restoring = False
         from .ui_elide import tame_combos
         tame_combos(self.tabs)          # menu con nomi di cue/file lunghi: non allargano l'ispettore
+
+    def _tab_mask(self):
+        """Maschera vettoriale della cue (forme in scala di grigi, con anteprima dal vivo)."""
+        from .ui_mask import MaskPanel
+        cp = self.crop_panel
+        self.mask_panel = MaskPanel(self.cue, self.ctrl.comp, cp.still, cp.state, cp.locked)
+
+        def edited():
+            self.show_fn().dirty = True
+            self.ctrl.comp.changed()
+            self.edited.emit(False)
+            if self.crop_panel is not None:
+                self.crop_panel.out_view.update()
+        self.mask_panel.changed.connect(edited)
+        return self.mask_panel
 
     def _tab_chosen(self, i):
         """Scheda scelta dall'utente: si ricorda (anche al prossimo avvio)."""

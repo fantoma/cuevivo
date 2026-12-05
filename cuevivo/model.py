@@ -29,7 +29,7 @@ TYPE_ICONS = {
 PRESET_KINDS = {
     "audio": ["level_db", "fade_in", "fade_out", "matrix", "out_levels", "curve", "fx", "sends"],
     "visual": ["crop_l", "crop_t", "crop_r", "crop_b", "rotation", "off_x", "off_y", "scale", "scale_x", "scale_y", "warp",
-               "opacity", "fit"],
+               "opacity", "fit", "mask", "mask_space", "mask_invert"],
     # bus effetti (vedi buses.py): rack, matrice d'uscita, volume e mute
     "bus": ["fx", "matrix", "out_levels", "level_db", "mute", "trims", "input"],
 }
@@ -154,6 +154,9 @@ class Cue:
         "scale_x": 100.0, "scale_y": 100.0,
         # deformazione prospettica: spostamento (px uscita) dei 4 angoli alto-sx, alto-dx, basso-dx, basso-sx
         "warp": [[0, 0], [0, 0], [0, 0], [0, 0]],
+        # maschera vettoriale in scala di grigi (masks.py): forme, riferimento («image» segue l'immagine, «screen»
+        # ferma sullo schermo) e inversione
+        "mask": [], "mask_space": "image", "mask_invert": False,
         # fade
         "target": "", "fade_duration": 3.0, "fade_shape": "scurve",
         "fade_level": True, "target_db": MIN_DB, "fade_opacity": True,
@@ -271,6 +274,13 @@ class Cue:
                 d["file_rel"] = portable_rel(os.path.relpath(self.file, base_dir))
             except ValueError:
                 pass
+        if base_dir:
+            from .masks import file_shapes
+            for s in file_shapes(d):                    # immagini PNG delle maschere: anche relative
+                try:
+                    s["file_rel"] = portable_rel(os.path.relpath(s["file"], base_dir))
+                except ValueError:
+                    pass
         for k, v in (getattr(self, "_extra", None) or {}).items():   # campi di una versione più recente
             d.setdefault(k, copy.deepcopy(v))
         return d
@@ -305,6 +315,13 @@ class Cue:
             alt = os.path.normpath(os.path.join(base_dir, local_path(d["file_rel"])))
             if os.path.exists(alt):
                 c.file = alt
+        if base_dir:
+            from .masks import file_shapes
+            for s in file_shapes({"mask": c.mask, "presets": c.presets}):
+                if not os.path.exists(s["file"]) and s.get("file_rel"):
+                    alt = os.path.normpath(os.path.join(base_dir, local_path(s["file_rel"])))
+                    if os.path.exists(alt):
+                        s["file"] = alt
         return c
 
     # ---- video: fade e crossfade del loop dell'immagine (uguali all'audio se collegati)

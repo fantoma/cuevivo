@@ -1,7 +1,7 @@
 """Uscita video: composizione dei layer e correzione geometrica a 4 angoli (corner pin)."""
 from .i18n import tr
 from PySide6.QtCore import QPointF, QRect, QRectF, Qt, Signal, QTimer
-from PySide6.QtGui import QColor, QFont, QPainter, QPen, QPolygonF, QTransform, QBrush
+from PySide6.QtGui import QBrush, QColor, QFont, QImage, QPainter, QPen, QPolygonF, QTransform
 from PySide6.QtWidgets import QWidget
 
 try:
@@ -229,6 +229,8 @@ def layer_covers(top, under, out_size=(1920, 1080)):
         c = top.cue
         if c is not None and float(getattr(c, "opacity", 1.0) or 0) < 0.995:
             return False
+        if c is not None and getattr(c, "mask", None):     # con una maschera lascia vedere sotto
+            return False
         W, H = out_size
         tq = QPolygonF([layer_quad(top, layer_geometry(top, ti, W, H, out_size)[1], W, H, out_size).at(i)
                         for i in range(4)])
@@ -373,6 +375,14 @@ def draw_layer(p, lay, img, W, H, out_size):
     if img is None or img.isNull():
         return
     src, dst = layer_geometry(lay, img, W, H, out_size)
+    c = lay.cue
+    if c is not None and getattr(c, "mask", None) and getattr(c, "mask_space", "image") != "screen":
+        # maschera che segue l'immagine: sulla parte ritagliata, in px dell'immagine
+        from .masks import apply_mask, mask_image
+        piece = img.copy(src.toAlignedRect())
+        if not piece.isNull():
+            img = apply_mask(piece, mask_image(c, piece.width(), piece.height(), piece.width()))
+            src = QRectF(0, 0, img.width(), img.height())
     if has_warp(lay.cue) or layer_rotation(lay.cue):
         rect_poly = QPolygonF([dst.topLeft(), dst.topRight(), dst.bottomRight(), dst.bottomLeft()])
         lt = QTransform()
@@ -444,6 +454,30 @@ def render(p, comp, W, H, ox=0.0, oy=0.0, sx=1.0, sy=1.0, handles=False, active_
         if img is None or img.isNull() or lay.opacity <= 0.001:
             continue
         groups = layer_groups(lay)
+        c = lay.cue
+        if c is not None and getattr(c, "mask", None) and getattr(c, "mask_space", "image") == "screen":
+            # maschera ferma sullo schermo: la cue in un suo foglio (quadro WxH), mascherato, poi gruppi e angoli
+            from .masks import apply_mask, mask_image
+            bw, bh = max(1, int(round(cw))), max(1, int(round(ch)))
+            buf = QImage(bw, bh, QImage.Format_ARGB32_Premultiplied)
+            buf.fill(0)
+            bp = QPainter(buf)
+            bp.setRenderHint(QPainter.SmoothPixmapTransform, True)
+            bp.setRenderHint(QPainter.Antialiasing, True)
+            bp.scale(bw / max(1e-6, cw), bh / max(1e-6, ch))
+            draw_layer(bp, lay, img, cw, ch, comp.out_size)
+            bp.end()
+            buf = apply_mask(buf, mask_image(c, bw, bh, (comp.out_size or (bw, bh))[0]))
+            op = lay.opacity * (groups_opacity(groups) if groups else 1.0)
+            if op <= 0.001:
+                continue
+            p.save()
+            if groups:
+                apply_groups(p, groups, cw, ch, comp.out_size)
+            p.setOpacity(max(0.0, min(1.0, op)))
+            p.drawImage(QRectF(0, 0, cw, ch), buf)
+            p.restore()
+            continue
         if groups:                                  # correzione dei gruppi: dopo quella della cue
             op = lay.opacity * groups_opacity(groups)
             if op <= 0.001:

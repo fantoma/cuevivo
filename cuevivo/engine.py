@@ -190,6 +190,9 @@ class Morph:
         self.done = False
         if "fit" in pv:
             view.override("fit", pv["fit"])
+        for k in kf.VIS_SWITCH:                              # maschera: cambia subito (non si anima)
+            if k in pv:
+                view.override(k, pv[k])
         self._apply(0.0 if self.dur > 0 else 1.0)
 
     def _apply(self, t):
@@ -343,6 +346,7 @@ def markers_state(cue, base, pos, duration=0.0):
     vals = {k: float(getattr(base, k)) for k in kf.VIS_NUM}
     warp = [list(map(float, p)) for p in (getattr(base, "warp", None) or [[0, 0]] * 4)]
     fit = base.fit
+    sw = {k: getattr(base, k, None) for k in kf.VIS_SWITCH}
     last = None
     for at, dur, m in sorted(wins, key=lambda w: w[0]):
         pv = cue.preset_dict("visual")[m["preset"]]
@@ -356,12 +360,17 @@ def markers_state(cue, base, pos, duration=0.0):
             warp = [[a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f] for a, b in zip(warp, w1)]
         if "fit" in pv and f >= 1.0:
             fit = pv["fit"]
+        for k in kf.VIS_SWITCH:
+            if k in pv:
+                sw[k] = pv[k]
         last = (m, f)
     view = CueView(cue)
     for k in kf.VIS_NUM:
         view.override(k, vals[k])
     view.override("warp", warp)
     view.override("fit", fit)
+    for k in kf.VIS_SWITCH:
+        view.override(k, sw[k])
     view.active = getattr(base, "active", ("", "", 0))
     view.marker = last
     return view
@@ -381,6 +390,8 @@ def state_at(cue, T):
         view.override(k, vals[k])
     view.override("warp", vals["warp"])
     view.override("fit", vals["fit"])
+    for k in kf.VIS_SWITCH:
+        view.override(k, vals[k])
     view.active = (na, nb, f)
     return view
 
@@ -574,7 +585,7 @@ class KeyframeMixin:
             view = getattr(self, "view", None)
             if view is not None:
                 ov = view.__dict__["_ov"]
-                for k in list(VIS_MORPH) + ["warp", "fit"]:
+                for k in list(VIS_MORPH) + ["warp", "fit"] + list(kf.VIS_SWITCH):
                     ov.pop(k, None)
             self.kf_op_ratio = 1.0
             self.fade_to(None, float(c.opacity), 0.0, "linear", False)
@@ -654,6 +665,8 @@ class KeyframeMixin:
                     view.override(k, vals[k])
                 view.override("warp", vals["warp"])
                 view.override("fit", vals["fit"])
+                for k in kf.VIS_SWITCH:
+                    view.override(k, vals[k])
                 base = float(c.opacity)
                 self.kf_op_ratio = vals["opacity"] / base if base > 1e-3 else vals["opacity"]
             else:

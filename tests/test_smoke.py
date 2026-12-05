@@ -507,7 +507,8 @@ def t_inspector_layout(w):
     tabs = lambda: [ins.tabs.tabText(i) for i in range(ins.tabs.count())]
     ins.set_cue(v)
     run(0.3)
-    assert tabs() == [tr("Base"), tr("Trigger"), tr("Tempi e loop"), tr("Audio"), tr("Effetti"), tr("Video / Immagine")], tabs()
+    assert tabs() == [tr("Base"), tr("Trigger"), tr("Tempi e loop"), tr("Audio"), tr("Effetti"), tr("Video / Immagine"),
+                      tr("Maschera")], tabs()
     assert isinstance(ins.tabs.cornerWidget(Qt.TopRightCorner), CuePresetBar)
     ins.set_cue(b)
     assert tabs() == [tr("Base"), tr("Trigger")] and ins.tabs.cornerWidget(Qt.TopRightCorner) is None
@@ -6046,7 +6047,7 @@ def t_group_correction(w):
         src, m, clips = layer_chain(lay, lay.image, W, H, (1920, 1080), w.comp.corners)
         assert len(clips) == 1
         tot = m
-        for _r, t in clips:
+        for _k, _r, t in clips:
             tot = tot * t
         from cuevivo.video_output import corner_transform, groups_transform
         ref = layer_matrix(lay, lay.image, W, H, (1920, 1080), None)[1] * \
@@ -6119,6 +6120,189 @@ def t_group_correction(w):
     d = Show.from_data(sh.to_data(None), None)
     g2 = d.by_id(inner.id)
     assert g2.scale == inner.scale and g2.off_x == inner.off_x and "pieno" in g2.preset_dict("visual")
+
+
+def t_masks(w):
+    """Maschere vettoriali: forme, operazioni, sfumatura, uscita classica nei due riferimenti, preset, catena
+    GPU, salvataggio e editor con il mouse."""
+    from PySide6.QtCore import QPoint, QPointF, Qt
+    from PySide6.QtGui import QColor, QImage, QPainter
+    from PySide6.QtTest import QTest
+    from cuevivo import masks
+    from cuevivo.masks import default_shape, render_array
+    from cuevivo.video_output import layer_covers, render
+    # --- calcolo della maschera
+    r = default_shape("rect")
+    r.update(x=0.25, y=0.25, w=0.5, h=0.5, gray=0.5)
+    a = render_array([r], False, 200, 100, 200)
+    assert abs(int(a[50, 100]) - 128) <= 1 and a[5, 5] == 0, (a[50, 100], a[5, 5])
+    assert render_array([r], True, 200, 100, 200)[5, 5] == 255
+    full = default_shape("rect")
+    full.update(x=0, y=0, w=1, h=1)
+    hole = default_shape("ellipse")
+    hole.update(x=0.4, y=0.4, w=0.2, h=0.2, op="sub")
+    a = render_array([full, hole], False, 200, 100, 200)
+    assert a[50, 100] == 0 and a[5, 5] == 255
+    for op, want in (("inter", 128), ("xor", 127), ("max", 255), ("min", 128)):
+        r2 = dict(r, op=op, gray=0.5)
+        v = int(render_array([full, r2], False, 200, 100, 200)[50, 100])
+        assert abs(v - want) <= 2, (op, v)
+    soft = default_shape("rect")
+    soft.update(x=0.5, y=0, w=0.5, h=1, feather=20)
+    row = render_array([soft], False, 400, 100, 400)[50]
+    assert row[150] < 10 and row[250] > 245 and 90 < row[200] < 165, (row[150], row[200], row[250])
+    assert all(int(row[i]) <= int(row[i + 1]) + 1 for i in range(150, 250))          # sale senza salti
+    # la sfumatura è in px del riferimento: a metà risoluzione è larga la metà (in px), uguale in proporzione
+    half = render_array([soft], False, 200, 50, 400)[25]
+    assert abs(int(half[100]) - int(row[200])) <= 12, (half[100], row[200])
+    lg = default_shape("lgrad")
+    a = render_array([lg], False, 200, 10, 200)
+    assert a[5, 1] > 245 and a[5, 198] < 10 and 100 < a[5, 100] < 155, (a[5, 1], a[5, 100], a[5, 198])
+    pg = os.path.join(TMP, "mask_png.png")
+    im = QImage(40, 20, QImage.Format_Grayscale8)
+    im.fill(QColor(0, 0, 0))
+    pa = QPainter(im)
+    pa.fillRect(0, 0, 20, 20, QColor(255, 255, 255))
+    pa.end()
+    im.save(pg)
+    ps = default_shape("png")
+    ps["file"] = pg
+    a = render_array([ps], False, 200, 100, 200)
+    assert a[50, 20] > 245 and a[50, 180] < 10, (a[50, 20], a[50, 180])
+    # GPU: alfa precorretto perché la smoothstep di MultiEffect dia un'opacità lineare
+    for v in (0, 64, 128, 192, 255):
+        x = masks._INV_SMOOTH[v] / 255.0
+        assert abs(x * x * (3 - 2 * x) * 255 - v) < 1.5, v
+    # --- uscita classica
+    p = os.path.join(TMP, "mask_white.png")
+    im = QImage(640, 360, QImage.Format_RGB32)
+    im.fill(QColor(255, 255, 255))
+    im.save(p)
+    sh = Show()
+    sh.settings["output_fullscreen"] = False
+    c = Cue("image", number="1", name="M", file=p, fit="fill")
+    e = default_shape("ellipse")
+    c.mask = [e]
+    sh.cues = [c]
+    w._set_show(sh)
+    run(0.2)
+    w.go()
+    assert wait_until(lambda: c.id in w.ctrl.instances and w.ctrl.instances[c.id].layer.image is not None, 5)
+    run(0.3)
+    W, H = 960, 540
+
+    def shot():
+        w.comp.out_size = (1920, 1080)
+        out = QImage(W, H, QImage.Format_RGB32)
+        out.fill(0)
+        pa = QPainter(out)
+        render(pa, w.comp, W, H, output=True)
+        pa.end()
+        return out
+    o = shot()
+    assert o.pixelColor(480, 270).lightness() > 245 and o.pixelColor(20, 20).lightness() < 10
+    lay = w.ctrl.instances[c.id].layer
+    assert not layer_covers(lay, lay)                       # con la maschera lascia vedere sotto
+    # che segue l'immagine: si sposta con lei; ferma sullo schermo: resta dov'è
+    c.off_x = 480
+    run(0.1)
+    o = shot()
+    assert o.pixelColor(720, 270).lightness() > 245 and o.pixelColor(300, 270).lightness() < 10   # off_x: 240 qui
+    c.mask_space = "screen"
+    run(0.1)
+    o = shot()
+    assert o.pixelColor(600, 270).lightness() > 245 and o.pixelColor(900, 270).lightness() < 10 \
+        and o.pixelColor(100, 270).lightness() < 10
+    c.mask_invert = True
+    run(0.1)
+    o = shot()
+    assert o.pixelColor(600, 270).lightness() < 10 and o.pixelColor(900, 270).lightness() > 245
+    c.mask_invert = False
+    c.off_x = 0
+    # catena GPU con la maschera sullo schermo: foglio grande quanto il quadro, poi l'uscita
+    try:
+        from cuevivo.video_quick import layer_chain
+    except Exception:   # noqa: BLE001 - Qt Quick non disponibile qui
+        layer_chain = None
+    if layer_chain is not None:
+        src, m, clips = layer_chain(lay, lay.image, W, H, (1920, 1080), w.comp.corners)
+        assert [k for k, _r, _t in clips] == ["mask"] and clips[0][1].width() == W, clips
+        from cuevivo.video_output import corner_transform
+        from cuevivo.video_quick import layer_matrix
+        tot = m * clips[0][2]
+        ref = layer_matrix(lay, lay.image, W, H, (1920, 1080), None)[1] * corner_transform(W, H, w.comp.corners)
+        for pt in (QPointF(0, 0), QPointF(src.width(), src.height())):
+            p1, p2 = tot.map(pt), ref.map(pt)
+            assert abs(p1.x() - p2.x()) < 0.01 and abs(p1.y() - p2.y()) < 0.01, (p1, p2)
+    # preset: la maschera fa parte dei valori visivi e si richiama subito
+    c.preset_dict("visual")["libero"] = dict(c.preset_values("visual"), mask=[], mask_space="image")
+    assert "mask" in c.preset_values("visual")
+    rp = Cue("preset", number="2", name="Libero", target=c.id, preset_visual="libero", fade_duration=2.0)
+    sh.cues.append(rp)
+    w.ctrl.start_cue(rp)
+    run(0.3)
+    o = shot()
+    assert o.pixelColor(20, 20).lightness() > 245, o.pixelColor(20, 20).lightness()
+    assert c.mask and c.mask_space == "screen"              # la cue resta com'è
+    w.ctrl.stop_all(0)
+    run(0.3)
+    # salvataggio: PNG delle maschere anche con il percorso relativo
+    c.mask = [dict(ps)]
+    d = c.to_dict(TMP)
+    assert d["mask"][0]["file_rel"] == "mask_png.png", d["mask"]
+    d["mask"][0]["file"] = "/non/esiste/mask_png.png"
+    c2 = Cue.from_dict(d, TMP)
+    assert c2.mask[0]["file"] == pg and c2.mask_space == "screen"
+    # --- editor
+    c.mask = []
+    c.mask_space = "image"
+    w._select_row(0)
+    run(0.3)
+    ins = w.inspector
+    assert "Maschera" in ins._tab_keys
+    ins.tabs.setCurrentIndex(ins._tab_keys.index("Maschera"))
+    run(0.4)
+    mp = ins.mask_panel
+    mp.add_shape("rect")
+    run(0.1)
+    assert len(c.mask) == 1 and c.mask[0]["kind"] == "rect" and w.show_data.dirty
+    o = shot()
+    assert o.pixelColor(480, 270).lightness() > 245 and o.pixelColor(20, 20).lightness() < 10
+    can = mp.canvas
+    t, rw, rh = can.view_t()
+
+    def at(x, y):
+        q = t.map(QPointF(x * rw, y * rh))
+        return QPoint(int(round(q.x())), int(round(q.y())))
+    QTest.mousePress(can, Qt.LeftButton, Qt.NoModifier, at(0.5, 0.5))      # trascina l'interno: sposta
+    QTest.mouseMove(can, at(0.6, 0.5))
+    QTest.mouseRelease(can, Qt.LeftButton, Qt.NoModifier, at(0.6, 0.5))
+    run(0.1)
+    assert abs(c.mask[0]["x"] - 0.35) < 0.01 and abs(c.mask[0]["y"] - 0.25) < 0.01, c.mask[0]
+    QTest.mousePress(can, Qt.LeftButton, Qt.NoModifier, at(0.85, 0.75))     # quadratino in basso a destra
+    QTest.mouseMove(can, at(0.95, 0.85))
+    QTest.mouseRelease(can, Qt.LeftButton, Qt.NoModifier, at(0.95, 0.85))
+    run(0.1)
+    s = c.mask[0]
+    assert abs(s["x"] - 0.35) < 0.01 and abs(s["w"] - 0.6) < 0.01 and abs(s["h"] - 0.6) < 0.01, s
+    assert abs(mp.fields["w"][0].value() - 60.0) < 0.6
+    mp.fields["feather"][0].setValue(30)
+    mp.op_cb.setCurrentIndex(mp.op_cb.findData("sub"))
+    assert s["feather"] == 30 and s["op"] == "sub"
+    mp.add_shape("poly")
+    n = len(c.mask[1]["pts"])
+    t, rw, rh = can.view_t()
+    QTest.mouseClick(can, Qt.LeftButton, Qt.ControlModifier, at(0.5, 0.75))   # Ctrl+clic sul lato: nuovo punto
+    run(0.1)
+    assert len(c.mask[1]["pts"]) == n + 1, c.mask[1]
+    QTest.mouseDClick(can, Qt.LeftButton, Qt.NoModifier, at(0.5, 0.75))     # doppio clic sul punto: via
+    run(0.1)
+    assert len(c.mask[1]["pts"]) == n, c.mask[1]
+    mp.space_cb.setCurrentIndex(mp.space_cb.findData("screen"))
+    mp.invert_cb.setChecked(True)
+    assert c.mask_space == "screen" and c.mask_invert
+    mp._clear()
+    assert c.mask == [] and not c.mask_invert
 
 
 def make_pdf(name, n=4):
@@ -7101,6 +7285,7 @@ if __name__ == "__main__":
     check("Foto con orientamento EXIF: mostrate ruotate come vanno", lambda: t_image_exif(w))
     check("Video del telefono girato: dimensioni e immagine in verticale", lambda: t_video_rotation(w))
     check("Correzione dell'immagine dei gruppi: dopo quella delle cue, annidata, ritaglio, preset, GPU, scheda", lambda: t_group_correction(w))
+    check("Maschere vettoriali: forme, operazioni, sfumatura, riferimento, preset, GPU, editor", lambda: t_masks(w))
     check("Normalizza: LUFS delle cue, correzione relativa del volume, misuratore in tempo reale", lambda: t_normalize(w))
     check("durante il play: ispettore fermo sulla cue scelta, marker creati e spostati, «Ricomincia da qui»", lambda: t_markers_live(w))
     check("schermo 1366×768: la finestra non esce dallo schermo", lambda: t_small_screen(w))

@@ -16,8 +16,9 @@ import sys
 KEEP = {"QtCore", "QtGui", "QtWidgets", "QtMultimedia", "QtMultimediaWidgets", "QtNetwork",
         "QtOpenGL", "QtOpenGLWidgets", "QtSvg", "QtSvgWidgets", "QtDBus", "QtQml", "QtQuick", "QtQuickWidgets",
         "QtPdf"}                                  # QtPdf: cue PDF
-# moduli QML per l'uscita video su GPU (video_quick.py): di QtQuick solo la cartella principale, senza sottomoduli
-KEEP_QML = {"QtQml": True, "QtMultimedia": True, "QtQuick": False}
+# moduli QML per l'uscita video su GPU (video_quick.py): di QtQuick la cartella principale e solo il sottomodulo
+# Effects (MultiEffect: maschere delle cue)
+KEEP_QML = {"QtQml": True, "QtMultimedia": True, "QtQuick": {"Effects"}}
 KEEP_PLUGINS = {"platforms", "platformthemes", "platforminputcontexts", "xcbglintegrations", "egldeviceintegrations",
                 "wayland-decoration-client", "wayland-graphics-integration-client", "wayland-shell-integration",
                 "imageformats", "iconengines", "multimedia", "tls", "networkinformation", "generic"}
@@ -82,9 +83,9 @@ def main(pyroot):
             if name not in KEEP_QML:
                 if os.path.isdir(p):
                     rm(p)
-            elif not KEEP_QML[name]:
+            elif KEEP_QML[name] is not True:
                 for sub in os.listdir(p):
-                    if os.path.isdir(os.path.join(p, sub)):
+                    if os.path.isdir(os.path.join(p, sub)) and sub not in (KEEP_QML[name] or ()):
                         rm(os.path.join(p, sub))
         roots_qml = glob.glob(os.path.join(qml, "**", "*.so"), recursive=True)
     else:

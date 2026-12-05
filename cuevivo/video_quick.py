@@ -4,7 +4,7 @@ diventano una matrice per ogni layer. Se Qt Quick non ha una GPU (renderer «sof
 tornare al motore classico (raster), che fa tutto con QPainter."""
 import os
 
-from PySide6.QtCore import QObject, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import QObject, QRectF, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QImage, QMatrix4x4, QPainter, QPolygonF, QTransform
 from PySide6.QtWidgets import QWidget
 
@@ -60,30 +60,35 @@ def layer_chain(lay, img, W, H, out_size, corners):
     sono [(QRectF, matrice)] dal più interno al più esterno; la matrice del layer porta nel primo ritaglio (o
     nell'uscita), quella di ogni ritaglio nel successivo (l'ultimo nell'uscita)."""
     groups = layer_groups(lay)
-    if not groups:
+    c = lay.cue
+    screen_mask = c is not None and bool(getattr(c, "mask", None)) and getattr(c, "mask_space", "image") == "screen"
+    if not groups and not screen_mask:
         src, m = layer_matrix(lay, img, W, H, out_size, corners)
         return src, m, []
     src, m = layer_matrix(lay, img, W, H, out_size, None)
-    clips = []                      # [rettangolo, matrice fino al livello successivo] in costruzione
-    cur = m                         # matrice in costruzione (verso il ritaglio successivo o l'uscita)
+    clips = []                      # [tipo, rettangolo, matrice fino al livello successivo] in costruzione
+    cur = m                         # matrice in costruzione (verso il contenitore successivo o l'uscita)
+    if screen_mask:                 # maschera ferma sullo schermo: il foglio grande quanto il quadro, per primo
+        clips.append(["mask", QRectF(0, 0, W, H), None])
+        cur = QTransform()
     for g in groups:                # dal più interno
         clip = group_clip(g, W, H, out_size)
         if clip is not None:
             tl = QTransform.fromTranslate(-clip.x(), -clip.y())
             cur = cur * tl          # fino al riquadro di questo ritaglio (origine in alto a sinistra)
             if clips:
-                clips[-1][1] = cur
+                clips[-1][2] = cur
             else:
                 m = cur
-            clips.append([clip, None])
+            clips.append(["clip", clip, None])
             cur = QTransform.fromTranslate(clip.x(), clip.y())
         cur = cur * group_transform(g, W, H, out_size)
     cur = cur * corner_transform(W, H, corners)
     if clips:
-        clips[-1][1] = cur
+        clips[-1][2] = cur
     else:
         m = cur
-    return src, m, [(r, t) for r, t in clips]
+    return src, m, [(k, r, t) for k, r, t in clips]
 
 
 if QQuickWidget is not None:
@@ -219,45 +224,85 @@ if QQuickWidget is not None:
             self.overlay.update()
 
         # ---- scena
-        def _item(self, key):
+        def _comp(self, name):
+            """Componenti QML usati solo quando servono (maschere): se non si caricano, uscita classica."""
+            attr = "_c_" + name.replace(".", "_")
+            comp = getattr(self, attr, None)
+            if comp is None:
+                comp = QQmlComponent(self.engine(), QUrl.fromLocalFile(os.path.join(QML_DIR, name)))
+                setattr(self, attr, comp)
+            return comp
+
+        def _drop(self, it):
+            it["obj"].setProperty("visible", False)
+            it["obj"].deleteLater()
+            for c in it["clips"]:
+                c.setProperty("visible", False)
+                c.deleteLater()
+
+        def _item(self, key, masked=False):
             it = self.items.get(key)
+            if it is not None and it.get("masked", False) != masked:       # maschera aggiunta o tolta
+                self._drop(self.items.pop(key))
+                it = None
             if it is None:
-                obj = self.layer_comp.create()
+                obj = (self._comp("layer_mask.qml") if masked else self.layer_comp).create()
                 if obj is None:
-                    self.fallbackRequested.emit("layer.qml")
+                    self.fallbackRequested.emit("layer_mask.qml (QtQuick.Effects)" if masked else "layer.qml")
                     return None
                 obj.setParentItem(self.root)
                 obj.setParent(self.root)
                 vo = obj.findChild(QObject, "vo")
                 img = obj.findChild(QObject, "img")
                 sink = vo.property("videoSink") if vo is not None else None
-                it = self.items[key] = {"obj": obj, "sink": sink, "img": img, "last": None, "clips": []}
+                it = self.items[key] = {"obj": obj, "sink": sink, "img": img, "last": None, "clips": [],
+                                        "masked": masked, "mask_key": None}
             return it
 
         def _clips(self, it, clips):
             """Contenitori di ritaglio dei gruppi per un layer: tanti quanti i ritagli, incatenati dal più esterno
             (figlio della scena) al più interno (che contiene il layer). Restituisce l'elemento in cima."""
             have = it["clips"]
-            while len(have) > len(clips):
-                c = have.pop()
+            kinds = [k for k, _r, _t in clips]
+            if [getattr(c, "_kind", "clip") for c in have] != kinds:      # cambiati: si rifanno
                 it["obj"].setParentItem(self.root)
-                c.setProperty("visible", False)
-                c.deleteLater()
+                for c in have:
+                    c.setProperty("visible", False)
+                    c.deleteLater()
+                have.clear()
+                it["mask_key"] = None
             while len(have) < len(clips):
-                c = self.clip_comp.create()
+                k = kinds[len(have)]
+                comp = self._comp("maskbox.qml") if k == "mask" else self.clip_comp
+                c = comp.create()
                 if c is None:
+                    if k == "mask":
+                        self.fallbackRequested.emit("maskbox.qml (QtQuick.Effects)")
                     return it["obj"]
+                c._kind = k
                 c.setParent(self.root)
                 have.append(c)
             parent = self.root
-            for c, (rect, t) in zip(reversed(have), reversed(clips)):     # dal più esterno
+            for c, (k, rect, t) in zip(reversed(have), reversed(clips)):     # dal più esterno
                 c.setParentItem(parent)
                 c.setProperty("width", rect.width())
                 c.setProperty("height", rect.height())
                 c.setProperty("m", qt_matrix(t))
-                parent = c
+                parent = c.findChild(QObject, "sheet") if k == "mask" else c
             it["obj"].setParentItem(parent)
             return have[-1] if have else it["obj"]
+
+        def _set_mask(self, it, lay, target, w, h, ref_w):
+            """Immagine della maschera per il layer (o per il suo foglio): si ricarica solo se cambia."""
+            from .masks import _key, mask_image
+            key = (_key(lay.cue), int(w), int(h), round(float(ref_w), 1))
+            if it["mask_key"] == key:
+                return
+            it["mask_key"] = key
+            mkey = f"mask:{lay.key}"
+            self.images.images[mkey] = mask_image(lay.cue, w, h, ref_w, gpu=True)
+            self.gen += 1
+            target.setProperty("maskSrc", f"image://cs/{mkey}/{self.gen}")
 
         def sync(self):
             """Porta la scena allo stato del compositore (chiamata a ogni cambiamento dei layer)."""
@@ -275,13 +320,20 @@ if QQuickWidget is not None:
                 img = lay.image
                 if img is None or img.isNull():
                     continue
-                it = self._item(lay.key)
+                c = lay.cue
+                has_m = c is not None and bool(getattr(c, "mask", None))
+                img_mask = has_m and getattr(c, "mask_space", "image") != "screen"
+                it = self._item(lay.key, img_mask)
                 if it is None:
                     return
                 seen.add(lay.key)
                 obj = it["obj"]
                 src, m, clips = layer_chain(lay, img, W, H, comp.out_size, comp.corners)
                 top = self._clips(it, clips) if (clips or it["clips"]) else obj
+                if img_mask:                 # maschera che segue l'immagine: sul riquadro ritagliato
+                    self._set_mask(it, lay, obj, max(1, src.width()), max(1, src.height()), max(1, src.width()))
+                elif has_m and it["clips"] and getattr(it["clips"][0], "_kind", "") == "mask":
+                    self._set_mask(it, lay, it["clips"][0], W, H, comp.out_size[0] if comp.out_size else W)
                 video = isinstance(img, FrameRef)
                 obj.setProperty("isVideo", video)
                 obj.setProperty("srcX", src.x())
@@ -307,11 +359,8 @@ if QQuickWidget is not None:
             for key in [k for k in self.items if k not in seen]:
                 it = self.items.pop(key)
                 self.images.images.pop(key, None)
-                it["obj"].setProperty("visible", False)
-                it["obj"].deleteLater()
-                for c in it["clips"]:
-                    c.setProperty("visible", False)
-                    c.deleteLater()
+                self.images.images.pop(f"mask:{key}", None)
+                self._drop(it)
             self.overlay.update()
 
         def place_on_screen(self, screen, fullscreen):

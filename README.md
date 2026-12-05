@@ -654,11 +654,38 @@ zooming (wheel, handles, keyframes) keeps the same shape. Shows saved by earlier
 fixed pixels) are converted when opened and look the same. The cue's perspective adds to the 4-corner correction of
 the whole output.
 
+## Masks
+
+“Mask” tab (video, images and PDF): a **grayscale vector mask** made of simple shapes — **rectangle**, **rounded
+rectangle**, **ellipse**, **polygon**, **linear gradient**, **radial gradient** and a **PNG image** (read as
+grayscale). White = visible, black = hidden, the grays in between are partly transparent, so the cues below show
+through.
+
+- **Reference**: **Follows the image** (the mask moves, scales and rotates with the cue; coordinates of the cropped
+  picture) or **Fixed on screen** (the mask stays still on the output frame and the picture moves under it; it is
+  applied before the group correction and the 4-corner correction). Chosen per cue.
+- Each shape has a **gray** level (gradients have two), **Feather edges** in pixels of the reference (image pixels
+  or output pixels), position, size and rotation in % of the reference, and an **operation** with what was drawn
+  before: **Add**, **Subtract** (makes a hole), **Intersect**, **Exclude**, **Lighter**, **Darker**. The list is
+  drawn top to bottom; ↑ / ↓ change the order, ⧉ duplicates. **Invert the mask** swaps visible and hidden.
+- The preview on the right shows the cropped picture (or the output frame when the mask is fixed on screen) with
+  the shapes: click = select, drag = move, squares = size (Shift = from the centre), red dot = rotate (Shift = 15°
+  steps). Polygon: drag the points, Ctrl+click on a side = new point, double-click a point = remove it. Every change
+  reaches the video output immediately, also while the cue plays; with the tab open the output shows the still
+  frame as for the crop (unless **Blind**).
+- The mask is **part of the visual presets** (Change preset cue, keyframes, markers): it does not morph, it switches
+  at the start of the transition while position, size and the rest morph as usual.
+- Cost: the mask is computed only when it changes (a few tens of ms at 1080p, cached); during playback it is applied
+  as an alpha channel — with QPainter on the classic output, with a Qt Quick MultiEffect on the GPU output (same
+  result). A masked cue never counts as covering the cue below in a crossfade.
+- PNG masks are saved with a relative path too, and travel in bundles and to secondary instances like the media
+  files.
+
 ## Presets
 
 Presets belong **to the single cue**: each cue has its own. A preset saves **all the audio and video settings
 together**: audio (volume, fade in, fade out, matrix and output volumes) and video (crop, offset, size,
-distortion, perspective, opacity, fit). The preset bar is on the inspector's tab row, on the right, for audio, video and image
+distortion, perspective, opacity, fit, mask). The preset bar is on the inspector's tab row, on the right, for audio, video and image
 cues: **Preset** list, **Apply**, **Save as…**, **Update** and **⋯** (Rename…, Delete). Renaming a preset also
 renames it in the cue's keyframes and in the Change preset cues that use it. Duplicating a cue duplicates its
 presets too.

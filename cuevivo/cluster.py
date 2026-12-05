@@ -1127,7 +1127,8 @@ class ClusterHub(QObject):
                 cues += v.get("cues") or []
                 for p in v.get("panels") or []:
                     cues += p.get("cues") or []
-            for d in cues:
+            from .masks import file_shapes
+            for d in [s for cd in cues for s in [cd] + list(file_shapes(cd))]:     # anche i PNG delle maschere
                 f = d.get("file") or ""
                 d.pop("file_rel", None)
                 if not f:
