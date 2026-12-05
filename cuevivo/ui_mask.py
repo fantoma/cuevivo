@@ -7,6 +7,7 @@ di 15°); poligono: trascina i punti, Ctrl+clic = aggiunge un punto, doppio clic
 Ogni modifica arriva subito all'uscita.
 """
 import copy
+import logging
 import math
 import os
 
@@ -21,8 +22,10 @@ from PySide6.QtWidgets import (
 from . import masks
 from .i18n import tr
 from .video_output import (
-    Layer, corner_transform, groups_transform, layer_geometry, layer_groups, render,
+    Layer, as_qimage, corner_transform, group_active, group_transform, groups_transform, layer_geometry, layer_groups, render,
 )
+
+log = logging.getLogger(__name__)
 
 KIND_LABELS = {
     "rect": tr("Rettangolo"), "rrect": tr("Rettangolo arrotondato"), "ellipse": tr("Ellisse"),
@@ -42,6 +45,7 @@ OP_TIPS = {
     "min": tr("Il più scuro dei due"),
 }
 SPACE_LABELS = {"image": tr("Segue l'immagine"), "screen": tr("Ferma sullo schermo")}
+GROUP_SPACE_LABELS = {"image": tr("Segue il gruppo"), "screen": tr("Ferma sullo schermo")}
 HANDLE = 6
 
 
@@ -83,6 +87,13 @@ class MaskCanvas(QWidget):
         """Dal riferimento (0..w, 0..h) al widget: nello spazio dello schermo con i gruppi e i 4 angoli."""
         ox, oy, w, h = self.area()
         p = self.panel
+        if p.group:
+            # gruppo: i gruppi che lo contengono e gli angoli; «segue il gruppo» = prima anche la sua correzione
+            t = groups_transform(p.outer_groups(), w, h, p.comp.out_size) \
+                * corner_transform(w, h, p.comp.corners, ox, oy)
+            if p.space() != "screen":
+                t = group_transform(p.state(), w, h, p.comp.out_size) * t
+            return t, w, h
         if p.space() == "screen":
             lay = p.layer()
             groups = layer_groups(lay) if lay is not None else []
@@ -123,11 +134,34 @@ class MaskCanvas(QWidget):
     # ------------------------------------------------ disegno
     def paintEvent(self, _e):
         p = QPainter(self)
+        try:
+            self._paint(p)
+        except Exception as ex:  # noqa: BLE001 - l'anteprima non deve mai lasciare il painter aperto
+            log.warning("anteprima maschera: %s", ex)
+        finally:
+            p.end()
+
+    def _paint(self, p):
         p.fillRect(self.rect(), QColor(20, 21, 26))
         pan = self.panel
         ox, oy, w, h = self.area()
         t, _, _ = self.view_t()
-        if pan.space() == "screen":
+        if pan.group:
+            # gruppo: l'uscita com'è (cue in esecuzione e fermo della cue in modifica); senza: la maschera in grigi
+            p.fillRect(QRectF(ox, oy, w, h), Qt.black)
+            p.save()
+            p.setClipRect(QRectF(ox, oy, w, h))
+            if pan.comp.layers:
+                render(p, pan.comp, w, h, ox, oy, output=False)
+            else:
+                p.setTransform(t, True)
+                self._mask_only(p, QRectF(0, 0, w, h))
+            p.restore()
+            if pan.space() != "screen":                 # il quadro del gruppo
+                p.setPen(QPen(QColor(0, 220, 255, 150), 1, Qt.DashLine))
+                p.setBrush(Qt.NoBrush)
+                p.drawPolygon(t.map(QRectF(0, 0, w, h)))
+        elif pan.space() == "screen":
             p.fillRect(QRectF(ox, oy, w, h), Qt.black)
             lay = pan.layer()
             if lay is not None:
@@ -184,7 +218,6 @@ class MaskCanvas(QWidget):
         if msg:
             p.setPen(QColor(255, 200, 120))
             p.drawText(QRectF(8, 4, self.width() - 16, 40), Qt.AlignLeft | Qt.TextWordWrap, msg)
-        p.end()
 
     def _checker(self, p, box):
         p.fillRect(box, QColor(40, 40, 46))
@@ -203,7 +236,8 @@ class MaskCanvas(QWidget):
         st = self.panel.state()
         if not masks.has_mask(st):
             p.setPen(QColor(140, 140, 150))
-            p.drawText(box, Qt.AlignCenter, tr("Nessun fotogramma"))
+            p.drawText(box, Qt.AlignCenter, tr("Nessuna cue del gruppo in uscita") if self.panel.group
+                       else tr("Nessun fotogramma"))
             return
         w, h = max(1, int(box.width())), max(1, int(box.height()))
         rw = self.panel.ref_size()[0]
@@ -358,8 +392,9 @@ class MaskPanel(QWidget):
     """Scheda «Maschera»: elenco delle forme, valori della forma scelta e anteprima dal vivo."""
     changed = Signal()
 
-    def __init__(self, cue, comp, still_fn, state_fn=None, locked_fn=None, parent=None):
+    def __init__(self, cue, comp, still_fn, state_fn=None, locked_fn=None, parent=None, group=False):
         super().__init__(parent)
+        self.group = group                           # maschera di un gruppo (vale per tutte le sue cue)
         self.cue = cue
         self.comp = comp
         self.still_fn = still_fn                     # -> fermo immagine a piena risoluzione (o None)
@@ -378,10 +413,16 @@ class MaskPanel(QWidget):
         f = QFormLayout()
         self.space_cb = QComboBox()
         for k in masks.SPACES:
-            self.space_cb.addItem(SPACE_LABELS[k], k)
-        self.space_cb.setToolTip(tr("Segue l'immagine: la maschera si sposta, ingrandisce e ruota con la cue "
-                                    "(coordinate dell'immagine ritagliata).\nFerma sullo schermo: la maschera resta "
-                                    "ferma sul quadro dell'uscita e l'immagine le passa sotto."))
+            self.space_cb.addItem((GROUP_SPACE_LABELS if group else SPACE_LABELS)[k], k)
+        if group:
+            self.space_cb.setToolTip(tr("Segue il gruppo: la maschera è nel quadro del gruppo e si sposta, ingrandisce "
+                                        "e ruota con la sua correzione.\nFerma sullo schermo: la maschera resta ferma "
+                                        "e il gruppo le passa sotto.\nVale per tutte le cue del gruppo, dopo le loro "
+                                        "maschere."))
+        else:
+            self.space_cb.setToolTip(tr("Segue l'immagine: la maschera si sposta, ingrandisce e ruota con la cue "
+                                        "(coordinate dell'immagine ritagliata).\nFerma sullo schermo: la maschera "
+                                        "resta ferma sul quadro dell'uscita e l'immagine le passa sotto."))
         self.space_cb.currentIndexChanged.connect(self._space_changed)
         f.addRow(tr("Riferimento"), self.space_cb)
         self.invert_cb = QCheckBox(tr("Inverti la maschera"))
@@ -533,9 +574,10 @@ class MaskPanel(QWidget):
     def layer(self):
         """Layer della cue per l'anteprima sullo schermo: dal vivo se in riproduzione, altrimenti il fermo."""
         live = self.comp.layers.get(self.cue.id)
-        if live is not None and live.image is not None:
+        limg = as_qimage(live.image) if live is not None and live.image is not None else None
+        if limg is not None and not limg.isNull():      # fotogramma del decoder (FrameRef) → QImage
             lay = Layer(self.cue.id, live.z, 10 ** 9, live.fit, live.cue)
-            lay.image, lay.opacity = live.image, live.opacity
+            lay.image, lay.opacity = limg, live.opacity
             lay.groups_fn = self.comp.group_resolver
             return lay
         img = self.still_fn()
@@ -561,8 +603,18 @@ class MaskPanel(QWidget):
             piece = piece.scaled(1280, 1280, Qt.KeepAspectRatio, Qt.SmoothTransformation)
         return piece
 
+    def outer_groups(self):
+        """Gruppi (con correzione) che contengono il gruppo, dal più interno."""
+        fn = getattr(self.comp, "group_resolver", None)
+        if fn is None:
+            return []
+        try:
+            return [g for g in fn(self.cue) if group_active(g)]
+        except Exception:  # noqa: BLE001 - solo anteprima
+            return []
+
     def ref_size(self):
-        if self.space() == "screen":
+        if self.group or self.space() == "screen":
             return self.comp.out_size or (1920, 1080)
         lay = self.layer()
         if lay is not None:

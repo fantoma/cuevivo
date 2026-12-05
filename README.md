@@ -681,6 +681,17 @@ through.
 - PNG masks are saved with a relative path too, and travel in bundles and to secondary instances like the media
   files.
 
+**Group masks.** Groups have the same “Mask” tab, with the same drawing tools: the mask applies to **all the cues
+of the group**, after their own masks (the two multiply).
+
+- **Follows the group**: the mask lives in the group's frame, so the group correction (position, size, rotation,
+  perspective) moves it too; the preview shows the output with the group frame dashed.
+- **Fixed on screen**: the mask stays still after the group correction, and the group moves under it.
+- Groups inside groups: the inner group's mask first, then the outer group's.
+- Group masks are part of the group presets (Change preset cue), like the rest of the group correction.
+- Each cue of the group is masked on its own: with semi-transparent grays, where two cues of the group overlap, the
+  one below shows through a little more than if the group were masked as a single picture.
+
 ## Presets
 
 Presets belong **to the single cue**: each cue has its own. A preset saves **all the audio and video settings

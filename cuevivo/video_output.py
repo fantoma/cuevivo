@@ -231,6 +231,8 @@ def layer_covers(top, under, out_size=(1920, 1080)):
             return False
         if c is not None and getattr(c, "mask", None):     # con una maschera lascia vedere sotto
             return False
+        if any(getattr(g, "mask", None) for g in layer_groups(top)):    # anche quella di un suo gruppo
+            return False
         W, H = out_size
         tq = QPolygonF([layer_quad(top, layer_geometry(top, ti, W, H, out_size)[1], W, H, out_size).at(i)
                         for i in range(4)])
@@ -282,6 +284,9 @@ def group_active(g):
         if any(abs(float(getattr(g, k, 100) or 0) - 100.0) > 1e-6 for k in ("scale", "scale_x", "scale_y")):
             return True
         if abs(float(getattr(g, "opacity", 1.0)) - 1.0) > 1e-6:
+            return True
+        m = getattr(g, "mask", None)
+        if m and isinstance(m, list):                       # maschera del gruppo
             return True
         return has_warp(g)
     except (TypeError, ValueError):
@@ -395,6 +400,60 @@ def draw_layer(p, lay, img, W, H, out_size):
     p.drawImage(dst, img, src)
 
 
+def _draw_masked(p, comp, lay, img, groups, cw, ch):
+    """Layer con maschere da applicare su un «foglio» grande quanto il quadro WxH: quella della cue ferma sullo
+    schermo e quelle dei gruppi (che segue il gruppo = nel suo quadro, prima della sua correzione; ferma sullo
+    schermo = dopo). Le correzioni dei gruppi fra una maschera e l'altra si applicano disegnando il foglio in uno
+    nuovo; quelle dopo l'ultima maschera direttamente nell'uscita (con gli angoli)."""
+    from .masks import apply_mask, has_mask, mask_image, mask_space
+    bw, bh = max(1, int(round(cw))), max(1, int(round(ch)))
+    ref = (comp.out_size or (bw, bh))[0]
+
+    def sheet():
+        b = QImage(bw, bh, QImage.Format_ARGB32_Premultiplied)
+        b.fill(0)
+        bp = QPainter(b)
+        bp.setRenderHint(QPainter.SmoothPixmapTransform, True)
+        bp.setRenderHint(QPainter.Antialiasing, True)
+        bp.scale(bw / max(1e-6, cw), bh / max(1e-6, ch))
+        return b, bp
+    buf, bp = sheet()
+    draw_layer(bp, lay, img, cw, ch, comp.out_size)
+    bp.end()
+    c = lay.cue
+    if c is not None and has_mask(c) and mask_space(c) == "screen":
+        buf = apply_mask(buf, mask_image(c, bw, bh, ref))
+    pending = []
+
+    def flush(buf):
+        if not pending:
+            return buf
+        nb, np_ = sheet()
+        apply_groups(np_, pending, cw, ch, comp.out_size)
+        np_.drawImage(QRectF(0, 0, cw, ch), buf)
+        np_.end()
+        pending.clear()
+        return nb
+    for g in groups:                                    # dal più interno
+        gm = has_mask(g)
+        if gm and mask_space(g) != "screen":
+            buf = flush(buf)
+            buf = apply_mask(buf, mask_image(g, bw, bh, ref))
+        pending.append(g)
+        if gm and mask_space(g) == "screen":
+            buf = flush(buf)
+            buf = apply_mask(buf, mask_image(g, bw, bh, ref))
+    op = lay.opacity * (groups_opacity(groups) if groups else 1.0)
+    if op <= 0.001:
+        return
+    p.save()
+    if pending:
+        apply_groups(p, pending, cw, ch, comp.out_size)
+    p.setOpacity(max(0.0, min(1.0, op)))
+    p.drawImage(QRectF(0, 0, cw, ch), buf)
+    p.restore()
+
+
 def corner_transform(W, H, corners, ox=0.0, oy=0.0, sx=1.0, sy=1.0):
     """Trasformazione proiettiva che porta il rettangolo WxH sui 4 angoli (normalizzati)."""
     src = QPolygonF([QPointF(0, 0), QPointF(W, 0), QPointF(W, H), QPointF(0, H)])
@@ -455,28 +514,9 @@ def render(p, comp, W, H, ox=0.0, oy=0.0, sx=1.0, sy=1.0, handles=False, active_
             continue
         groups = layer_groups(lay)
         c = lay.cue
-        if c is not None and getattr(c, "mask", None) and getattr(c, "mask_space", "image") == "screen":
-            # maschera ferma sullo schermo: la cue in un suo foglio (quadro WxH), mascherato, poi gruppi e angoli
-            from .masks import apply_mask, mask_image
-            bw, bh = max(1, int(round(cw))), max(1, int(round(ch)))
-            buf = QImage(bw, bh, QImage.Format_ARGB32_Premultiplied)
-            buf.fill(0)
-            bp = QPainter(buf)
-            bp.setRenderHint(QPainter.SmoothPixmapTransform, True)
-            bp.setRenderHint(QPainter.Antialiasing, True)
-            bp.scale(bw / max(1e-6, cw), bh / max(1e-6, ch))
-            draw_layer(bp, lay, img, cw, ch, comp.out_size)
-            bp.end()
-            buf = apply_mask(buf, mask_image(c, bw, bh, (comp.out_size or (bw, bh))[0]))
-            op = lay.opacity * (groups_opacity(groups) if groups else 1.0)
-            if op <= 0.001:
-                continue
-            p.save()
-            if groups:
-                apply_groups(p, groups, cw, ch, comp.out_size)
-            p.setOpacity(max(0.0, min(1.0, op)))
-            p.drawImage(QRectF(0, 0, cw, ch), buf)
-            p.restore()
+        if (c is not None and getattr(c, "mask", None) and getattr(c, "mask_space", "image") == "screen") \
+                or any(getattr(g, "mask", None) for g in groups):
+            _draw_masked(p, comp, lay, img, groups, cw, ch)  # maschere su fogli: della cue sullo schermo, dei gruppi
             continue
         if groups:                                  # correzione dei gruppi: dopo quella della cue
             op = lay.opacity * groups_opacity(groups)

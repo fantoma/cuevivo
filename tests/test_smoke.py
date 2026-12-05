@@ -6047,7 +6047,7 @@ def t_group_correction(w):
         src, m, clips = layer_chain(lay, lay.image, W, H, (1920, 1080), w.comp.corners)
         assert len(clips) == 1
         tot = m
-        for _k, _r, t in clips:
+        for _k, _r, t, _o in clips:
             tot = tot * t
         from cuevivo.video_output import corner_transform, groups_transform
         ref = layer_matrix(lay, lay.image, W, H, (1920, 1080), None)[1] * \
@@ -6226,7 +6226,8 @@ def t_masks(w):
         layer_chain = None
     if layer_chain is not None:
         src, m, clips = layer_chain(lay, lay.image, W, H, (1920, 1080), w.comp.corners)
-        assert [k for k, _r, _t in clips] == ["mask"] and clips[0][1].width() == W, clips
+        assert [k for k, _r, _t, _o in clips] == ["mask"] and clips[0][1].width() == W \
+            and clips[0][3] is lay.cue, clips
         from cuevivo.video_output import corner_transform
         from cuevivo.video_quick import layer_matrix
         tot = m * clips[0][2]
@@ -6303,6 +6304,155 @@ def t_masks(w):
     assert c.mask_space == "screen" and c.mask_invert
     mp._clear()
     assert c.mask == [] and not c.mask_invert
+
+
+def t_group_masks(w):
+    """Maschere dei gruppi: segue il gruppo o ferma sullo schermo, gruppi annidati (uscita classica e catena GPU),
+    crossfade, editor nella scheda «Maschera» del gruppo."""
+    from PySide6.QtCore import QPoint, QPointF, Qt
+    from PySide6.QtGui import QColor, QImage, QPainter
+    from PySide6.QtTest import QTest
+    from cuevivo.i18n import tr
+    from cuevivo.masks import default_shape
+    from cuevivo.video_output import corner_transform, group_active, groups_transform, layer_covers, render
+    p = os.path.join(TMP, "gmask_white.png")
+    im = QImage(640, 360, QImage.Format_RGB32)
+    im.fill(QColor(255, 255, 255))
+    im.save(p)
+    sh = Show()
+    sh.settings["output_fullscreen"] = False
+    gq = Cue("group", number="0", name="G", group_mode="all")
+    c = Cue("image", number="1", name="M", file=p, fit="fill")
+    c.group = gq.id
+    e = default_shape("ellipse")
+    gq.mask = [e]
+    assert group_active(gq)                                 # basta la maschera
+    sh.cues = [gq, c]
+    w._set_show(sh)
+    run(0.2)
+    w.ctrl.start_cue(gq)
+    assert wait_until(lambda: c.id in w.ctrl.instances and w.ctrl.instances[c.id].layer.image is not None, 5)
+    run(0.3)
+    W, H = 960, 540
+
+    def shot():
+        w.comp.out_size = (1920, 1080)
+        out = QImage(W, H, QImage.Format_RGB32)
+        out.fill(0)
+        pa = QPainter(out)
+        render(pa, w.comp, W, H, output=True)
+        pa.end()
+        return out
+
+    def lit(o, x, y):
+        return o.pixelColor(x, y).lightness()
+    o = shot()
+    assert lit(o, 480, 270) > 245 and lit(o, 20, 20) < 10
+    lay = w.ctrl.instances[c.id].layer
+    assert not layer_covers(lay, lay)
+    # segue il gruppo: la correzione del gruppo sposta anche la maschera; ferma sullo schermo: resta
+    gq.off_x = 480                                          # 240 px qui
+    run(0.1)
+    o = shot()
+    assert lit(o, 720, 270) > 245 and lit(o, 300, 270) < 10
+    gq.mask_space = "screen"
+    run(0.1)
+    o = shot()
+    assert lit(o, 600, 270) > 245 and lit(o, 900, 270) < 10 and lit(o, 100, 270) < 10
+    gq.mask_invert = True
+    run(0.1)
+    o = shot()
+    assert lit(o, 600, 270) < 10 and lit(o, 900, 270) > 245
+    gq.mask_invert = False
+    gq.off_x = 0
+    # con la maschera della cue: si moltiplicano (la cue a sinistra, il gruppo a destra → resta il centro)
+    left = default_shape("rect")
+    left.update(x=0, y=0, w=0.6, h=1)
+    c.mask = [left]
+    gq.mask_space = "image"
+    right = default_shape("rect")
+    right.update(x=0.4, y=0, w=0.6, h=1)
+    gq.mask = [right]
+    run(0.1)
+    o = shot()
+    assert lit(o, 480, 270) > 245 and lit(o, 100, 270) < 10 and lit(o, 860, 270) < 10
+    # catena GPU: gruppo annidato con ritaglio e maschere nei due riferimenti
+    go = Cue("group", number="00", name="GO", group_mode="all")
+    go.rotation = 8.0
+    go.mask = [dict(e)]
+    go.mask_space = "screen"
+    sh.cues.insert(0, go)
+    gq.group = go.id
+    gq.crop_l = 200
+    gq.scale = 80.0
+    c.mask = []
+    run(0.7)                                                # tabella dei gruppi (rinfrescata ogni 0,5 s)
+    try:
+        from cuevivo.video_quick import layer_chain, layer_matrix
+    except Exception:   # noqa: BLE001 - Qt Quick non disponibile qui
+        layer_chain = None
+    if layer_chain is not None:
+        lay = w.ctrl.instances[c.id].layer
+        src, m, boxes = layer_chain(lay, lay.image, W, H, (1920, 1080), w.comp.corners)
+        assert [(k, o_ is not None and o_.name) for k, _r, _t, o_ in boxes] == \
+            [("mask", "G"), ("clip", False), ("mask", "GO")], boxes
+        tot = m
+        for _k, _r, t, _o in boxes:
+            tot = tot * t
+        groups = [g.name for g in lay.groups_fn(lay.cue)]
+        assert groups == ["G", "GO"], groups
+        ref = layer_matrix(lay, lay.image, W, H, (1920, 1080), None)[1] \
+            * groups_transform(lay.groups_fn(lay.cue), W, H, (1920, 1080)) * corner_transform(W, H, w.comp.corners)
+        for pt in (QPointF(0, 0), QPointF(src.width(), src.height()), QPointF(src.width() / 3, 10)):
+            p1, p2 = tot.map(pt), ref.map(pt)
+            assert abs(p1.x() - p2.x()) < 0.01 and abs(p1.y() - p2.y()) < 0.01, (p1, p2)
+    o = shot()                                              # e nell'uscita classica: niente fuori dall'ellisse di GO
+    assert lit(o, 15, 15) < 10 and lit(o, 940, 525) < 10 and lit(o, 480, 300) > 200, (lit(o, 480, 300),)
+    w.ctrl.stop_all(0)
+    run(0.3)
+    sh.cues.remove(go)
+    gq.group = ""
+    gq.crop_l = 0
+    gq.scale = 100.0
+    # --- editor nella scheda «Maschera» del gruppo
+    gq.mask = []
+    gq.mask_space = "image"
+    gq.scale = 50.0
+    w._set_show(sh)
+    run(0.2)
+    w._select_row(0)
+    run(0.3)
+    ins = w.inspector
+    assert ins.cue is gq and "Maschera" in ins._tab_keys
+    ins.tabs.setCurrentIndex(ins._tab_keys.index("Maschera"))
+    run(0.4)
+    mp = ins.mask_panel
+    assert mp.group and mp.space_cb.currentText() == tr("Segue il gruppo")
+    mp.add_shape("rect")
+    assert len(gq.mask) == 1 and w.show_data.dirty
+    can = mp.canvas
+    t, rw, rh = can.view_t()
+    # il quadro del gruppo è a metà dimensione: lo stesso spostamento nel quadro è metà sullo schermo
+    a0, a1 = t.map(QPointF(0, 0)), t.map(QPointF(rw, 0))
+    ox, oy, aw, ah = can.area()
+    assert abs((a1.x() - a0.x()) - aw / 2) < 1.0, (a0, a1, aw)
+
+    def at(x, y):
+        q = t.map(QPointF(x * rw, y * rh))
+        return QPoint(int(round(q.x())), int(round(q.y())))
+    QTest.mousePress(can, Qt.LeftButton, Qt.NoModifier, at(0.5, 0.5))
+    QTest.mouseMove(can, at(0.6, 0.5))
+    QTest.mouseRelease(can, Qt.LeftButton, Qt.NoModifier, at(0.6, 0.5))
+    run(0.1)
+    assert abs(gq.mask[0]["x"] - 0.35) < 0.02, gq.mask[0]
+    mp.space_cb.setCurrentIndex(mp.space_cb.findData("screen"))
+    assert gq.mask_space == "screen"
+    t2, _w, _h = can.view_t()
+    b0, b1 = t2.map(QPointF(0, 0)), t2.map(QPointF(rw, 0))
+    assert abs((b1.x() - b0.x()) - aw) < 1.0                # ferma sullo schermo: tutto il quadro
+    mp._clear()
+    assert gq.mask == []
+    gq.scale = 100.0
 
 
 def make_pdf(name, n=4):
@@ -7286,6 +7436,7 @@ if __name__ == "__main__":
     check("Video del telefono girato: dimensioni e immagine in verticale", lambda: t_video_rotation(w))
     check("Correzione dell'immagine dei gruppi: dopo quella delle cue, annidata, ritaglio, preset, GPU, scheda", lambda: t_group_correction(w))
     check("Maschere vettoriali: forme, operazioni, sfumatura, riferimento, preset, GPU, editor", lambda: t_masks(w))
+    check("Maschere dei gruppi: riferimento, gruppi annidati, GPU, editor", lambda: t_group_masks(w))
     check("Normalizza: LUFS delle cue, correzione relativa del volume, misuratore in tempo reale", lambda: t_normalize(w))
     check("durante il play: ispettore fermo sulla cue scelta, marker creati e spostati, «Ricomincia da qui»", lambda: t_markers_live(w))
     check("schermo 1366×768: la finestra non esce dallo schermo", lambda: t_small_screen(w))

@@ -56,39 +56,50 @@ def layer_matrix(lay, img, W, H, out_size, corners):
 
 
 def layer_chain(lay, img, W, H, out_size, corners):
-    """Come layer_matrix, con la correzione dei gruppi. Restituisce (src, matrice del layer, ritagli): i ritagli
-    sono [(QRectF, matrice)] dal più interno al più esterno; la matrice del layer porta nel primo ritaglio (o
-    nell'uscita), quella di ogni ritaglio nel successivo (l'ultimo nell'uscita)."""
+    """Come layer_matrix, con la correzione dei gruppi e le maschere su un foglio. Restituisce (src, matrice del
+    layer, contenitori): i contenitori sono [(tipo, QRectF, matrice, proprietario)] dal più interno al più esterno,
+    tipo "clip" (ritaglio di un gruppo) o "mask" (foglio WxH con la maschera del proprietario: la cue ferma sullo
+    schermo o un gruppo); la matrice del layer porta nel primo contenitore (o nell'uscita), quella di ogni
+    contenitore nel successivo (l'ultimo nell'uscita)."""
+    from .masks import has_mask, mask_space
     groups = layer_groups(lay)
     c = lay.cue
-    screen_mask = c is not None and bool(getattr(c, "mask", None)) and getattr(c, "mask_space", "image") == "screen"
+    screen_mask = c is not None and has_mask(c) and mask_space(c) == "screen"
     if not groups and not screen_mask:
         src, m = layer_matrix(lay, img, W, H, out_size, corners)
         return src, m, []
     src, m = layer_matrix(lay, img, W, H, out_size, None)
-    clips = []                      # [tipo, rettangolo, matrice fino al livello successivo] in costruzione
+    clips = []                      # [tipo, rettangolo, matrice fino al livello successivo, proprietario]
     cur = m                         # matrice in costruzione (verso il contenitore successivo o l'uscita)
-    if screen_mask:                 # maschera ferma sullo schermo: il foglio grande quanto il quadro, per primo
-        clips.append(["mask", QRectF(0, 0, W, H), None])
-        cur = QTransform()
+
+    def box(kind, rect, owner):
+        nonlocal cur, m
+        if kind == "clip":
+            cur = cur * QTransform.fromTranslate(-rect.x(), -rect.y())   # origine in alto a sinistra del riquadro
+        if clips:
+            clips[-1][2] = cur
+        else:
+            m = cur
+        clips.append([kind, rect, None, owner])
+        cur = QTransform.fromTranslate(rect.x(), rect.y()) if kind == "clip" else QTransform()
+    if screen_mask:                 # maschera della cue ferma sullo schermo: foglio grande quanto il quadro
+        box("mask", QRectF(0, 0, W, H), c)
     for g in groups:                # dal più interno
+        gm = has_mask(g)
+        if gm and mask_space(g) != "screen":            # segue il gruppo: nel suo quadro
+            box("mask", QRectF(0, 0, W, H), g)
         clip = group_clip(g, W, H, out_size)
         if clip is not None:
-            tl = QTransform.fromTranslate(-clip.x(), -clip.y())
-            cur = cur * tl          # fino al riquadro di questo ritaglio (origine in alto a sinistra)
-            if clips:
-                clips[-1][2] = cur
-            else:
-                m = cur
-            clips.append(["clip", clip, None])
-            cur = QTransform.fromTranslate(clip.x(), clip.y())
+            box("clip", clip, None)
         cur = cur * group_transform(g, W, H, out_size)
+        if gm and mask_space(g) == "screen":            # ferma sullo schermo: dopo la sua correzione
+            box("mask", QRectF(0, 0, W, H), g)
     cur = cur * corner_transform(W, H, corners)
     if clips:
         clips[-1][2] = cur
     else:
         m = cur
-    return src, m, [(k, r, t) for k, r, t in clips]
+    return src, m, [tuple(x) for x in clips]
 
 
 if QQuickWidget is not None:
@@ -256,21 +267,21 @@ if QQuickWidget is not None:
                 img = obj.findChild(QObject, "img")
                 sink = vo.property("videoSink") if vo is not None else None
                 it = self.items[key] = {"obj": obj, "sink": sink, "img": img, "last": None, "clips": [],
-                                        "masked": masked, "mask_key": None}
+                                        "masked": masked, "mask_keys": {}}
             return it
 
         def _clips(self, it, clips):
             """Contenitori di ritaglio dei gruppi per un layer: tanti quanti i ritagli, incatenati dal più esterno
             (figlio della scena) al più interno (che contiene il layer). Restituisce l'elemento in cima."""
             have = it["clips"]
-            kinds = [k for k, _r, _t in clips]
+            kinds = [x[0] for x in clips]
             if [getattr(c, "_kind", "clip") for c in have] != kinds:      # cambiati: si rifanno
                 it["obj"].setParentItem(self.root)
                 for c in have:
                     c.setProperty("visible", False)
                     c.deleteLater()
                 have.clear()
-                it["mask_key"] = None
+                it["mask_keys"] = {k: v for k, v in it.get("mask_keys", {}).items() if k == 0}   # fogli rifatti
             while len(have) < len(clips):
                 k = kinds[len(have)]
                 comp = self._comp("maskbox.qml") if k == "mask" else self.clip_comp
@@ -283,7 +294,7 @@ if QQuickWidget is not None:
                 c.setParent(self.root)
                 have.append(c)
             parent = self.root
-            for c, (k, rect, t) in zip(reversed(have), reversed(clips)):     # dal più esterno
+            for c, (k, rect, t, _o) in zip(reversed(have), reversed(clips)):     # dal più esterno
                 c.setParentItem(parent)
                 c.setProperty("width", rect.width())
                 c.setProperty("height", rect.height())
@@ -292,15 +303,17 @@ if QQuickWidget is not None:
             it["obj"].setParentItem(parent)
             return have[-1] if have else it["obj"]
 
-        def _set_mask(self, it, lay, target, w, h, ref_w):
-            """Immagine della maschera per il layer (o per il suo foglio): si ricarica solo se cambia."""
+        def _set_mask(self, it, lay, target, owner, w, h, ref_w, slot=0):
+            """Immagine della maschera (della cue o di un gruppo) per il layer o un suo foglio: si ricarica solo se
+            cambia."""
             from .masks import _key, mask_image
-            key = (_key(lay.cue), int(w), int(h), round(float(ref_w), 1))
-            if it["mask_key"] == key:
+            key = (_key(owner), bool(getattr(owner, "mask_invert", False)), int(w), int(h), round(float(ref_w), 1))
+            keys = it.setdefault("mask_keys", {})
+            if keys.get(slot) == key:
                 return
-            it["mask_key"] = key
-            mkey = f"mask:{lay.key}"
-            self.images.images[mkey] = mask_image(lay.cue, w, h, ref_w, gpu=True)
+            keys[slot] = key
+            mkey = f"mask:{lay.key}:{slot}"
+            self.images.images[mkey] = mask_image(owner, w, h, ref_w, gpu=True)
             self.gen += 1
             target.setProperty("maskSrc", f"image://cs/{mkey}/{self.gen}")
 
@@ -331,9 +344,11 @@ if QQuickWidget is not None:
                 src, m, clips = layer_chain(lay, img, W, H, comp.out_size, comp.corners)
                 top = self._clips(it, clips) if (clips or it["clips"]) else obj
                 if img_mask:                 # maschera che segue l'immagine: sul riquadro ritagliato
-                    self._set_mask(it, lay, obj, max(1, src.width()), max(1, src.height()), max(1, src.width()))
-                elif has_m and it["clips"] and getattr(it["clips"][0], "_kind", "") == "mask":
-                    self._set_mask(it, lay, it["clips"][0], W, H, comp.out_size[0] if comp.out_size else W)
+                    self._set_mask(it, lay, obj, c, max(1, src.width()), max(1, src.height()), max(1, src.width()))
+                ref_w = comp.out_size[0] if comp.out_size else W
+                for i, (box, (kind, _r, _t, owner)) in enumerate(zip(it["clips"], clips)):
+                    if kind == "mask" and getattr(box, "_kind", "") == "mask":     # fogli: della cue o dei gruppi
+                        self._set_mask(it, lay, box, owner, W, H, ref_w, i + 1)
                 video = isinstance(img, FrameRef)
                 obj.setProperty("isVideo", video)
                 obj.setProperty("srcX", src.x())

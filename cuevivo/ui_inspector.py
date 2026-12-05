@@ -375,6 +375,7 @@ class Inspector(MediaTabsMixin, TextTabMixin, ControlTabsMixin, MixerTabMixin, S
             add(self._tab_group(), tr("Gruppo"), key="Gruppo")
             # correzione dell'immagine del gruppo (dopo quella di ciascuna cue), con i suoi preset
             add(self._tab_group_visual(), tr("Video / Immagine"), scroll=False, key="Video / Immagine")
+            add(self._tab_group_mask(), tr("Maschera"), scroll=False, key="Maschera")
             self.preset_bar = self._preset_bar("visual")
             self._compact_preset_bar()
             self.tabs.setCornerWidget(self.preset_bar, Qt.TopRightCorner)
@@ -416,6 +417,31 @@ class Inspector(MediaTabsMixin, TextTabMixin, ControlTabsMixin, MixerTabMixin, S
             self.edited.emit(False)
             if self.crop_panel is not None:
                 self.crop_panel.out_view.update()
+        self.mask_panel.changed.connect(edited)
+        return self.mask_panel
+
+    def _tab_group_mask(self):
+        """Maschera del gruppo: stessa interfaccia di quella delle cue, vale per tutte le cue del gruppo."""
+        from .ui_mask import MaskPanel
+        cue = self.cue
+
+        def state():
+            inst = self.ctrl.instances.get(cue.id)
+            return getattr(inst, "view", None) or cue
+        self.mask_panel = MaskPanel(cue, self.ctrl.comp, lambda: None, state,
+                                    lambda: tr("È richiamato un preset con un'altra maschera: si modifica a gruppo "
+                                               "fermo."), group=True)
+
+        def edited():
+            self.show_fn().dirty = True
+            self.ctrl.comp.changed()
+            self.edited.emit(False)
+            gf = getattr(self, "group_frame", None)
+            if gf is not None:
+                try:
+                    gf.update()
+                except RuntimeError:
+                    pass
         self.mask_panel.changed.connect(edited)
         return self.mask_panel
 
