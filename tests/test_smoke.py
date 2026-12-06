@@ -5314,7 +5314,8 @@ def t_marker_pause(w):
         w.ctrl.set_playhead(2)
         inst = w.ctrl.instances[c.id]
         assert wait_until(lambda: inst.paused, 4) and inst.marker_hold == "active"
-        assert abs(inst.position() - 1.0) < 0.2, inst.position()
+        # riportata esattamente sul marker (su Windows il marker si vede anche 0,2 s dopo: riparte da lì)
+        assert wait_until(lambda: abs(inst.position() - 1.0) < 0.05, 2), inst.position()
         assert w.ctrl.marker_held() is None                  # ▶ delle cue attive: il GO non c'entra
         w.ctrl.pause_cue(c.id, False)                        # ▶ nel pannello delle cue attive
         assert wait_until(lambda: inst.paused and inst.marker_hold == "go", 4)

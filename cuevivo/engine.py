@@ -503,6 +503,8 @@ class KeyframeMixin:
         from .markers import due_markers
         for m, dur in due_markers(self._marker_items(pos), prev, pos):
             self._marker_action(m, dur)
+            if (m.get("action") or "none") in ("pause", "pause_goto"):
+                break                                          # ferma (e riportata al marker): i successivi no
 
     def _marker_items(self, pos):
         """[(inizio, durata, marker)] dei marker della cue, nel tempo del file."""
@@ -642,6 +644,16 @@ class KeyframeMixin:
                     self._mk_pos = t_file + 0.0005          # non riscatta da solo: la sua azione è qui sotto
                 # l'azione della destinazione parte quando la cue riparte (una pausa coinciderebbe con questa)
                 self._mk_dest = tg if (tg.get("action") or "none") not in ("pause", "pause_goto", "none") else None
+        elif "t" in m:
+            # «Pause Cue»: il marker si vede con un po' di ritardo (controllo periodico, buffer della scheda audio:
+            # su Windows anche 0,2 s); la cue torna esattamente sul marker, così riparte da lì
+            t_file = float(m.get("t", 0) or 0)
+            if abs(float(self.position()) - t_file) > 0.005:
+                self._mk_skip_arrival = True
+                self.seek_to(max(0.0, t_file - float(c.start or 0)))
+                if self._mk_jump is None:
+                    self._mk_skip_arrival = False
+                    self._mk_pos = t_file + 0.0005          # non riscatta
         self.pause(True)
         self.marker_hold = "go" if m.get("resume") == "go" else "active"
         self.ctrl.message.emit(tr("«{0}» in pausa al marker «{1}»: {2}", c.label(), m.get("name") or "M",
