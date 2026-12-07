@@ -205,10 +205,10 @@ class ToolsMixin:
                 continue
             if link or c.type == "group":
                 continue                       # un collegamento ha i valori dell'originale
-            if action == "level" and c.type in ("audio", "video"):
+            if action == "level" and c.type in ("audio", "video", "live"):
                 c.level_db = round(max(MIN_DB, min(24.0, float(c.level_db or 0) + float(value))), 2)
                 n += 1
-            elif action in ("fade_in", "fade_out") and c.type in ("audio", "video", "image", "pdf"):
+            elif action in ("fade_in", "fade_out") and c.type in ("audio", "video", "image", "pdf", "live"):
                 setattr(c, action, max(0.0, float(value)))
                 if c.type == "video" and getattr(c, "fade_link", True):
                     setattr(c, "v_" + action, max(0.0, float(value)))
@@ -216,7 +216,7 @@ class ToolsMixin:
             elif action == "delay":
                 c.delay = max(0.0, float(value))
                 n += 1
-            elif action == "layer" and c.type in ("video", "image", "pdf", "text"):
+            elif action == "layer" and c.type in ("video", "image", "pdf", "live", "text"):
                 c.layer = int(value)
                 n += 1
         if n:

@@ -124,9 +124,9 @@ class MidiFeedback:
                 out.append((body, port, value))
 
         for c in sh.all_cues():
-            if c.midi_vol and c.type in ("audio", "video"):
+            if c.midi_vol and c.type in ("audio", "video", "live"):
                 add(normalize_control(c.midi_vol), level(c))
-            if c.midi_op and c.type in ("video", "image", "pdf"):
+            if c.midi_op and c.type in ("video", "image", "pdf", "live"):
                 add(normalize_control(c.midi_op), opacity(c))
             if c.midi:
                 sp = normalize_spec(c.midi)
@@ -135,9 +135,9 @@ class MidiFeedback:
         mc = s.get("midi_controls") or {}
         cur = w._current_cue() if hasattr(w, "_current_cue") else None
         if cur is not None:
-            if mc.get("vol_selected") and cur.type in ("audio", "video"):
+            if mc.get("vol_selected") and cur.type in ("audio", "video", "live"):
                 add(normalize_control(mc["vol_selected"]), level(cur))
-            if mc.get("op_selected") and cur.type in ("video", "image", "pdf"):
+            if mc.get("op_selected") and cur.type in ("video", "image", "pdf", "live"):
                 add(normalize_control(mc["op_selected"]), opacity(cur))
         if mc.get("xfade") and ctrl.xf_manual is None:
             add(normalize_control(mc["xfade"]), float(ctrl.xf_rest or 0.0))

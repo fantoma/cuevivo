@@ -104,6 +104,10 @@ class EditingMixin:
                 c.name = tr("Messaggio OSC")
             if ctype == "wait":
                 c.duration = 5.0
+            if ctype == "live":
+                ins = self.show_data.settings.get("video_inputs") or []
+                c.live_input = ins[0]["id"] if ins else ""
+                c.name = (ins[0].get("name") if ins else "") or tr("Ingresso video")
             cues = [c]
         if group is not None:
             for c in cues:

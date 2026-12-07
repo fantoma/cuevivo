@@ -7,7 +7,7 @@ chiesta (vedi OSC_CLIENTS.md). Con /cuestage/client/active/stop e …/pause coma
 import json
 
 PROTOCOL = 1
-MEDIA_TYPES = ("audio", "video", "image", "pdf", "text")
+MEDIA_TYPES = ("audio", "video", "image", "pdf", "live", "text")
 MAX_BYTES = 60000          # un datagramma UDP: oltre, l'elenco si accorcia («more» = quante mancano)
 IDLE_RESEND = 2.0          # senza cue attive lo stato si ripete comunque ogni tanto (programma appena collegato)
 

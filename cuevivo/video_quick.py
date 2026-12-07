@@ -184,6 +184,10 @@ if QQuickWidget is not None:
 
         def _t_end(self):
             import time as _t
+            pend = self.__dict__.pop("_live_pending", None)
+            if pend:                                  # ingressi dal vivo: fotogrammi appena disegnati
+                from .live_video import note_shown
+                note_shown(pend)
             if self._t0 is None:
                 return
             dt = _t.perf_counter() - self._t0
@@ -329,6 +333,10 @@ if QQuickWidget is not None:
             comp = self.comp
             W, H = max(1, self.width()), max(1, self.height())
             seen = set()
+            live = [lay.image for lay in comp.output_layers()
+                    if isinstance(lay.image, FrameRef) and lay.image.t is not None]
+            if live:
+                self._live_pending = live
             for lay in comp.output_layers():
                 img = lay.image
                 if img is None or img.isNull():

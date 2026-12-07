@@ -9,10 +9,11 @@ import weakref
 from .appinfo import PROTOCOL_ID
 from .system import local_path, portable_rel
 
-CUE_TYPES = ["audio", "video", "image", "pdf", "text", "group", "groupexit", "fade", "preset", "control", "stoppanel",
+CUE_TYPES = ["audio", "video", "image", "pdf", "live", "text", "group", "groupexit", "fade", "preset", "control", "stoppanel",
              "osc", "midiout", "projector", "mixer", "switcher", "buscontrol", "fullscreen", "wait", "memo", "link"]
 TYPE_LABELS = {
     "audio": tr("Audio"), "video": tr("Video"), "image": tr("Immagine"), "pdf": tr("PDF"), "fade": tr("Fade"),
+    "live": tr("Ingresso video"),
     "preset": tr("Cambia preset"), "control": tr("Comando"), "osc": "OSC", "projector": tr("Proiettore"), "mixer": tr("Mixer"),
     "switcher": tr("Regia video"),
     "group": tr("Gruppo"), "groupexit": tr("Esci dal gruppo"), "text": tr("Testo"), "midiout": tr("MIDI out"),
@@ -20,7 +21,7 @@ TYPE_LABELS = {
     "fullscreen": tr("Schermo intero"), "buscontrol": tr("Controllo bus"), "link": tr("Collegamento"),
 }
 TYPE_ICONS = {
-    "audio": "♪", "video": "▶", "image": "▣", "pdf": "▤", "fade": "◢", "preset": "⇢", "control": "⌘", "projector": "⌖",
+    "audio": "♪", "video": "▶", "image": "▣", "pdf": "▤", "live": "◉", "fade": "◢", "preset": "⇢", "control": "⌘", "projector": "⌖",
     "osc": "⇄", "wait": "⧗", "memo": "✎", "mixer": "≣", "group": "◫", "groupexit": "⇥", "text": "T", "midiout": "♫",
     "stoppanel": "⊠", "switcher": "◧", "fullscreen": "⛶", "buscontrol": "⇶", "link": "↪",
 }
@@ -51,6 +52,7 @@ TRIGGER_SHORT = {"manual": "GO", "with_prev": tr("⇉ con prec."), "after_prev":
                  "trigger": tr("T solo trigger")}
 # preset di una cue: tipi di valori salvati insieme in ogni preset (audio e/o video)
 PRESET_KINDS_FOR = {"audio": ("audio",), "video": ("audio", "visual"), "image": ("visual",), "pdf": ("visual",),
+                    "live": ("audio", "visual"),
                     "group": ("visual",)}      # gruppo: correzione dell'immagine applicata a tutte le sue cue
 
 CONTROL_ACTIONS = ["start", "stop", "pause", "resume", "exit_loop", "stop_all", "playhead"]
@@ -157,6 +159,8 @@ class Cue:
         # maschera vettoriale in scala di grigi (masks.py): forme, riferimento («image» segue l'immagine, «screen»
         # ferma sullo schermo) e inversione
         "mask": [], "mask_space": "image", "mask_invert": False,
+        # cue «Ingresso video»: id dell'ingresso (settings["video_inputs"]) e se suona anche il suo audio
+        "live_input": "", "live_audio": True,
         # fade
         "target": "", "fade_duration": 3.0, "fade_shape": "scurve",
         "fade_level": True, "target_db": MIN_DB, "fade_opacity": True,
@@ -263,7 +267,7 @@ class Cue:
         return self.type in ("audio", "video", "image", "pdf")
 
     def is_visual(self):
-        return self.type in ("video", "image", "pdf", "text")
+        return self.type in ("video", "image", "pdf", "live", "text")
 
     def to_dict(self, base_dir=None):
         d = {"id": self.id, "type": getattr(self, "_orig_type", None) or self.type}
@@ -907,7 +911,7 @@ class Show:
                 pass
         return str(best + 1)
 
-    PRESET_TYPES = {"audio": ("audio", "video"), "visual": ("video", "image", "pdf")}
+    PRESET_TYPES = {"audio": ("audio", "video", "live"), "visual": ("video", "image", "pdf", "live")}
 
     def _migrate_warp(self):
         """Show fino alla versione 1: gli angoli della prospettiva erano in px d'uscita fissi; ora valgono alla

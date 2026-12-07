@@ -835,11 +835,11 @@ class RoutedVoice:
         # il livello base è già nell'inviluppo della voce: qui va solo il rapporto
         return build_gains(mat, lev, n_src, n_out) * (db_to_lin(lvl) / base if base > 1e-6 else 0.0) * trim
 
-    def _start_voice(self, data, silent=False, paused=False):
+    def _start_voice(self, data, silent=False, paused=False, voice=None):
         c = self.cue
-        v = Voice(data, c.start, c.end, self.loop_on, c.loop_start, c.loop_end,
-                  int(c.loop_count or 0), db_to_lin(c.level_db),
-                  curve_arrays(c.curve), 0.0 if silent else c.fade_in, c.fade_out, gains_fn=None)
+        v = voice if voice is not None else Voice(
+            data, c.start, c.end, self.loop_on, c.loop_start, c.loop_end, int(c.loop_count or 0),
+            db_to_lin(c.level_db), curve_arrays(c.curve), 0.0 if silent else c.fade_in, c.fade_out, gains_fn=None)
         self.voice = v
         self._live_db = float(c.level_db)
         v.blind = self.blind               # il mixer calcola il vumeter ma non manda il suono all'uscita
@@ -1444,6 +1444,144 @@ class ImageInstance(KeyframeMixin, Instance):
 
     def cleanup(self):
         self.ctrl.comp.remove(self.key, getattr(self, "layer", None))
+
+
+class LiveInstance(RoutedVoice, KeyframeMixin, Instance):
+    """Ingresso video dal vivo (scheda di acquisizione, webcam): nessuna timeline. L'immagine passa per tutte le
+    trasformazioni delle cue video (crop, posizione, prospettiva, maschere, gruppi, preset); l'audio
+    dell'ingresso (se c'è) va nel mixer come una cue audio, ritardato per il lip sync."""
+    layer = None
+    src = None
+    tap = None
+
+    def start(self, silent=False):
+        c = self.cue
+        ctrl = self.ctrl
+        mgr = ctrl.live_inputs
+        from .live_video import LiveError
+        try:
+            self.src = mgr.acquire(c.live_input)
+        except LiveError as e:
+            ctrl.message.emit(tr("Ingresso video '{0}': {1}", c.label(), e))
+            self.finish()
+            return
+        self.iid = mgr.spec(c.live_input)["id"]
+        if self.src.error:
+            ctrl.message.emit(tr("Ingresso video '{0}': {1}", c.label(), self.src.error))
+        self.view = CueView(c)
+        self._init_kf()
+        self.layer = ctrl.comp.add(self.key, int(c.layer), c.fit, cue=self.view)
+        self.src.frame.connect(self._frame)
+        mgr.changed.connect(self._inputs_changed)
+        if self.src.latest is not None:
+            self.layer.image = self.src.latest
+        self.env_op = Envelope(float(c.opacity))
+        if silent:
+            self.env_op.set(0.0)
+        elif c.fade_in > 0:
+            self.env_op.set(0.0)
+            self.env_op.ramp_to(ctrl.clock, float(c.opacity), c.fade_in)
+        self.layer.opacity = self.env_op.get(ctrl.clock) * self.trim_op
+        if getattr(c, "live_audio", True):
+            self.live, self.tap = mgr.acquire_audio(self.iid)
+            if self.tap is not None:
+                from .audio_engine import LiveVoice
+                v = LiveVoice(self.tap, db_to_lin(c.level_db), 0.0 if silent else c.fade_in,
+                              mgr.audio_delay(self.iid))
+                self._start_voice(None, silent, voice=v)
+        ctrl.comp.changed()
+
+    def _frame(self, ref):
+        if self.done or self.layer is None or self.paused:
+            return
+        self.layer.image = ref
+        self.ctrl.comp.changed()                 # subito: un fotogramma che aspetta il giro dopo è latenza
+
+    def _inputs_changed(self):
+        """Ingressi modificati (formato, scheda): si ricollega alla sorgente nuova; ritardo dell'audio."""
+        if self.done:
+            return
+        mgr = self.ctrl.live_inputs
+        src = mgr.source(self.iid)
+        if src is not None and src is not self.src:
+            try:
+                self.src.frame.disconnect(self._frame)
+            except (RuntimeError, TypeError):
+                pass
+            self.src = src
+            src.frame.connect(self._frame)
+        if self.voice is not None:
+            self.voice.set_delay(mgr.audio_delay(self.iid))
+
+    def tick(self, now, dt):
+        if self.done:
+            return
+        if not self.paused:
+            self.elapsed += dt
+            self._tick_kf(dt)
+        d = float(self.cue.duration or 0)
+        fo = 1.0
+        if d > 0:
+            if self.cue.fade_out > 0:
+                fo = max(0.0, min(1.0, (d - self.elapsed) / self.cue.fade_out))
+            if self.elapsed >= d:
+                self.finish()
+                return
+        self.layer.opacity = min(1.0, self.env_op.get(now) * fo * self.kf_op_ratio * self.trim_op)
+        if self.voice is not None:
+            self._update_route()
+            if d > 0 and self.cue.fade_out > 0 and self.elapsed >= d - self.cue.fade_out \
+                    and not getattr(self, "_fo_sent", False):
+                self._fo_sent = True
+                self.ctrl.audio.stop_voice(self.key, max(0.0, d - self.elapsed))
+
+    def stop(self, fade=0.0):
+        self.user_stopped = True
+        if fade > 0 and not self.paused:
+            self.env_op.ramp_to(self.ctrl.clock, 0.0, fade, on_done=self.finish)
+            if self.voice is not None:
+                self.ctrl.audio.stop_voice(self.key, fade)
+        else:
+            self.finish()
+
+    def pause(self, on):
+        """In pausa l'immagine resta ferma sull'ultimo fotogramma e l'audio tace."""
+        self.paused = on
+        if self.voice is not None:
+            self.ctrl.audio.pause(self.key, on)
+
+    def fade_to(self, gain, opacity, dur, shape, stop_after):
+        cb = self.finish if stop_after else None
+        if opacity is not None:
+            self.env_op.ramp_to(self.ctrl.clock, opacity, dur, shape, cb)
+            cb = None
+        if gain is not None and self.voice is not None:
+            self.ctrl.audio.fade(self.key, gain, dur, shape, False)
+        if cb is not None:
+            self.stop(dur)
+
+    def total(self):
+        return float(self.cue.duration) if self.cue.duration else None
+
+    def cleanup(self):
+        mgr = self.ctrl.live_inputs
+        if self.src is not None:
+            try:
+                self.src.frame.disconnect(self._frame)
+            except (RuntimeError, TypeError):
+                pass
+            try:
+                mgr.changed.disconnect(self._inputs_changed)
+            except (RuntimeError, TypeError):
+                pass
+            self.ctrl.comp.remove(self.key, self.layer)
+            if self.voice is not None:
+                self.ctrl.audio.remove(self.key)
+            if self.tap is not None:
+                mgr.release_audio(self.iid, self.tap)
+                self.tap = None
+            mgr.release(self.iid, linger=1.0)
+            self.src = None
 
 
 class PdfInstance(ImageInstance):
@@ -2648,6 +2786,7 @@ class MemoInstance(Instance):
 
 INSTANCE_CLASSES = {
     "audio": AudioInstance, "video": VideoInstance, "image": ImageInstance, "pdf": PdfInstance,
+    "live": LiveInstance,
     "wait": WaitInstance, "fade": FadeInstance, "preset": PresetInstance, "control": ControlInstance,
     "osc": OscInstance, "projector": ProjectorInstance, "mixer": MixerInstance, "switcher": SwitcherInstance,
     "memo": MemoInstance, "buscontrol": BusControlInstance, "fullscreen": FullscreenInstance,
@@ -2897,7 +3036,7 @@ class Controller(QObject):
     def set_live_level(self, cue, db):
         """Volume dal vivo di una cue in riproduzione (dB assoluti). False se non è in riproduzione."""
         inst = self.instances.get(cue.id)
-        if inst is None or inst.done or cue.type not in ("audio", "video"):
+        if inst is None or inst.done or cue.type not in ("audio", "video", "live"):
             return False
         base = db_to_lin(cue.level_db)
         inst.live_gain = db_to_lin(db) / base if base > 1e-6 else db_to_lin(db)
@@ -2905,14 +3044,14 @@ class Controller(QObject):
 
     def set_live_opacity(self, cue, op):
         inst = self.instances.get(cue.id)
-        if inst is None or inst.done or cue.type not in ("video", "image", "pdf"):
+        if inst is None or inst.done or cue.type not in ("video", "image", "pdf", "live"):
             return False
         base = float(cue.opacity)
         inst.live_op = op / base if base > 1e-3 else op
         return True
 
     # ---------------------------------------------------- crossfade tra cue corrente e successiva
-    XF_TYPES = ("audio", "video", "image", "pdf")
+    XF_TYPES = ("audio", "video", "image", "pdf", "live")
 
     def current_scene(self, lst=None, exclude=()):
         """Cue «corrente»: le cue audio/video/immagine della lista partite per ultime (insieme)."""
@@ -3372,6 +3511,29 @@ class Controller(QObject):
         Cambia preset (vale finché non si ricarica lo show o si ripristina dalla finestra dei bus)."""
         return self.bus_over.get(b.get("id")) or b
 
+    @property
+    def live_inputs(self):
+        """Ingressi video dal vivo dello show (live_video.InputManager), creati alla prima richiesta."""
+        m = self.__dict__.get("_live_inputs")
+        if m is None:
+            from .live_video import InputManager
+            m = self.__dict__["_live_inputs"] = InputManager(self)
+            self._live_sig = None
+            self.sync_live_inputs()
+        return m
+
+    def sync_live_inputs(self):
+        """Ingressi video dello show → gestore (quando cambiano)."""
+        m = self.__dict__.get("_live_inputs")
+        if m is None:
+            return
+        import json as _json
+        lst = (self.show.settings.get("video_inputs") or []) if self.show is not None else []
+        sig = _json.dumps(lst, sort_keys=True, default=str)
+        if sig != getattr(self, "_live_sig", None):
+            self._live_sig = sig
+            m.set_inputs(lst)
+
     def sync_buses(self, force=False):
         """Bus effetti dello show → motore audio (quando cambiano: modifiche, annulla, preset, istanze)."""
         specs = [self.bus_spec(b) for b in (self.show.settings.get("buses") or [])] if self.show is not None else []
@@ -3388,6 +3550,10 @@ class Controller(QObject):
             self.sync_buses()
         except Exception as e:
             self.message.emit(tr("Bus effetti: {0}", e))
+        try:
+            self.sync_live_inputs()
+        except Exception as e:
+            self.message.emit(tr("Ingressi video: {0}", e))
         t = time.monotonic()
         dt = t - self._last
         self._last = t

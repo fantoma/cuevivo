@@ -247,7 +247,7 @@ class RemoteMixin:
         """Volume ("vol") o trasparenza ("op") di una cue da un controllo MIDI: dal vivo se la cue è in
         riproduzione, altrimenti sul valore programmato."""
         if what == "vol":
-            if cue.type not in ("audio", "video"):
+            if cue.type not in ("audio", "video", "live"):
                 return None
             db = self.fader_db(v)
             if not self.ctrl.set_live_level(cue, db):
@@ -257,7 +257,7 @@ class RemoteMixin:
                     self.inspector.refresh_fields()
                 return tr("{0}: livello {1} dB", cue.label(), '-∞' if db <= MIN_DB else f'{db:+.1f}')
             return tr("{0}: volume dal vivo {1} dB", cue.label(), '-∞' if db <= MIN_DB else f'{db:+.1f}')
-        if cue.type not in ("video", "image", "pdf"):
+        if cue.type not in ("video", "image", "pdf", "live"):
             return None
         op = round(v, 3)
         if not self.ctrl.set_live_opacity(cue, op):

@@ -100,6 +100,8 @@ if IS_MAC:
             "NSLocalNetworkUsageDescription": "Cuevivo comanda mixer, proiettori, luci (OSC) e altre istanze "
                                               "di Cuevivo sulla rete locale.",
             "NSMicrophoneUsageDescription": "Cuevivo apre le schede audio anche in ingresso per alcuni driver.",
+            "NSCameraUsageDescription": "Cuevivo mostra in uscita le schede di acquisizione video e le webcam "
+                                        "scelte negli Ingressi video.",
             "CFBundleDocumentTypes": [{
                 "CFBundleTypeName": "Show Cuevivo",
                 "CFBundleTypeRole": "Editor",

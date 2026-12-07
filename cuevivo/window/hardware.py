@@ -115,6 +115,19 @@ class HardwareMixin:
         if not ok:
             print(text)
 
+    def video_inputs_dialog(self):
+        """Periferiche › Ingressi video…: schede di acquisizione e webcam dello show, lip sync, misura latenza."""
+        from ..ui_live import VideoInputsDialog
+        d = VideoInputsDialog(self.show_data.settings.get("video_inputs", []), self.ctrl, self)
+        ok = d.exec()
+        if ok:
+            self.show_data.settings["video_inputs"] = d.result_inputs()
+            self.show_data.dirty = True
+            self.ctrl.sync_live_inputs()
+            self.model.refresh()
+            self.inspector.rebuild()
+        return ok
+
     def projectors_dialog(self):
         from ..ui_projectors import ProjectorsDialog
         d = ProjectorsDialog(self.show_data.settings.get("projectors", []), self.projectors, self)

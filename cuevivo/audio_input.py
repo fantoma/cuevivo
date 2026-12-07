@@ -5,6 +5,7 @@ La coda tiene al massimo ~100 ms: se l'ingresso corre più dell'uscita (schede o
 più vecchi si scartano; se resta indietro si riparte con un piccolo margine. Così la latenza resta bassa e
 costante anche senza ricampionamento."""
 import threading
+import time
 
 import numpy as np
 
@@ -13,6 +14,41 @@ from .media import SR
 
 MAX_LAG = SR // 10          # 100 ms al massimo in coda
 MARGIN = 512                # margine prima di cominciare a leggere (contro i buchi)
+
+
+class LiveTap:
+    """Coda propria di un lettore dello stesso ingresso (es. due cue sullo stesso ingresso video): ognuno riceve
+    tutti i campioni. Stesse regole della coda principale (massimo ~100 ms, margine all'avvio)."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.buf = np.zeros((0, 2), np.float32)
+        self.primed = False
+        self.lag = MARGIN / SR          # campioni in coda dopo la lettura (s, media): fa parte della latenza
+
+    def push(self, x):
+        with self.lock:
+            buf = np.concatenate((self.buf, x))
+            if len(buf) > MAX_LAG:
+                buf = buf[-(MARGIN + 256):]
+            self.buf = buf
+
+    def read(self, frames):
+        with self.lock:
+            buf = self.buf
+            if not self.primed:
+                if len(buf) < frames + MARGIN:
+                    return None
+                self.primed = True
+            if len(buf) < frames:
+                out = np.zeros((frames, 2), np.float32)
+                out[:len(buf)] = buf
+                self.buf = np.zeros((0, 2), np.float32)
+                self.primed = False
+                return out
+            out, self.buf = buf[:frames], buf[frames:]
+            self.lag = self.lag * 0.98 + (len(self.buf) / SR) * 0.02
+            return out
 
 
 class LiveInput:
@@ -25,6 +61,20 @@ class LiveInput:
         self.primed = False
         self.meter = np.zeros(2, np.float32)
         self._gen = 0
+        self.taps = []              # altri lettori (LiveTap)
+        self.listeners = []         # funzione(blocco, istante di acquisizione del primo campione): misure
+        self.in_latency = 0.0       # latenza d'ingresso della scheda (s, da PortAudio)
+
+    def tap(self):
+        t = LiveTap()
+        with self.lock:
+            self.taps.append(t)
+        return t
+
+    def untap(self, t):
+        with self.lock:
+            if t in self.taps:
+                self.taps.remove(t)
 
     def same(self, device, ch, ch2):
         return (device or "", max(1, int(ch or 1)), max(0, int(ch2 or 0))) == (self.device, self.ch, self.ch2)
@@ -75,6 +125,10 @@ class LiveInput:
                     if gen != self._gen:
                         _close(st)
                         return
+                    try:
+                        self.in_latency = float(st.latency)
+                    except (TypeError, ValueError):
+                        self.in_latency = 0.0
                     self.stream = st
                     self.error = ""
                     return
@@ -98,20 +152,39 @@ class LiveInput:
     def _cb(self, indata, frames, t, st):
         a = indata[:, self.ch - 1] if indata.ndim == 2 else indata.reshape(-1)
         b = indata[:, self.ch2 - 1] if (self.ch2 and indata.ndim == 2 and indata.shape[1] >= self.ch2) else a
-        self.push(np.stack((a, b), axis=1))
+        t_cap = None
+        try:                                    # istante di acquisizione (orologio di PortAudio → monotonic)
+            adc, cur = float(t.inputBufferAdcTime), float(t.currentTime)
+            if adc > 0 and cur > 0 and 0 <= cur - adc < 1.0:
+                t_cap = time.monotonic() - (cur - adc)
+        except (AttributeError, TypeError, ValueError):
+            pass
+        self.push(np.stack((a, b), axis=1), t_cap)
 
-    def push(self, block):
-        """Un blocco d'ingresso (frames × 2, o mono): in coda per il mixer (usato anche dalle prove)."""
+    def push(self, block, t_cap=None):
+        """Un blocco d'ingresso (frames × 2, o mono): in coda per il mixer (usato anche dalle prove).
+        t_cap: istante (time.monotonic) del primo campione; senza, si stima dall'arrivo e dalla latenza."""
         x = np.asarray(block, np.float32)
         if x.ndim == 1:
             x = np.stack((x, x), axis=1)
         if len(x):
             self.meter = np.maximum(np.abs(x).max(axis=0), self.meter * 0.85).astype(np.float32)
+        if t_cap is None:
+            t_cap = time.monotonic() - len(x) / SR - self.in_latency
         with self.lock:
             buf = np.concatenate((self.buf, x))
             if len(buf) > MAX_LAG:
                 buf = buf[-(MARGIN + 256):]
             self.buf = buf
+            taps = list(self.taps)
+            listeners = list(self.listeners)
+        for tp in taps:
+            tp.push(x)
+        for fn in listeners:
+            try:
+                fn(x, t_cap)
+            except Exception:  # noqa: BLE001 - una misura non deve mai fermare l'audio
+                pass
 
     def read(self, frames):
         """frames × 2 campioni per il mixer, o None se non c'è (ancora) nulla."""

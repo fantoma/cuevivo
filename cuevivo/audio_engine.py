@@ -789,6 +789,9 @@ class AudioEngine:
                 if v.paused or v.done:
                     continue
                 try:
+                    pull = getattr(v, "pull", None)
+                    if pull is not None:                 # voce dal vivo (ingresso): prepara il blocco
+                        pull(frames)
                     if v.pfl:
                         if pout is None:
                             pout = np.zeros((frames, C), np.float32)
@@ -1115,3 +1118,46 @@ class Voice:
 
     def position(self):
         return self.pos / SR
+
+
+class LiveVoice(Voice):
+    """Voce che suona un ingresso dal vivo (audio di un ingresso video): a ogni blocco il mixer chiama pull(),
+    che legge la coda dell'ingresso (LiveTap) e la passa da una linea di ritardo (lip sync con il video, che
+    arriva sempre dopo). Il resto (volume, fade, matrice, rack, mandate, ducking) è quello di ogni voce."""
+
+    MAX_DELAY = 2.0
+
+    def __init__(self, tap, level, fade_in, delay=0.0):
+        super().__init__(np.zeros((1, 2), np.float32), 0.0, 0.0, False, 0.0, 0.0, 0, level, None, fade_in, 0.0)
+        self.tap = tap
+        self.delay = 0
+        self.fifo = np.zeros((0, 2), np.float32)
+        self.set_delay(delay)
+
+    def set_delay(self, seconds):
+        self.delay = int(max(0.0, min(self.MAX_DELAY, float(seconds or 0.0))) * SR)
+
+    def pull(self, frames):
+        x = self.tap.read(frames) if self.tap is not None else None
+        if x is None:
+            x = np.zeros((frames, 2), np.float32)
+        f = np.concatenate((self.fifo, x)) if len(self.fifo) else x
+        d = self.delay
+        if len(f) < d + frames:                      # ritardo aumentato: silenzio davanti
+            f = np.concatenate((np.zeros((d + frames - len(f), 2), np.float32), f))
+        elif len(f) > d + frames:                    # ritardo diminuito: si salta il più vecchio
+            f = f[len(f) - d - frames:]
+        self.data = f[:frames]
+        self.fifo = f[frames:]
+        self.pos = self.start = self.ls = 0
+        self.end = self.le = frames
+
+
+class MarkVoice(Voice):
+    """Voce che annota l'istante (time.monotonic) del primo blocco mixato: misura della latenza."""
+    t_mix = None
+    out_latency = 0.0
+
+    def pull(self, frames):
+        if self.t_mix is None:
+            self.t_mix = time.monotonic()

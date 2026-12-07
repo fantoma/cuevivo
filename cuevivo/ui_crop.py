@@ -817,9 +817,78 @@ class CropPanel(QWidget):
         self.out_view.update()
         self.changed.emit()
 
+    # ------------------------------------------------ ingresso dal vivo: fotogrammi della scheda
+    live_mgr = None              # live_video.InputManager (cue «Ingresso video»)
+    _live_src = None
+    _live_iid = None
+
+    def set_live(self, mgr):
+        """Cue «Ingresso video»: mentre il pannello è visibile la scheda resta aperta e il fermo immagine è il
+        fotogramma dal vivo (aggiornato qualche volta al secondo)."""
+        self.live_mgr = mgr
+        self._live_tick = QTimer(self)
+        self._live_tick.setInterval(150)
+        self._live_tick.timeout.connect(self._live_refresh)
+        self.reload()
+
+    def _live_hold(self, on):
+        mgr = self.live_mgr
+        if mgr is None:
+            return
+        if on and self._live_src is None and mgr.spec(self.cue.live_input) is not None:
+            from .live_video import LiveError
+            try:
+                self._live_src = mgr.acquire(self.cue.live_input)
+                self._live_iid = mgr.spec(self.cue.live_input)["id"]
+            except LiveError:
+                self._live_src = None
+            self._live_tick.start()
+        elif not on and self._live_src is not None:
+            self._live_tick.stop()
+            self._live_src = None
+            mgr.release(self._live_iid, linger=2.0)
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        self._live_hold(True)
+
+    def hideEvent(self, e):
+        super().hideEvent(e)
+        self._live_hold(False)
+
+    def release_live(self):
+        """Il pannello sta per essere distrutto (ispettore ricostruito)."""
+        self._live_hold(False)
+
+    def _live_frame(self):
+        mgr = self.live_mgr
+        src = self._live_src or (mgr.source((mgr.spec(self.cue.live_input) or {}).get("id")) if mgr else None)
+        ref = getattr(src, "latest", None)
+        return ref.qimage() if ref is not None else None
+
+    def _live_refresh(self):
+        img = self._live_frame()
+        if img is not None and not img.isNull():
+            first = self.view.img is None
+            self.view.img = img
+            self._full = None
+            if first or (self.view.src_w, self.view.src_h) != (img.width(), img.height()):
+                self.view.set_source(self.cue, img, img.width(), img.height())
+            self.view.update()
+            self.out_view.update()
+
     def reload(self):
         c = self.cue
         self._full = None
+        if c.type == "live":
+            img = self._live_frame() if self.live_mgr is not None else None
+            if img is None or img.isNull():
+                self.view.message = tr("Nessun segnale: scegli l'ingresso nella scheda «Ingresso»")
+                self.view.set_source(c, None, 0, 0)
+            else:
+                self.view.set_source(c, img, img.width(), img.height())
+            self._set_range()
+            return
         if not c.file:
             self.view.message = tr("Nessun file")
             self.view.set_source(c, None, 0, 0)

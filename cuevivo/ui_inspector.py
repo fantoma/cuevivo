@@ -52,6 +52,7 @@ class Inspector(MediaTabsMixin, TextTabMixin, ControlTabsMixin, MixerTabMixin, S
         self.color_fn = None      # (cue, "#rrggbb" o "") -> colore della cue
         self.duck_dialog_fn = None  # apre Audio › Ducking
         self.bus_dialog_fn = None   # apre la finestra dei bus effetti
+        self.live_dialog_fn = None  # apre Periferiche › Ingressi video…
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         self.header = QLabel(tr("Nessuna cue selezionata"))
@@ -291,6 +292,11 @@ class Inspector(MediaTabsMixin, TextTabMixin, ControlTabsMixin, MixerTabMixin, S
         self._tab_restoring = True        # clear() e addTab() cambiano la scheda: non è una scelta dell'utente
         old_pages = [self.tabs.widget(i) for i in range(self.tabs.count())]
         self._text_redraw = None
+        if getattr(self, "crop_panel", None) is not None:
+            try:
+                self.crop_panel.release_live()        # ingresso dal vivo: la scheda si può chiudere
+            except RuntimeError:
+                pass
         self.tabs.clear()
         for pg in old_pages:   # clear() non le distrugge: evita editor orfani ancora collegati
             pg.deleteLater()
@@ -335,7 +341,11 @@ class Inspector(MediaTabsMixin, TextTabMixin, ControlTabsMixin, MixerTabMixin, S
         t = cue.type
         # video: la scheda Video / Immagine si costruisce prima, perché la sua timeline dei keyframe serve
         # anche alle schede Tempi e loop (cursore sulle miniature) e Audio (matrice al tempo del cursore)
-        visual = self._tab_visual() if t in ("video", "image", "pdf") else None
+        visual = self._tab_visual() if t in ("video", "image", "pdf", "live") else None
+        if t == "live":
+            add(self._tab_live(), tr("Ingresso"), key="Ingresso")
+            add(self._tab_audio(), tr("Audio"), key="Audio")
+            add(self._tab_effects(), tr("Effetti"), key="Effetti")
         if t in ("audio", "video"):
             add(self._tab_media_time(), tr("Tempi e loop"), key="Tempi e loop")
             add(self._tab_audio(), tr("Audio"), key="Audio")
@@ -347,7 +357,7 @@ class Inspector(MediaTabsMixin, TextTabMixin, ControlTabsMixin, MixerTabMixin, S
         if visual is not None:
             add(visual, tr("Video / Immagine"), scroll=False, key="Video / Immagine")
             add(self._tab_mask(), tr("Maschera"), scroll=False, key="Maschera")
-        if t in ("audio", "video", "image", "pdf"):
+        if t in ("audio", "video", "image", "pdf", "live"):
             # preset della cue (audio e video insieme), sulla riga dei tab
             self.preset_bar = self._preset_bar()
             self._compact_preset_bar()
@@ -689,8 +699,8 @@ class Inspector(MediaTabsMixin, TextTabMixin, ControlTabsMixin, MixerTabMixin, S
         lb.clicked.connect(lambda: self.learnMidi.emit(learned))
         midi_row.addWidget(lb)
         f.addRow(tr("Trigger MIDI"), midi_row)
-        for field, label, types in (("midi_vol", tr("Fader MIDI volume"), ("audio", "video")),
-                                    ("midi_op", tr("Fader MIDI trasparenza"), ("video", "image", "pdf"))):
+        for field, label, types in (("midi_vol", tr("Fader MIDI volume"), ("audio", "video", "live")),
+                                    ("midi_op", tr("Fader MIDI trasparenza"), ("video", "image", "pdf", "live"))):
             if cue.type not in types:
                 continue
             row = QHBoxLayout()

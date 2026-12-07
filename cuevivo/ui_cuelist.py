@@ -136,7 +136,7 @@ def cue_duration(cue, loader):
             le = cue.loop_end if cue.loop_end > 0 else end
             base += (int(cue.loop_count) - 1) * max(0.0, le - ls)
         return base
-    if t in ("image", "pdf"):
+    if t in ("image", "pdf", "live"):
         return float(cue.duration) if cue.duration else float("inf")
     if t in ("fade", "preset"):
         return float(cue.fade_duration)
@@ -776,7 +776,7 @@ class ActivePanel(QWidget):
 
     ROW_H = 50
     SCALES = (0.7, 1.0, 1.4, 2.0)                # dimensione delle righe: compatta, normale, grande, enorme
-    MEDIA_TYPES = ("audio", "video", "image", "pdf", "text")
+    MEDIA_TYPES = ("audio", "video", "image", "pdf", "live", "text")
 
     def __init__(self, ctrl, parent=None):
         super().__init__(parent)

@@ -584,6 +584,7 @@ class MainWindow(HardwareMixin, ClusterMixin, PlaybackMixin, EditingMixin, Group
         self.inspector.duck_dialog_fn = lambda: self.ducking_dialog()
         self.inspector.reveal_fn = self.reveal_cue
         self.inspector.bus_dialog_fn = lambda: self.bus_dialog()
+        self.inspector.live_dialog_fn = lambda: self.video_inputs_dialog()
         self.inspector.edited.connect(self._inspector_edited)
         self.inspector.size_fn = self._visual_size
         self.inspector.out_size_fn = lambda: self.comp.out_size
@@ -751,6 +752,8 @@ class MainWindow(HardwareMixin, ClusterMixin, PlaybackMixin, EditingMixin, Group
         m.addSeparator()
         add(m, tr("Regie video…"), self.switchers_dialog)
         add(m, tr("Pannello regie video"), self.toggle_switcher_panel, "F11")
+        m.addSeparator()
+        add(m, tr("Ingressi video…"), self.video_inputs_dialog)
         m.addSeparator()
         add(m, tr("Tastiera, presenter e mouse…"), self.inputs_dialog)
         m.addSeparator()

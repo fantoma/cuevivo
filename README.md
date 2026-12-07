@@ -134,6 +134,7 @@ The web interface for phones and tablets and the start-up self-test messages are
 | **Video** | MP4, MOV, MKV, WebM… same options as audio + layer, opacity, fit, **crop**, **position** and **size** |
 | **Image** | PNG, JPG, … duration (0 = until stopped), fade in/out, layer, opacity, crop, position and size; photos taken with the phone upright are shown upright (EXIF orientation), and so are phone videos with a rotation in their metadata |
 | **PDF** | Pages of a PDF file on the video output, like a sequence group: the first GO shows the first page, every following GO shows the next one (crossfade between pages, adjustable); after the last page GO goes on to the next cue and the last page stays (until stopped or for the cue's duration), or — with **“Stop the PDF when GO moves on to the next cue”** — the PDF fades out with its fade out as GO starts the next cue. Alt+→ / Alt+← next / previous page, ESC leaves the PDF. In the **Pages** tab the pages are chosen with ticks on the thumbnails or written as “1-3, 5, 8-” (any order, also repeated; none = all), and a double-click on a thumbnail jumps to that page while the cue is on output. Crop, size, position, perspective, opacity, fades and presets apply to the whole file, as for an image |
+| **Video input** | Live video from a capture card or webcam (UVC) on every system, with its audio: no timeline, shown until stopped (or for the duration), with crop, position, perspective, masks, groups, presets and lip-sync delay of the audio (see “Live video inputs”) |
 | **Change preset** | Takes a running cue to one of its presets (audio: volume, matrix, output volumes, rack and sends; video: crop, offset, size, perspective, opacity) over the chosen transition time. It only applies to that run: the saved cue does not change. The target list also contains the **effect buses** (“Bus: name”) with their presets: numeric values (level, trims, effect parameters) fade, the rest changes at once |
 | **Bus control** | Changes an effect bus live: return level, mute, physical input on/off and its trim, and for each effect of the bus on/off and its parameters (only the items marked “change”). Numeric values fade over the transition time with the chosen shape. Each cue drives only the items it changes: two Bus control cues on the same bus that change different items work together, while if a newer cue changes an item that another one is still fading, the newer cue takes it over (also when its target value is the current one). An effect level at −60 dB switches the effect output off. The values stay until another cue changes them, the show is reloaded or “Restore” is pressed in the buses window; the saved bus does not change |
 | **Fade** | Takes the volume and/or opacity of another cue to a value, with duration and shape (S, linear, dB). Presets “Fade OUT + stop” and “Fade IN” (starts the target from silence) |
@@ -1237,6 +1238,44 @@ advance**: file open and paused on the first frame to show. On GO it starts imme
   need it, or turn it all off from **Video output › Preload videos**.
 - The video's audio (Cuevivo engine) is already decoded when the show is opened (in the audio disk cache, see the
   technical notes).
+
+## Live video inputs
+
+**Devices › Video inputs…** lists the live inputs of the show; **Video input** cues choose one of them.
+
+- **Device**: any UVC capture card or webcam, through the system's own video capture (V4L2 on Linux, Media
+  Foundation on Windows, AVFoundation on macOS — there the camera permission is asked the first time), recognised
+  by its identity and then by its name (same card on another USB port). **Test bars (no capture card)** is an
+  internal source (colour bars, moving bar and clock) to program without hardware. ↻ reads the connected devices
+  again; a card unplugged and plugged back is picked up again by itself, also while the cue plays.
+- **Format**: resolution, frame rate and pixel type as declared by the card. MJPEG is compressed (USB 2: needed
+  above 720p) and costs CPU and a little latency for decoding; YUYV / NV12 are uncompressed (USB 3 for high
+  resolutions) and cost almost nothing.
+- **Input audio**: the audio device of the card (or any other input) with its channels: it goes into the mixer like
+  an audio cue (device and matrix in the cue's Audio tab, effects, sends, ducking, fades, MIDI fader).
+- **Lip sync**: the video almost always arrives after the audio, so the audio is delayed by **Audio delay**, plus
+  **Display delay** (the projector's own processing, that a measurement cannot see).
+- **Measure latency…** (loop calibration): connect the video output (or the video mixer output, as in the show) to
+  the card input and the audio output to the audio input; Cuevivo sends six white flashes with a beep and measures
+  when they come back. The result — video latency, audio latency plus the live-input queue, their difference and
+  the spread — sets the audio delay automatically (it can still be changed by hand). If the audio turns out to
+  arrive after the video, the window says so: delaying the audio cannot fix that.
+- The preview shows the input with the **real frame rate**, the frames lost and the **internal latency** (from the
+  arrival of a frame to its drawing on the output, measured continuously on both the classic and the GPU output),
+  also shown in the cue's **Input** tab.
+- Changes apply at once (preview, running cues); Cancel puts back the inputs as they were.
+
+**Video input cue**: Input tab (which input, “also play the input's audio”, fade in/out, duration — “until
+stopped” by default — and the live state), Audio, Effects, Video / Image and Mask tabs as for video cues. Pause
+freezes the picture on the last frame and silences the audio. A card is opened once even if several cues use it
+(each cue gets all the audio), and stays open a moment after the last cue stops, because opening it again takes up
+to a second; while the Video / Image tab of a Video input cue is visible the card stays open, so crop and position
+are edited on the live picture.
+
+Cost: with MJPEG the decoding takes roughly 5–25% of a CPU core at 1080p (more at 60 fps), with uncompressed
+formats almost nothing; on the GPU output the frame goes to the graphics card without conversion, on the classic
+output every frame is converted and drawn by the processor. Memory: a few frames of the driver and of Qt (tens of
+MB at 1080p).
 
 ## Digital mixers
 

@@ -3,7 +3,7 @@ from ..i18n import tr
 from ..appinfo import settings as _app_settings
 import os
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout, QFrame, QGridLayout, QGroupBox,
@@ -19,6 +19,19 @@ from ..model import (
 from ..ui_crop import CropPanel
 from ..ui_timeline import TimelineEditor
 from .presets import PresetBar
+
+
+class _StaticTime(QObject):
+    """Tempo fisso (cue senza timeline, es. Ingresso video) per le sezioni che seguono il cursore dei keyframe."""
+    timeChanged = Signal(float)
+    edited = Signal()
+    presetInUse = Signal(object)
+
+    def cue_time(self):
+        return 0.0
+
+    def file_time(self):
+        return 0.0
 
 
 class MediaTabsMixin:
@@ -140,6 +153,9 @@ class MediaTabsMixin:
         from ..ui_matrix import MatrixEditor
         cue = self.cue
         eng = self.ctrl.audio
+        if cue.type == "live":                  # ingresso dal vivo: stereo, nessuna timeline
+            info = {"has_audio": True, "channels": 2, "layout": "stereo"}
+            kbar = kbar or _StaticTime()
         w = QGroupBox(tr("Uscita audio: scheda e matrice dei canali"))
         v = QVBoxLayout(w)
         f = QFormLayout()
@@ -180,7 +196,7 @@ class MediaTabsMixin:
         lab = QLabel()
         lab.setWordWrap(True)
         v.addWidget(lab)
-        if not cue.file:
+        if not cue.file and cue.type != "live":
             lab.setText(tr("Nessun file."))
         elif info is None or kbar is None:
             lab.setText(tr("Analisi del file…"))
@@ -1376,6 +1392,64 @@ class MediaTabsMixin:
         self.bound.append((op, lambda: op.setValue(float(cue.opacity) * 100)))
         return op
 
+    def _tab_live(self):
+        """Cue «Ingresso video»: quale ingresso, il suo audio, fade e durata, stato dal vivo."""
+        from ..live_video import format_label
+        cue = self.cue
+        w = QWidget()
+        f = QFormLayout(w)
+        row = QHBoxLayout()
+        cb = QComboBox()
+        specs = self.show_fn().settings.get("video_inputs") or []
+        cb.addItem(tr("(nessuno)"), "")
+        for s in specs:
+            cb.addItem(f"{s.get('name') or s.get('id')} — {s.get('device_name') or ''} · "
+                       f"{format_label({'w': s.get('width', 0), 'h': s.get('height', 0), 'fps': s.get('fps', 0), 'pixel': s.get('pixel')})}",
+                       s.get("id"))
+        i = cb.findData(cue.live_input or "")
+        if i < 0:
+            cb.addItem(tr("{0} (non trovato)", cue.live_input), cue.live_input)
+            i = cb.count() - 1
+        cb.setCurrentIndex(i)
+
+        def chosen(_i):
+            cue.live_input = cb.currentData() or ""
+            self._emit()
+            QTimer.singleShot(0, self.rebuild)
+        cb.currentIndexChanged.connect(chosen)
+        row.addWidget(cb, 1)
+        b = QPushButton(tr("Ingressi video…"))
+        b.clicked.connect(lambda: self.live_dialog_fn() if getattr(self, "live_dialog_fn", None) else None)
+        row.addWidget(b)
+        f.addRow(tr("Ingresso"), row)
+        f.addRow("", self._check("live_audio", tr("Suona anche l'audio dell'ingresso (scheda e matrice nella scheda "
+                                                   "Audio, ritardo per il lip sync negli Ingressi video)")))
+        f.addRow(tr("Fade in"), self._dspin("fade_in", 0, 3600, 0.1, 2, " s"))
+        f.addRow(tr("Fade out"), self._dspin("fade_out", 0, 3600, 0.1, 2, " s"))
+        f.addRow(tr("Durata"), self._dspin("duration", 0, 360000, 1, 1, " s", special=tr("finché non la fermi")))
+        stat = QLabel()
+        stat.setWordWrap(True)
+        stat.setStyleSheet("color:#8ab;")
+        f.addRow(tr("Stato"), stat)
+
+        def show_stat():
+            try:
+                from ..live_video import status_text
+                stat.setText(status_text(self.ctrl.live_inputs, cue.live_input))
+            except RuntimeError:
+                pass
+        t = QTimer(stat)
+        t.timeout.connect(show_stat)
+        t.start(500)
+        show_stat()
+        hint = QLabel(tr("Nessuna timeline: la cue mostra l'ingresso finché non la fermi (o per la durata). "
+                         "Crop, posizione, prospettiva e maschere nelle schede Video / Immagine e Maschera; preset "
+                         "e «Cambia preset» come per le cue video."))
+        hint.setWordWrap(True)
+        hint.setStyleSheet("color:#888; font-size:10px;")
+        f.addRow(hint)
+        return w
+
     def _tab_visual(self):
         cue = self.cue
         outer = QWidget()
@@ -1478,6 +1552,8 @@ class MediaTabsMixin:
         self.crop_panel = CropPanel(cue, self.loader, self.ctrl.image, self.ctrl.comp,
                                     lambda: self.show_fn().settings)
         self.crop_panel.setMinimumWidth(300)
+        if cue.type == "live":
+            self.crop_panel.set_live(self.ctrl.live_inputs)
 
         def crop_dragged():
             self.refresh_fields()

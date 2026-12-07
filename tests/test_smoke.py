@@ -6677,6 +6677,171 @@ def t_repository(w):
             w.plugin_updates.label.hide()
 
 
+def t_live_video(w):
+    """Ingresso video dal vivo (sorgente di prova): fotogrammi con istante di arrivo, uscita, latenza interna,
+    apertura condivisa, pausa, audio dell'ingresso con ritardo (lip sync), preset, ispettore, Ingressi video…,
+    misura della latenza in loop (simulata: lampo visto dopo 80 ms, beep sentito dopo 20 ms)."""
+    import numpy as np
+    from PySide6.QtGui import QImage, QPainter
+    from cuevivo import live_video as lv
+    from cuevivo.audio_engine import LiveVoice
+    from cuevivo.audio_input import LiveInput
+    from cuevivo.i18n import tr
+    from cuevivo.video_output import FrameRef, render
+    assert lv.list_devices()[0]["id"] == lv.TEST_ID
+    # --- ritardo della voce dal vivo: l'uscita è l'ingresso spostato di «delay» campioni
+    li = LiveInput()
+    tap = li.tap()
+    v = LiveVoice(tap, 1.0, 0.0, delay=0.01)          # 480 campioni
+    x = np.stack([np.arange(4096, dtype=np.float32)] * 2, axis=1) / 4096.0
+    li.push(x[:2048])
+    li.push(x[2048:])
+    outs = []
+    for _ in range(6):
+        v.pull(512)
+        outs.append(v.data[:, 0].copy())
+    y = np.concatenate(outs)
+    first = int(np.argmax(y > 0))
+    assert 480 <= first <= 480 + 512 + 512 and np.allclose(np.diff(y[first:first + 200]), 1 / 4096.0), first
+    v.set_delay(0.0)                                   # ritardo tolto: si salta il vecchio, senza buchi
+    v.pull(512)
+    assert v.data.shape == (512, 2) and len(v.fifo) == 0
+    li.untap(tap)
+    assert tap not in li.taps
+    # --- cue dal vivo
+    sh = Show()
+    sh.settings["output_fullscreen"] = False
+    inp = lv.default_input(1)
+    inp.update(width=320, height=180, fps=30.0)
+    inp["audio"]["on"] = True
+    inp["audio_delay_ms"] = 40.0
+    inp["display_delay_ms"] = 10.0
+    sh.settings["video_inputs"] = [inp]
+    c = Cue("live", number="1", name="Cam", live_input=inp["id"], fade_in=0.0)
+    c2 = Cue("live", number="2", name="Cam bis", live_input=inp["id"], trigger="trigger", layer=2, opacity=0.5)
+    sh.cues = [c, c2]
+    w._set_show(sh)
+    run(0.3)
+    mgr = w.ctrl.live_inputs
+    assert mgr.spec(inp["id"])["width"] == 320
+    w.go()
+    inst = w.ctrl.instances.get(c.id)
+    assert inst is not None and type(inst).__name__ == "LiveInstance"
+    assert wait_until(lambda: isinstance(inst.layer.image, FrameRef) and inst.src.stats.frames >= 4, 4)
+    ref = inst.layer.image
+    assert ref.t is not None and ref.src is inst.src and ref.width() == 320
+    out = QImage(320, 180, QImage.Format_RGB32)
+    pa = QPainter(out)
+    render(pa, w.comp, 320, 180, output=True)
+    pa.end()
+    assert out.pixelColor(20, 40).red() > 150 and out.pixelColor(300, 40).blue() > 150   # barre
+    lv.note_shown(lv.live_refs(w.comp.output_layers()))
+    assert inst.src.stats.display_ms() is not None and inst.src.stats.fps > 5
+    assert inst.voice is not None and isinstance(inst.voice, LiveVoice)
+    assert abs(inst.voice.delay - int(0.05 * 48000)) <= 1           # 40 ms + 10 ms del display
+    assert tr("fps reali") in lv.status_text(mgr, inp["id"]) or "fps" in lv.status_text(mgr, inp["id"])
+    # due cue sullo stesso ingresso: una sola apertura
+    w.ctrl.start_cue(c2)
+    run(0.2)
+    i2 = w.ctrl.instances[c2.id]
+    assert i2.src is inst.src and mgr.sources[inp["id"]][1] == 2 and len(mgr.audio[inp["id"]][0].taps) == 2
+    w.ctrl.stop_cue(c2.id, 0.0)
+    run(0.2)
+    assert mgr.sources[inp["id"]][1] == 1 and len(mgr.audio[inp["id"]][0].taps) == 1
+    # pausa: l'immagine resta ferma
+    w.ctrl.pause_cue(c.id, True)
+    held = inst.layer.image
+    run(0.3)
+    assert inst.layer.image is held and inst.src.latest is not held
+    w.ctrl.pause_cue(c.id, False)
+    assert wait_until(lambda: inst.layer.image is not held, 2)
+    # preset (Cambia preset) come per le cue video
+    c.preset_dict("visual")["destra"] = dict(c.preset_values("visual"), off_x=400)
+    pc = Cue("preset", number="3", target=c.id, preset_visual="destra", fade_duration=0.0)
+    sh.cues.append(pc)
+    w.ctrl.start_cue(pc)
+    run(0.2)
+    assert inst.view.off_x == 400 and c.off_x == 0
+    # formato cambiato dal vivo: la sorgente si riapre e la cue continua
+    sh.settings["video_inputs"][0]["width"] = 160
+    sh.settings["video_inputs"][0]["height"] = 90
+    assert wait_until(lambda: isinstance(inst.layer.image, FrameRef) and inst.layer.image.width() == 160, 3)
+    w.ctrl.stop_all(0)
+    run(0.2)
+    assert inp["id"] in mgr.sources                   # resta aperta ancora un attimo (riaprirla costa)
+    assert wait_until(lambda: inp["id"] not in mgr.sources and inp["id"] not in mgr.audio, 3)
+    # --- salvataggio
+    d = c.to_dict()
+    assert d["type"] == "live" and d["live_input"] == inp["id"] and Cue.from_dict(d).live_audio is True
+    # --- ispettore: schede, fotogramma dal vivo nel pannello del crop (scheda aperta solo finché serve)
+    w._select_row(0)
+    run(0.3)
+    ins = w.inspector
+    assert ins._tab_keys == ["Base", "Trigger", "Ingresso", "Audio", "Effetti", "Video / Immagine", "Maschera"], \
+        ins._tab_keys
+    ins.tabs.setCurrentIndex(ins._tab_keys.index("Video / Immagine"))
+    assert wait_until(lambda: ins.crop_panel.view.img is not None, 3)
+    assert ins.crop_panel.still() is not None and inp["id"] in mgr.sources
+    ins.tabs.setCurrentIndex(ins._tab_keys.index("Ingresso"))
+    run(0.1)
+    assert wait_until(lambda: inp["id"] not in mgr.sources, 4)
+    # --- Periferiche › Ingressi video…: modifiche subito, Annulla le toglie
+    from cuevivo.ui_live import VideoInputsDialog
+    dlg = VideoInputsDialog(sh.settings["video_inputs"], w.ctrl, w)
+    dlg.show()
+    run(0.3)
+    assert dlg.preview.src is not None and dlg.held == inp["id"]
+    dlg._add()
+    assert len(dlg.items) == 2 and len(mgr.specs) == 2
+    dlg.reject()
+    assert len(mgr.specs) == 1 and dlg.held is None
+    # --- misura della latenza in loop, simulata
+    cal = lv.Calibrator(w.ctrl, inp["id"], reps=4)
+    cal.SETTLE, cal.REST = 0.4, 0.3
+    state = {"pushed": None}
+
+    def level(now):
+        lay = getattr(cal, "layer", None)
+        if lay is not None and lay.image is cal.white and now - cal.t_flash >= 0.08:
+            return 235
+        return 16
+    src = mgr.acquire(inp["id"])
+    src.level_fn = level
+    from PySide6.QtCore import QTimer
+    feed = QTimer()
+
+    def pump():
+        live = cal.live
+        if live is None:
+            return
+        if cal.phase == "flash" and cal.t_beep is not None and state["pushed"] != cal.t_beep:
+            state["pushed"] = cal.t_beep
+            live.push(lv.beep()[:1024], t_cap=cal.t_beep + 0.020)
+        else:
+            live.push(np.random.default_rng(1).normal(0, 0.001, (240, 2)).astype(np.float32))
+    feed.timeout.connect(pump)
+    feed.start(5)
+    got = []
+    cal.finished.connect(got.append)
+    cal.start()
+    assert wait_until(lambda: got, 12), (cal.phase, cal.res_v, cal.res_a)
+    feed.stop()
+    mgr.release(inp["id"])
+    r = got[0]
+    assert r["ok"] and r["n_video"] == 4 and r["n_audio"] == 4, r
+    assert 70 <= r["video_ms"] <= 135 and 15 <= r["audio_ms"] <= 30, r
+    assert abs(r["diff_ms"] - (r["video_ms"] - r["audio_ms"] - r["queue_ms"])) < 0.01
+    assert "__calib__" not in w.comp.layers and "__calib__" not in w.ctrl.audio.voices
+    txt = lv.result_text(r)
+    assert tr("Video: {0:.0f} ms (±{1:.0f})", r["video_ms"], r["jitter_video_ms"] / 2) in txt
+    # il risultato imposta il ritardo dell'audio dell'ingresso
+    dlg = VideoInputsDialog(sh.settings["video_inputs"], w.ctrl, w)
+    dlg._cal_done(r)
+    assert dlg.cur["audio_delay_ms"] == round(r["diff_ms"]) and dlg.delay.value() == round(r["diff_ms"])
+    dlg.accept()
+    assert dlg.result_inputs()[0]["measured"]["video_ms"] == r["video_ms"]
+
+
 def make_pdf(name, n=4):
     """PDF di prova: n pagine A4 orizzontali, ognuna di un colore diverso con il suo numero."""
     from PySide6.QtCore import QMarginsF, QRectF
@@ -7660,6 +7825,7 @@ if __name__ == "__main__":
     check("Maschere vettoriali: forme, operazioni, sfumatura, riferimento, preset, GPU, editor", lambda: t_masks(w))
     check("Maschere dei gruppi: riferimento, gruppi annidati, GPU, editor", lambda: t_group_masks(w))
     check("Profili e plugin dal sito: indice, stati, sha256, copia, ricarica, finestra", lambda: t_repository(w))
+    check("Ingresso video dal vivo: fotogrammi, latenza, audio con ritardo, preset, ispettore, misura in loop", lambda: t_live_video(w))
     check("Normalizza: LUFS delle cue, correzione relativa del volume, misuratore in tempo reale", lambda: t_normalize(w))
     check("durante il play: ispettore fermo sulla cue scelta, marker creati e spostati, «Ricomincia da qui»", lambda: t_markers_live(w))
     check("schermo 1366×768: la finestra non esce dallo schermo", lambda: t_small_screen(w))

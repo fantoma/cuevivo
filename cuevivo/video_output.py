@@ -23,11 +23,13 @@ class FrameRef:
     """Fotogramma video come arriva dal decoder (QVideoFrame), con le dimensioni di un QImage. La conversione
     in QImage (costosa: YUV → RGB sul processore) si fa solo se qualcuno lo disegna con QPainter, una volta
     sola per fotogramma; l'uscita su GPU (Qt Quick) usa direttamente il fotogramma."""
-    __slots__ = ("frame", "_img", "_w", "_h")
+    __slots__ = ("frame", "_img", "_w", "_h", "t", "src")
 
     def __init__(self, frame):
         self.frame = frame
         self._img = None
+        self.t = None          # ingresso dal vivo: istante di arrivo (time.monotonic), per misurare la latenza
+        self.src = None        # ingresso dal vivo da cui viene (statistiche)
         s = frame.size()
         self._w, self._h = s.width(), s.height()
         if frame_quarter_turn(frame):
@@ -574,6 +576,9 @@ class _OutputMixin:
         p.fillRect(self.rect(), Qt.black)
         render(p, self.comp, self.width(), self.height(), handles=self.edit_mode,
                active_corner=self.drag, output=True)
+        if any(isinstance(lay.image, FrameRef) and lay.image.t is not None for lay in self.comp.layers.values()):
+            from .live_video import live_refs, note_shown          # ingressi dal vivo: latenza interna
+            note_shown(live_refs(self.comp.output_layers()))
         # diagnostica: tempo di disegno e fotogrammi al secondo dell'uscita
         dt = _t.perf_counter() - t0
         st = self.__dict__.setdefault("_diag", {"avg": 0.0, "max": 0.0, "n": 0, "total": 0, "t0": _t.monotonic(),
