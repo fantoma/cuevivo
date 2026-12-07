@@ -25,6 +25,7 @@
   that never opens by itself while a cue is running (“✉ Message (N)” next to Help instead), replies with optional
   name and email (queued without network and sent at the next check), history in Help › Messages from the
   author….
+- **PDF cue › Pages**: every page has its own checkbox under the thumbnail to pick single pages.
 - **Diagnostics › Status** shows the installation ID; **Send to the author…** sends the diagnostics to the
   author through the website, with your description of the problem (the text is shown and editable before
   sending).

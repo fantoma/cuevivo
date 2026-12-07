@@ -917,8 +917,8 @@ class MediaTabsMixin:
         """Cue PDF: pagine da mostrare (tutte, scelte con le miniature o scritte come «1-3, 5»), dissolvenza tra
         le pagine e, mentre la cue è in uscita, pagina precedente / successiva (doppio clic = vai a quella)."""
         from PySide6.QtCore import QSize
-        from PySide6.QtGui import QIcon, QPixmap
-        from PySide6.QtWidgets import QLineEdit, QListView, QListWidget, QListWidgetItem
+        from PySide6.QtGui import QPixmap
+        from PySide6.QtWidgets import QCheckBox, QLineEdit, QListView, QListWidget, QListWidgetItem
         from .. import pdf_doc
         cue = self.cue
         w = QWidget()
@@ -957,11 +957,38 @@ class MediaTabsMixin:
         lw.setMinimumHeight(170)
         lw.setToolTip(tr("Spunta le pagine da mostrare (nessuna spunta = tutte) · doppio clic mentre la cue è in "
                          "uscita = vai a quella pagina"))
+        checks = []                                  # casella di ogni pagina, sotto la miniatura
+
+        def ticked_box(page, on):
+            sel = [int(p) for p in (cue.pdf_pages or []) if 0 <= int(p) < n]
+            if on and page not in sel:
+                ordered = sel == sorted(set(sel))
+                sel = sorted(sel + [page]) if ordered else sel + [page]     # un ordine scritto a mano resta
+            elif not on:
+                sel = [p for p in sel if p != page]
+            cue.pdf_pages = sel
+            changed()
+
         for i in range(min(n, 500)):
-            it = QListWidgetItem(QIcon(QPixmap.fromImage(pdf_doc.thumb(cue.file, i, 90, 120))), str(i + 1))
-            it.setFlags(it.flags() | Qt.ItemIsUserCheckable)
+            it = QListWidgetItem()
             it.setData(Qt.UserRole, i)
+            tile = QWidget()
+            tv = QVBoxLayout(tile)
+            tv.setContentsMargins(2, 2, 2, 2)
+            tv.setSpacing(2)
+            pic = QLabel()
+            pic.setPixmap(QPixmap.fromImage(pdf_doc.thumb(cue.file, i, 90, 120)))
+            pic.setAlignment(Qt.AlignCenter)
+            pic.setAttribute(Qt.WA_TransparentForMouseEvents)        # doppio clic: alla lista (vai alla pagina)
+            tv.addWidget(pic)
+            cb = QCheckBox(str(i + 1))
+            cb.setToolTip(tr("Mostra la pagina {0}", i + 1))
+            cb.toggled.connect(lambda on, page=i: ticked_box(page, on))
+            tv.addWidget(cb, 0, Qt.AlignHCenter)
+            checks.append(cb)
+            it.setSizeHint(tile.sizeHint())
             lw.addItem(it)
+            lw.setItemWidget(it, tile)
         v.addWidget(lw, 1)
         row = QHBoxLayout()
         all_b = QPushButton(tr("Tutte"))
@@ -976,6 +1003,7 @@ class MediaTabsMixin:
         row.addWidget(next_b)
         v.addLayout(row)
         self.pdf_list = lw
+        self.pdf_checks = checks
         self.pdf_pages_edit = pages_ed
 
         def inst():
@@ -987,12 +1015,11 @@ class MediaTabsMixin:
             pages_ed.blockSignals(True)
             pages_ed.setText(pdf_doc.format_pages(sel))
             pages_ed.blockSignals(False)
-            lw.blockSignals(True)
             chosen = set(sel)
-            for k in range(lw.count()):
-                it = lw.item(k)
-                it.setCheckState(Qt.Checked if it.data(Qt.UserRole) in chosen else Qt.Unchecked)
-            lw.blockSignals(False)
+            for k, cb in enumerate(checks):
+                cb.blockSignals(True)
+                cb.setChecked(k in chosen)
+                cb.blockSignals(False)
             shown = len(sel) if sel else n
             info.setText(tr("{0} pagine nel file · se ne mostrano {1} · GO = pagina successiva", n, shown))
 
@@ -1008,11 +1035,6 @@ class MediaTabsMixin:
             changed()
         pages_ed.editingFinished.connect(typed)
 
-        def ticked(_it):
-            cue.pdf_pages = [lw.item(k).data(Qt.UserRole) for k in range(lw.count())
-                             if lw.item(k).checkState() == Qt.Checked]
-            changed()
-        lw.itemChanged.connect(ticked)
         all_b.clicked.connect(lambda: (setattr(cue, "pdf_pages", []), changed()))
 
         def go_page(it):

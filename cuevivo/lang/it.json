@@ -486,6 +486,7 @@
   "Con il lettore di sistema l'audio del video non passa dagli effetti: scegli «Motore Cuevivo» nella scheda Audio.": "Con il lettore di sistema l'audio del video non passa dagli effetti: scegli «Motore Cuevivo» nella scheda Audio.",
   "Qt PDF non è installato: le cue PDF non si possono mostrare (pip install PySide6).": "Qt PDF non è installato: le cue PDF non si possono mostrare (pip install PySide6).",
   "Ferma il PDF quando il GO passa alla cue successiva (con il fade out della cue)": "Ferma il PDF quando il GO passa alla cue successiva (con il fade out della cue)",
+  "Mostra la pagina {0}": "Mostra la pagina {0}",
   "{0} pagine nel file · se ne mostrano {1} · GO = pagina successiva": "{0} pagine nel file · se ne mostrano {1} · GO = pagina successiva",
   "{0} (non trovato)": "{0} (non trovato)",
   "Suona anche l'audio dell'ingresso (scheda e matrice nella scheda Audio, ritardo per il lip sync negli Ingressi video)": "Suona anche l'audio dell'ingresso (scheda e matrice nella scheda Audio, ritardo per il lip sync negli Ingressi video)",

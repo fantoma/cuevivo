@@ -486,6 +486,7 @@
   "Con il lettore di sistema l'audio del video non passa dagli effetti: scegli «Motore Cuevivo» nella scheda Audio.": "S sistemskim predvajalnikom zvok videa ne gre skozi efekte: na zavihku Zvok izberi »Pogon Cuevivo«.",
   "Qt PDF non è installato: le cue PDF non si possono mostrare (pip install PySide6).": "Qt PDF ni nameščen: iztočnic PDF ni mogoče prikazati (pip install PySide6).",
   "Ferma il PDF quando il GO passa alla cue successiva (con il fade out della cue)": "Ustavi PDF, ko GO preide na naslednjo iztočnico (z odtekanjem iztočnice)",
+  "Mostra la pagina {0}": "Prikaži stran {0}",
   "{0} pagine nel file · se ne mostrano {1} · GO = pagina successiva": "{0} strani v datoteki · prikazanih {1} · GO = naslednja stran",
   "{0} (non trovato)": "{0} (ni najden)",
   "Suona anche l'audio dell'ingresso (scheda e matrice nella scheda Audio, ritardo per il lip sync negli Ingressi video)": "Predvajaj tudi zvok vhoda (naprava in matrika v zavihku Zvok, zamik za sinhronizacijo v Video vhodih)",

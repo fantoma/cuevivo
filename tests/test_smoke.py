@@ -7492,6 +7492,31 @@ def t_pdf_cue(w):
     ins.pdf_pages_edit.editingFinished.emit()
     run(0.1)
     assert c.pdf_pages == [3, 1] and inst.pages == [3, 1]
+    # caselle delle singole pagine: rispecchiano la scelta, aggiungono e tolgono (l'ordine scritto resta)
+    cbs = ins.pdf_checks
+    assert len(cbs) == 4 and [cb.isChecked() for cb in cbs] == [False, True, False, True]
+    assert cbs[0].text() == "1" and cbs[0].isVisibleTo(ins.pdf_list)
+    cbs[0].click()
+    run(0.1)
+    assert c.pdf_pages == [3, 1, 0] and inst.pages == [3, 1, 0] and ins.pdf_pages_edit.text() == "4, 2, 1"
+    cbs[3].click()
+    run(0.1)
+    assert c.pdf_pages == [1, 0] and not cbs[3].isChecked()
+    cbs[1].click()
+    cbs[0].click()                                                         # nessuna spunta = tutte
+    run(0.1)
+    assert c.pdf_pages == [] and inst.pages == [0, 1, 2, 3]
+    cbs[2].click()
+    cbs[0].click()
+    run(0.1)
+    assert c.pdf_pages == [0, 2], c.pdf_pages                              # in ordine
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    tile = ins.pdf_list.itemWidget(ins.pdf_list.item(2))                   # doppio clic sulla miniatura
+    QTest.mouseDClick(tile, Qt.LeftButton, Qt.NoModifier, tile.rect().center())
+    run(0.1)
+    assert inst.pages == [0, 2] and inst.idx == 1, (inst.pages, inst.idx)
+    c.pdf_pages = [3, 1]
     w.ctrl.stop_all(0)
     run(0.2)
     # «Ferma il PDF quando il GO passa alla cue successiva»
