@@ -1603,8 +1603,9 @@ imported as JSON too (Import JSON… / Export JSON… under their list).
 ## Profiles and plugins from the website
 
 **Devices › Profiles and plugins from the website…** (also **From the website…** next to “Reload plugins” in
-Projectors… and Video switchers…, and under the OSC profiles) lists the OSC profiles and the plugins for
-projectors and video switchers published on `https://www.fantoma.it/cuevivo/repository.php`.
+Projectors… and Video switchers…, **Updates from the website…** in Mixers and audio interfaces…, and under the
+OSC profiles) lists the OSC profiles and the plugins for projectors, digital mixers / audio interfaces and video
+switchers published on `https://www.fantoma.it/cuevivo/repository.php`.
 
 - Filter by category, search (name, devices, description) and **Only updates**. For each entry: devices,
   completeness (complete / partial, with the note in the tooltip), version on the site and installed, local state,
@@ -1612,21 +1613,31 @@ projectors and video switchers published on `https://www.fantoma.it/cuevivo/repo
 - Local state: **Not installed**, **Installed**, **Included in Cuevivo**, **Update available x → y** (also for
   the supplied ones), **Modified locally** (your file differs from the one installed from the site: it is never
   replaced without asking, and a copy is kept), **Requires Cuevivo ≥ x** (cannot be installed; link to update
-  Cuevivo). What is installed is recognised by the plugin `ID` / profile `id`, not by the file name.
+  Cuevivo), **Not available on this system** (a driver for another operating system, e.g. the ALSA audio
+  interfaces outside Linux: it cannot be installed). What is installed is recognised by the plugin `ID` / profile
+  `id`, not by the file name; a mixer plugin file with several drivers (e.g. `behringer_x32.py` → X32 and M32) is
+  one entry, and its version is the highest of its drivers.
 - **Install / Update / Reinstall**, **Update all**, **Open folder**, **Request a plugin…** and **Submit yours…**
   (they open the site). Every installation asks first; the first time a Python plugin is installed the
   confirmation reminds that plugins are Python code run by Cuevivo: install only plugins you trust. A plugin with
-  the same ID as a supplied one replaces it (removing the file brings the supplied one back).
+  the same ID as a supplied one replaces it; **Restore built-in** removes your copy (it moves to `_backup/`) and
+  goes back to the supplied one.
 - Installing downloads the file, checks size and SHA-256 against the list (otherwise nothing is installed),
   checks the content without running it (a valid profile with the same id; Python source that compiles and declares
-  the same `ID`), copies the file it replaces into `_backup/` (name ending with the date, so it is not loaded),
-  writes the new file atomically and reloads profiles and plugins without restarting (loading errors are shown).
+  every `ID` of the file), copies the file it replaces into `_backup/` (`<name>.<YYYYMMDD-HHMMSS>.bak`, not
+  loaded), writes the new file atomically and reloads profiles and plugins without restarting. If the new plugin
+  does not load, the previous file is put back at once and the error is shown. After a mixer or switcher plugin
+  update the mixers that use it close the connection and reopen it with the new code, and the mixer panel (F10)
+  is rebuilt; while a cue is running the confirmation warns that the mixer connection drops for a moment.
   Installations are recorded in `repository_installed.json` in the data folder.
 - The last list read is kept in `repository_index.json` (with its ETag), so the window opens without network too,
   with the notice “list not updated”.
 - At start-up, together with the new-version check and at most once a day, the list is read in the background:
   if a profile or plugin installed from the site (or supplied with Cuevivo) has a newer version,
-  **“Plugin updates (N)”** appears next to Help and opens the window with “Only updates”. Nothing is installed
+  **“Plugin updates (N)”** appears next to Help and opens the window with “Only updates”. For mixer plugins
+  only the drivers used by a configured mixer count (if they are the only ones: **“Mixer plugin updates (N)”**);
+  the Mixers dialog shows **Updates from the website (N)** and “N mixer plugin updates available” for all the
+  installed ones. Nothing is installed
   without confirmation; `CUEVIVO_NO_UPDATE_CHECK=1` disables the automatic check (the window can still be opened
   from the menu).
 

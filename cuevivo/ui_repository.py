@@ -18,7 +18,7 @@ from .i18n import tr
 STATUS_LABELS = {"complete": tr("Completo"), "partial": tr("Parziale"), "unknown": tr("Da verificare")}
 STATUS_COLORS = {"complete": "#3fae5a", "partial": "#d9a030", "unknown": "#8a8a8a"}
 STATE_COLORS = {repo.UPDATE: "#4aa3ff", repo.MODIFIED: "#e08a2c", repo.REQUIRES: "#e05050",
-                repo.INSTALLED: "#3fae5a", repo.BUILTIN: "#7fbf8f"}
+                repo.INSTALLED: "#3fae5a", repo.BUILTIN: "#7fbf8f", repo.UNAVAILABLE: "#8a8a8a"}
 
 
 def _main_window(w):
@@ -40,6 +40,49 @@ def registries(widget=None):
     from .mixers import MixerRegistry
     from .projectors import PluginRegistry
     return {"plugins": PluginRegistry().load(), "mixer_plugins": MixerRegistry().load()}
+
+
+def show_running(w):
+    """C'è una cue in corso (o in pre-wait) nella finestra principale."""
+    mw = _main_window(w)
+    ctrl = getattr(mw, "ctrl", None) if mw is not None else None
+    return bool(ctrl is not None and (getattr(ctrl, "instances", None) or getattr(ctrl, "pending", None)))
+
+
+def used_drivers(w):
+    """ID dei driver usati dai mixer e dalle regie configurati (show e impostazioni); None senza finestra."""
+    mw = _main_window(w)
+    if mw is None:
+        return None
+    ids = set()
+    for name in ("mixers", "switchers"):
+        for m in getattr(getattr(mw, name, None), "mixers", None) or []:
+            if m.get("driver"):
+                ids.add(m["driver"])
+    return ids
+
+
+def hot_reload(w, plugin_ids):
+    """Dopo l'aggiornamento di un plugin mixer/regia: i mixer che lo usano chiudono la connessione (si riapre
+    con la classe nuova), i pannelli si ricostruiscono. Restituisce gli ID dei mixer toccati."""
+    mw = _main_window(w)
+    if mw is None or not plugin_ids:
+        return []
+    hit = []
+    for mgr, panel in (("mixers", "mix_panel"), ("switchers", "sw_panel")):
+        m = getattr(mw, mgr, None)
+        if m is None or not hasattr(m, "refresh_drivers"):
+            continue
+        touched = m.refresh_drivers(plugin_ids)
+        hit += touched
+        p = getattr(mw, panel, None)
+        if p is not None:
+            try:
+                p.rebuild()
+            except Exception:  # noqa: BLE001
+                import traceback
+                traceback.print_exc()
+    return hit
 
 
 def _open_url(url):
@@ -120,6 +163,11 @@ class RepositoryDialog(QDialog):
         self.all_btn = QPushButton(tr("Aggiorna tutti"))
         self.all_btn.clicked.connect(lambda: self.update_all())
         bar.addWidget(self.all_btn)
+        self.restore_btn = QPushButton(tr("Ripristina l'integrato"))
+        self.restore_btn.setToolTip(tr("Toglie la tua copia (che passa in _backup) e torna a usare il file "
+                                       "incluso in Cuevivo"))
+        self.restore_btn.clicked.connect(lambda: self.restore_selected())
+        bar.addWidget(self.restore_btn)
         self.dir_btn = QPushButton(tr("Apri cartella"))
         self.dir_btn.clicked.connect(lambda: self._open_dir())
         bar.addWidget(self.dir_btn)
@@ -262,6 +310,7 @@ class RepositoryDialog(QDialog):
         if cur is None:
             self.details.setHtml("" if self._index().get("items") else tr("Nessuna voce."))
             self.act_btn.setEnabled(False)
+            self.restore_btn.setEnabled(False)
             return
         it, loc = cur
         import html
@@ -270,6 +319,8 @@ class RepositoryDialog(QDialog):
                  f"{e(it['version'])}</span></h3>"]
         if it["devices"]:
             parts.append(f"<p><b>{e(tr('Dispositivi'))}:</b> {e(it['devices'])}</p>")
+        if len(it.get("plugin_ids") or []) > 1:
+            parts.append(f"<p><b>{e(tr('Driver nel file'))}:</b> {e(', '.join(it['plugin_ids']))}</p>")
         if it["description"]:
             parts.append(f"<p>{e(it['description'])}</p>")
         st = STATUS_LABELS.get(it["status"], it["status"])
@@ -291,6 +342,7 @@ class RepositoryDialog(QDialog):
         act = loc.action()
         self.act_btn.setText(act or tr("Installa"))
         self.act_btn.setEnabled(bool(act) and not self.busy)
+        self.restore_btn.setEnabled(loc.can_restore_builtin() and not self.busy)
 
     def _open_dir(self):
         cur = self._current()
@@ -329,6 +381,9 @@ class RepositoryDialog(QDialog):
                 line += " — " + tr("il tuo file è stato modificato: prima ne viene fatta una copia in _backup")
             lines.append(line)
         text = "\n".join(lines)
+        if show_running(self) and any(it["folder"] == "mixer_plugins" and loc.where is not None for it, loc in todo):
+            text += "\n\n⚠ " + tr("Aggiornare durante lo spettacolo chiude e riapre la connessione al mixer per "
+                                   "qualche istante.")
         if any(it["file"].endswith(".py") and not loc.from_site for it, loc in todo):
             text += "\n\n" + tr("I plugin sono codice Python eseguito da Cuevivo con i tuoi permessi. "
                                 "Installa solo plugin di cui ti fidi.")
@@ -386,6 +441,10 @@ class RepositoryDialog(QDialog):
                 m += "\n   " + tr("copia del file precedente: {0}", ", ".join(res["backups"]))
             for e in res["errors"]:
                 m += "\n   ✘ " + tr("errore di caricamento: {0}", e)
+            if it["folder"] == "mixer_plugins":
+                hit = hot_reload(self.parent(), res.get("plugin_ids") or [it["plugin_id"]])
+                if hit:
+                    m += "\n   " + tr("riconnessione dei mixer che lo usano ({0})", len(hit))
             msgs.append(m)
         self.busy = False
         self.last_result = (msgs, errs)
@@ -399,6 +458,40 @@ class RepositoryDialog(QDialog):
         text = "\n".join(msgs + ["✘ " + e for e in errs])
         if text and not getattr(self, "quiet", False):
             (QMessageBox.warning if errs else QMessageBox.information)(self, tr("Profili e plugin dal sito"), text)
+
+    def restore_selected(self):
+        """«Ripristina l'integrato» sulla voce selezionata, dopo la conferma."""
+        cur = self._current()
+        if cur is None or self.busy:
+            return False
+        it, loc = cur
+        if not loc.can_restore_builtin():
+            return False
+        if getattr(self, "confirm_restore", True):
+            text = tr("Togliere la tua copia di «{0}» e tornare a quella inclusa in Cuevivo?\nLa copia resta in "
+                      "_backup.", it["name"])
+            if show_running(self) and it["folder"] == "mixer_plugins":
+                text += "\n\n⚠ " + tr("Aggiornare durante lo spettacolo chiude e riapre la connessione al mixer per "
+                                       "qualche istante.")
+            if QMessageBox.question(self, tr("Ripristina l'integrato"), text) != QMessageBox.Yes:
+                return False
+        try:
+            res = repo.restore_builtin(it, self.regs, loc)
+        except (repo.RepoError, OSError) as e:
+            self.last_result = ([], [str(e)])
+            if not getattr(self, "quiet", False):
+                QMessageBox.warning(self, tr("Ripristina l'integrato"), str(e))
+            return False
+        if it["folder"] == "mixer_plugins":
+            hot_reload(self.parent(), res.get("plugin_ids") or [it["plugin_id"]])
+        self.last_result = ([tr("✔ {0}: torna quello incluso in Cuevivo (copia: {1})", it["name"], res["backup"])], [])
+        self.installed.emit()
+        mw = _main_window(self.parent())
+        note = getattr(mw, "plugin_updates", None) if mw is not None else None
+        if note is not None:
+            note.recount()
+        self._show_cache(self.cache, True, "") if self.cache else self._fill()
+        return True
 
 
 def open_repository(widget, category=None, updates_only=False, modal=None):
@@ -446,6 +539,7 @@ class PluginUpdates(QObject):
         self.label = None
         self.menu = None
         self.count = 0
+        self.mixer_only = False                  # solo plugin dei mixer: «Aggiornamenti plugin mixer (N)»
         self.fetched.connect(self._done)
 
     def start(self, force=False):
@@ -474,15 +568,17 @@ class PluginUpdates(QObject):
 
     def _done(self, cache):
         try:
-            ups = repo.updates((cache or {}).get("index") or {}, registries(self.window))
+            ups = repo.updates((cache or {}).get("index") or {}, registries(self.window), used_drivers(self.window))
         except Exception:  # noqa: BLE001 - mai un errore all'avvio per questo
             ups = []
         self.count = len(ups)
+        self.mixer_only = bool(ups) and all(it.get("category") == "mixer-plugins" for it, _loc in ups)
         self._show()
 
     def _show(self):
         mb = self.window.menuBar()
-        text = tr("Aggiornamenti plugin ({0})", self.count)
+        text = (tr("Aggiornamenti plugin mixer ({0})", self.count) if self.mixer_only
+                else tr("Aggiornamenti plugin ({0})", self.count))
         if mb.isNativeMenuBar():
             if self.count and self.menu is None:
                 self.menu = mb.addMenu(text)
@@ -511,7 +607,8 @@ class PluginUpdates(QObject):
         QTimer.singleShot(0, self._place)
 
     def open(self):
-        return open_repository(self.window, None, updates_only=True, modal=False)
+        return open_repository(self.window, "mixer-plugins" if self.mixer_only else None, updates_only=True,
+                               modal=False)
 
     def _place(self):
         lab = self.label

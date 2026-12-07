@@ -11,6 +11,9 @@ FILE_FILTER = "Show Cuevivo (*.cueshow);;JSON (*.json);;Tutti i file (*)"
 class HardwareMixin:
     def _set_mixers(self, lst):
         self.mixers.set_mixers(lst)
+        note = getattr(self, "plugin_updates", None)
+        if note is not None:
+            note.recount()                 # gli aggiornamenti dei plugin mixer contano solo per i driver usati
         self.mixers.load_names(self.show_data.settings.get("mixer_names") or {})
         if not hasattr(self, "mix_panel"):
             return
@@ -53,6 +56,9 @@ class HardwareMixin:
     # ------------------------------------------------------------- regie video
     def _set_switchers(self, lst):
         self.switchers.set_mixers(lst)
+        note = getattr(self, "plugin_updates", None)
+        if note is not None:
+            note.recount()                 # gli aggiornamenti dei plugin mixer contano solo per i driver usati
         if not hasattr(self, "sw_panel"):
             return
         has = bool(self.switchers.mixers)

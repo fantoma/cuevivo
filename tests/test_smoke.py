@@ -6974,6 +6974,202 @@ def t_live_video(w):
     assert dlg.result_inputs()[0]["measured"]["video_ms"] == r["video_ms"]
 
 
+def t_mixer_repository(w):
+    """Plugin dei mixer dal sito: un file con più driver (X32/M32) è una sola voce, integrato con versione più
+    alta sul sito → aggiornamento installato nella cartella dell'utente e ricaricato a caldo, sha256 errato
+    rifiutato, file che non si carica → rimesso quello di prima, plugin di un altro sistema → «Non disponibile su
+    questo sistema», «Ripristina l'integrato», pulsante «Aggiornamenti dal sito (N)», «Aggiornamenti plugin mixer
+    (N)» solo per i driver usati."""
+    import hashlib
+    import http.server
+    import json as _json
+    import threading
+    from cuevivo import mixers as mx, repository as repo, ui_repository as ur
+    from cuevivo.i18n import tr
+    from cuevivo.ui_mixers import MixersDialog
+    base = os.path.join(TMP, "repo_mix")
+    udir = os.path.join(base, "mixer")
+    saved = (mx.USER_MIXER_DIR, repo.index_cache_path, repo.manifest_path, ur.show_running)
+    saved_mixers = [dict(m) for m in w.mixers.mixers]
+    mx.USER_MIXER_DIR = udir
+    repo.index_cache_path = lambda: os.path.join(base, "repository_index.json")
+    repo.manifest_path = lambda: os.path.join(base, "repository_installed.json")
+    files = {}
+    x32 = open(os.path.join(mx.BUILTIN_MIXER_DIR, "behringer_x32.py"), "rb").read()
+    x32_11 = x32.replace(b'VERSION = "1.0"', b'VERSION = "1.1"')
+    assert x32_11.count(b'VERSION = "1.1"') == 2
+    yam = open(os.path.join(mx.BUILTIN_MIXER_DIR, "yamaha_01v96.py"), "rb").read().replace(
+        b'VERSION = "1.0"', b'VERSION = "9.0"')
+    other = "win" if mx.PLATFORM_KEY != "win" else "linux"
+    alien = ('from cuevivo.mixers import MixerDriver\n\n\nclass ProvaAltrove(MixerDriver):\n'
+             '    ID = "prova_altrove"\n    VERSION = "1.0"\n    NAME = "Prova altrove"\n'
+             f'    PLATFORMS = ("{other}",)\n').encode()
+
+    def item(fname, ids, data, version, **kw):
+        files[fname] = data
+        d = {"id": f"mixer-plugins/{fname}", "category": "mixer-plugins", "folder": "mixer_plugins", "file": fname,
+             "plugin_ids": ids, "name": fname[:-3], "description": "descrizione", "devices": "X32, M32",
+             "status": "complete", "status_note": "", "version": version, "requires_version": "", "builtin": True,
+             "size": len(data), "sha256": hashlib.sha256(data).hexdigest(), "rating": {"avg": 4.0, "n": 3},
+             "url": f"{url}/files/{fname}", "page": "https://example.org/p"}
+        d.update(kw)
+        return d
+    state = {"items": []}
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path.startswith("/repo-index.php"):
+                body = _json.dumps({"format": 1, "categories": {
+                    "mixer-plugins": {"title": "Mixer", "folder": "mixer_plugins", "ext": ".py"}},
+                    "items": state["items"]}).encode()
+            else:
+                body = files.get(self.path.rsplit("/", 1)[-1])
+                if body is None:
+                    self.send_response(404)
+                    self.end_headers()
+                    return
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *a):
+            pass
+    srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{srv.server_port}"
+    iurl = url + "/repo-index.php"
+    regs = {"mixer_plugins": [w.switchers.registry, w.mixers.registry]}
+    for r in regs["mixer_plugins"]:
+        r.load()
+    try:
+        ix = item("behringer_x32.py", ["behringer_x32", "midas_m32"], x32_11, "1.1")
+        iy = item("yamaha_01v96.py", ["yamaha_01v96", "yamaha_02r96"], yam, "9.0")
+        ia = item("prova_altrove.py", ["prova_altrove"], alien, "1.0", builtin=False)
+        state["items"] = [ix, iy, ia]
+        idx = repo.fetch_index(iurl)[0]["index"]
+        ia = idx["items"][2]
+        assert idx["items"][0]["plugin_ids"] == ["behringer_x32", "midas_m32"]
+
+        def st(fname):
+            got = [(it, loc) for it, loc in repo.states(idx, regs) if it["file"] == fname]
+            assert len(got) == 1, got                    # X32 e M32: una sola voce
+            return got[0]
+        it, loc = st("behringer_x32.py")
+        assert loc.where == "builtin" and loc.version == "1.0" and loc.state == repo.UPDATE, (loc.where, loc.state)
+        assert loc.label() == tr("Aggiornamento disponibile {0} → {1}", "1.0", "1.1")
+        # solo i driver usati: X32 configurato, Yamaha no
+        w.mixers.set_mixers([{"id": "mx_prova", "name": "Prova", "driver": "midas_m32", "host": "127.0.0.1"}])
+        ups = repo.updates(idx, regs, ur.used_drivers(w))
+        assert [i["file"] for i, _l in ups] == ["behringer_x32.py"], [i["file"] for i, _l in ups]
+        assert len(repo.updates(idx, regs)) == 2
+        w.start_plugin_check(force=True)
+        assert wait_until(lambda: w.plugin_updates.count == 1 and w.plugin_updates.mixer_only, 5)
+        if w.plugin_updates.label is not None:
+            assert tr("Aggiornamenti plugin mixer ({0})", 1) in w.plugin_updates.label.text()
+        # pulsante e riga di stato del dialogo Mixer
+        md = MixersDialog([], w.mixers, w)
+        assert md.site_btn.text() == tr("Aggiornamenti dal sito ({0})", 2), md.site_btn.text()
+        assert tr("{0} aggiornamenti dei plugin mixer disponibili", 2) in md.plug_lab.text()
+        md.close()
+        # sha256 errato: rifiutato
+        try:
+            repo.download(dict(ix, sha256="0" * 64))
+            raise AssertionError("sha256 errato accettato")
+        except repo.RepoError:
+            pass
+        # tutti gli ID del file devono esserci
+        try:
+            repo.check_content(dict(it, plugin_ids=["behringer_x32", "behringer_x99"]), x32_11)
+            raise AssertionError("ID mancante accettato")
+        except repo.RepoError as e:
+            assert "behringer_x99" in str(e)
+        # conferma durante lo spettacolo
+        ur.show_running = lambda _w: True
+        d = ur.RepositoryDialog(w, "mixer-plugins", url=iurl)
+        d.quiet = True
+        assert tr("Aggiornare durante lo spettacolo chiude e riapre la connessione al mixer per qualche "
+                  "istante.") in d.confirm_text([(it, loc)])
+        ur.show_running = saved[3]
+        # installazione dell'aggiornamento dell'integrato: nella cartella dell'utente, ricarica a caldo
+        hit = []
+        orig_refresh = w.mixers.refresh_drivers
+        w.mixers.refresh_drivers = lambda ids: hit.extend(orig_refresh(ids)) or list(hit)
+        try:
+            res = repo.install(it, repo.download(it), regs, loc)
+            assert ur.hot_reload(w, res["plugin_ids"]) == ["mx_prova"], hit
+        finally:
+            del w.mixers.refresh_drivers
+        dst = os.path.join(udir, "behringer_x32.py")
+        assert res["path"] == dst and res["replaces_builtin"] and not res["backups"], res
+        for r in regs["mixer_plugins"]:
+            assert r.sources["midas_m32"] == dst and r.versions["behringer_x32"] == "1.1"
+        assert w.mixers.registry.get("midas_m32").VERSION == "1.1"
+        man = repo.load_manifest()["mixer_plugins:behringer_x32"]
+        assert man["plugin_ids"] == ["behringer_x32", "midas_m32"] and man["version"] == "1.1", man
+        it, loc = st("behringer_x32.py")
+        assert loc.state == repo.INSTALLED and loc.where == "user" and loc.can_restore_builtin()
+        assert not repo.updates(idx, regs, ur.used_drivers(w))
+        # file che non si carica: rimesso quello di prima
+        broken = x32_11.replace(b'VERSION = "1.1"', b'VERSION = "1.2"') + b"\nraise RuntimeError('rotto')\n"
+        ib = repo.parse_index({"items": [item("behringer_x32.py", ["behringer_x32", "midas_m32"], broken, "1.2")]})[
+            "items"][0]
+        try:
+            repo.install(ib, broken, regs, repo.Local(ib, regs))
+            raise AssertionError("plugin che non si carica accettato")
+        except repo.RepoError as e:
+            assert "rotto" in str(e), e
+        assert open(dst, "rb").read() == x32_11
+        assert w.mixers.registry.sources["behringer_x32"] == dst and w.mixers.registry.versions["midas_m32"] == "1.1"
+        assert repo.load_manifest()["mixer_plugins:behringer_x32"]["version"] == "1.1"
+        bks = os.listdir(os.path.join(udir, "_backup"))
+        assert bks and all(b.endswith(".bak") for b in bks), bks
+        # plugin di un altro sistema: non disponibile (né installabile)
+        it_a, loc_a = st("prova_altrove.py")
+        assert loc_a.state == repo.MISSING                 # il file non c'è: non si sa ancora
+        try:
+            repo.check_content(ia, alien)
+            raise AssertionError("plugin di un altro sistema accettato")
+        except repo.RepoError as e:
+            assert tr("«{0}»: non disponibile su questo sistema", ia["name"]) == str(e)
+        with open(os.path.join(udir, "prova_altrove.py"), "wb") as f:
+            f.write(alien)
+        for r in regs["mixer_plugins"]:
+            r.load()
+        assert "prova_altrove" in w.mixers.registry.skipped
+        it_a, loc_a = st("prova_altrove.py")
+        assert loc_a.state == repo.UNAVAILABLE and loc_a.action() is None
+        assert loc_a.label() == tr("Non disponibile su questo sistema")
+        os.remove(os.path.join(udir, "prova_altrove.py"))
+        assert repo.Local(dict(ia, platforms=[other]), regs).state == repo.UNAVAILABLE   # dall'indice
+        # «Ripristina l'integrato» dal dialogo
+        d.refresh()
+        assert wait_until(lambda: not d.busy and d.rows, 5)
+        r = [i for i, (x, _l) in enumerate(d.rows) if x["file"] == "behringer_x32.py"][0]
+        d.table.selectRow(r)
+        assert d.restore_btn.isEnabled()
+        d.confirm_restore = False
+        assert d.restore_selected(), d.last_result
+        assert not os.path.exists(dst)
+        assert w.mixers.registry.sources["midas_m32"].startswith(mx.BUILTIN_MIXER_DIR)
+        assert "mixer_plugins:behringer_x32" not in repo.load_manifest()
+        it, loc = st("behringer_x32.py")
+        assert loc.state == repo.UPDATE and not loc.can_restore_builtin()
+        d.table.selectRow([i for i, (x, _l) in enumerate(d.rows) if x["file"] == "behringer_x32.py"][0])
+        assert not d.restore_btn.isEnabled()
+        d.close()
+    finally:
+        srv.shutdown()
+        mx.USER_MIXER_DIR, repo.index_cache_path, repo.manifest_path, ur.show_running = saved
+        w.mixers.set_mixers(saved_mixers)
+        w.switchers.registry.load()
+        w.mixers.registry.load()
+        if getattr(w, "plugin_updates", None) is not None:
+            w.plugin_updates.count = 0
+            w.plugin_updates.mixer_only = False
+            w.plugin_updates._show()
+
+
 def make_pdf(name, n=4):
     """PDF di prova: n pagine A4 orizzontali, ognuna di un colore diverso con il suo numero."""
     from PySide6.QtCore import QMarginsF, QRectF
@@ -7958,6 +8154,8 @@ if __name__ == "__main__":
     check("Maschere dei gruppi: riferimento, gruppi annidati, GPU, editor", lambda: t_group_masks(w))
     check("Profili e plugin dal sito: indice, stati, sha256, copia, ricarica, finestra", lambda: t_repository(w))
     check("Ingresso video dal vivo: fotogrammi, latenza, audio con ritardo, preset, ispettore, misura in loop", lambda: t_live_video(w))
+    check("Plugin dei mixer dal sito: X32/M32 una voce, aggiornamento dell'integrato, rollback, altro sistema, ripristino",
+          lambda: t_mixer_repository(w))
     check("Normalizza: LUFS delle cue, correzione relativa del volume, misuratore in tempo reale", lambda: t_normalize(w))
     check("durante il play: ispettore fermo sulla cue scelta, marker creati e spostati, «Ricomincia da qui»", lambda: t_markers_live(w))
     check("schermo 1366×768: la finestra non esce dallo schermo", lambda: t_small_screen(w))

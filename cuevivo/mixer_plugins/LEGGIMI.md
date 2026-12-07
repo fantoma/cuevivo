@@ -39,14 +39,20 @@ TCP), `udp_discover()` e `tcp_scan()` per la ricerca, `interp()` per tabelle di 
 
 ## Versione del plugin (`VERSION`)
 
-Ogni plugin dichiara la sua versione: `VERSION = "1.0"` nella classe. **Aumentala a ogni modifica** (1.0 → 1.1 →
-1.2…): la finestra *Periferiche › Profili e plugin dal sito…* confronta la versione installata con quella
-pubblicata sul sito e propone l'aggiornamento solo se quella del sito è maggiore. Senza `VERSION` vale la versione
+Ogni plugin dichiara la sua versione: `VERSION = "1.0"` nella classe. **Aumentala a ogni modifica: il sito la usa
+per proporre gli aggiornamenti** (1.0 → 1.1 → 1.2…). La finestra *Periferiche › Profili e plugin dal sito…* (e
+*Mixer e schede audio… › Aggiornamenti dal sito…*) confronta la versione installata con quella pubblicata sul sito
+e propone l'aggiornamento solo se quella del sito è maggiore. Se un file contiene più driver (es. X32 e M32), la
+versione del file è la più alta tra quelle dei suoi driver: aumentale insieme. Senza `VERSION` vale la versione
 registrata all'installazione dal sito, altrimenti «1.0».
 
-Chi pubblica un plugin sul sito usa lo stesso `ID` della classe come identificativo: Cuevivo riconosce ciò che è
-installato dall'`ID`, non dal nome del file. Un plugin installato dal sito va nella cartella dei tuoi plugin; il
-file che sostituisce viene prima copiato in `_backup/` (con la data in fondo al nome, così non si carica).
+Chi pubblica un plugin sul sito indica tutti gli `ID` delle classi del file (`plugin_ids`): Cuevivo riconosce ciò
+che è installato dall'`ID`, non dal nome del file. Un plugin installato dal sito va nella cartella dei tuoi plugin,
+con lo stesso nome di file (un aggiornamento di un plugin incluso sostituisce quello incluso, perché la cartella
+dell'utente si carica dopo); il file che sostituisce viene prima copiato in `_backup/<nome>.<AAAAMMGG-HHMMSS>.bak`
+(né la sottocartella né l'estensione vengono caricate). Se il file nuovo non si carica, torna subito quello di
+prima. «Ripristina l'integrato» toglie la copia dell'utente (che passa in `_backup/`). Un plugin con `PLATFORMS`
+che esclude il sistema in uso compare come «Non disponibile su questo sistema».
 
 ## Schede audio (controlli generici)
 

@@ -15,6 +15,13 @@
   install, update, reinstall, update all (download checked with SHA-256, backup of the replaced file, reload
   without restarting). At start-up, at most once a day, **“Plugin updates (N)”** appears next to Help when an
   installed profile or plugin has a newer version.
+- **Mixer and audio interface plugins from the website** (Mixers and audio interfaces… › **Updates from the
+  website… (N)**): the digital mixer drivers are updated from the site too, including the supplied ones (the
+  update goes to your plugin folder and replaces them); a file with several drivers (X32/M32, Qu/SQ) is one entry;
+  drivers for another system are shown as “Not available on this system”; **Restore built-in**; if an update does
+  not load the previous file is put back at once; the mixers that use an updated plugin reconnect with the new
+  code. “Mixer plugin updates (N)” next to Help counts only the drivers in use.
+- **Diagnostics › Status** shows the installation ID.
 - Plugins and profiles declare their version (`VERSION = "1.0"`, `"version": "1.0"`): all the supplied ones start
   at 1.0.
 - **Vector masks** for video, image and PDF cues and for **groups** (“Mask” tab): rectangle, rounded rectangle,

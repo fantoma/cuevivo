@@ -798,7 +798,8 @@ class MainWindow(HardwareMixin, ClusterMixin, PlaybackMixin, EditingMixin, Group
 
     def start_plugin_check(self, force=False):
         """All'avvio, con il controllo della versione: al più una volta al giorno legge l'elenco dei profili e
-        dei plugin dal sito (thread); con aggiornamenti accanto ad «Aiuto» compare «Aggiornamenti plugin (N)».
+        dei plugin dal sito (thread); con aggiornamenti accanto ad «Aiuto» compare «Aggiornamenti plugin (N)»
+        («Aggiornamenti plugin mixer (N)» se sono solo plugin dei mixer usati dallo show o dalle impostazioni).
         CUEVIVO_NO_UPDATE_CHECK=1 lo disattiva (la finestra resta apribile dal menu)."""
         from .appinfo import env
         from .ui_repository import PluginUpdates

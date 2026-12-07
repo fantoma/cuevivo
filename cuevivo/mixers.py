@@ -338,7 +338,7 @@ class MixerDriver:
     classmethod discover(indirizzi_locali, timeout) -> [{"driver", "host", "port", "name", "model", "info"}]
     """
     ID = ""
-    VERSION = ""                     # versione del plugin (es. "1.2"): da aumentare a ogni modifica
+    VERSION = "1.0"                  # versione del plugin: da aumentare a ogni modifica (aggiornamenti dal sito)
     NAME = ""
     PLATFORMS = ()
     DEFAULT_PORT = 0
@@ -624,9 +624,13 @@ class MixerRegistry:
         self.drivers = {}
         self.errors = []
         self.sources = {}
+        self.versions = {}        # ID -> VERSION della classe
+        self.files = {}           # percorso -> [ID caricati da quel file]
+        self.skipped = {}         # ID -> percorso: driver di un'altra piattaforma (PLATFORMS), non caricati
 
     def load(self):
         self.drivers, self.sources, self.errors = {}, {}, []
+        self.versions, self.files, self.skipped = {}, {}, {}
         for d in (BUILTIN_MIXER_DIR, USER_MIXER_DIR):
             if not os.path.isdir(d):
                 continue
@@ -654,12 +658,19 @@ class MixerRegistry:
                     and obj.ID and obj.__module__ == name:
                 found += 1
                 if obj.PLATFORMS and PLATFORM_KEY not in obj.PLATFORMS:
+                    self.skipped[obj.ID] = path
                     continue                 # es. schede audio ALSA: solo Linux
                 bad = [k for k, _n, _c in obj.SECTIONS if k not in KIND_LABELS]
                 if bad:
                     raise MixerError(tr("tipi di sezione sconosciuti: {0}", ', '.join(bad)))
+                old = self.sources.get(obj.ID)
+                if old is not None and obj.ID in self.files.get(old, []):
+                    self.files[old].remove(obj.ID)          # sostituito da un file dell'utente
                 self.drivers[obj.ID] = obj
                 self.sources[obj.ID] = path
+                self.versions[obj.ID] = str(getattr(obj, "VERSION", "") or "1.0")
+                self.files.setdefault(path, []).append(obj.ID)
+                self.skipped.pop(obj.ID, None)
         if not found:
             raise MixerError(tr("nessuna classe MixerDriver con ID trovata"))
 
@@ -689,6 +700,15 @@ class MixerManager(QObject):
 
     def reload_plugins(self):
         self.registry.load()
+
+    def refresh_drivers(self, driver_ids):
+        """Plugin aggiornati: i mixer configurati che li usano chiudono la connessione e la riaprono con la classe
+        nuova al primo uso (come quando cambia la configurazione). Restituisce gli ID dei mixer toccati."""
+        ids = set(driver_ids or ())
+        hit = [m.get("id") for m in self.mixers if m.get("driver") in ids]
+        for mid in hit:
+            self._drop_driver(mid)
+        return hit
 
     def set_mixers(self, lst):
         new = [dict(m) for m in (lst or [])]

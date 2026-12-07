@@ -152,10 +152,14 @@ class MixersDialog(QDialog):
         if switchers:
             sb = QPushButton(tr("Dal sito…"))
             sb.setToolTip(tr("Plugin per regie video pubblicati sul sito di Cuevivo"))
-            sb.clicked.connect(self._from_site)
-            pl.addWidget(sb)
+        else:
+            sb = QPushButton(tr("Aggiornamenti dal sito…"))
+            sb.setToolTip(tr("Plugin dei mixer pubblicati sul sito di Cuevivo: aggiornamenti e nuovi modelli"))
+        sb.clicked.connect(self._from_site)
+        self.site_btn = sb
         pl.addWidget(rb)
         pl.addWidget(ob)
+        pl.addWidget(sb)
         v.addLayout(pl)
         bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         bb.accepted.connect(self.accept)
@@ -178,6 +182,11 @@ class MixersDialog(QDialog):
         errs = self.mm.registry.errors
         txt = (tr("Driver regie video: {0}. Plugin utente in {1}", len(drivers), USER_MIXER_DIR) if self.sw
                else tr("Driver mixer: {0}. Plugin utente in {1}", len(drivers), USER_MIXER_DIR))
+        n = 0 if self.sw else self._site_updates()
+        self.site_btn.setText(tr("Dal sito…") if self.sw else
+                              tr("Aggiornamenti dal sito ({0})", n) if n else tr("Aggiornamenti dal sito…"))
+        if n:
+            txt += "\n" + tr("{0} aggiornamenti dei plugin mixer disponibili", n)
         if errs:
             txt += "\n⚠ " + "\n⚠ ".join(errs)
         self.plug_lab.setText(txt)
@@ -397,11 +406,27 @@ class MixersDialog(QDialog):
         self._fill_drivers()
         self._fill_list(self.list.currentRow())
 
+    def _site_updates(self):
+        """Aggiornamenti dei plugin mixer secondo l'ultimo elenco letto dal sito (senza rete)."""
+        try:
+            from . import repository as repo
+            from .ui_repository import registries
+            c = repo.load_cache()
+            if not c:
+                return 0
+            return sum(1 for it, _loc in repo.updates(c.get("index") or {}, registries(self))
+                       if it.get("category") == "mixer-plugins")
+        except Exception:  # noqa: BLE001 - solo un'indicazione
+            return 0
+
     def _from_site(self):
         from .ui_repository import open_repository
-        return open_repository(self, "switcher-plugins", modal=True)
+        return open_repository(self, "switcher-plugins" if self.sw else "mixer-plugins", modal=True)
 
     def _repo_installed(self):
+        from .ui_repository import _main_window
+        if _main_window(self) is None:
+            self.mm.reload_plugins()         # senza finestra principale il registro non è quello ricaricato
         self._fill_drivers()
         self._fill_list(self.list.currentRow())
 
