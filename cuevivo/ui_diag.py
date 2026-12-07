@@ -198,7 +198,7 @@ class DiagnosticsDialog(QDialog):
             import platform
             from . import __version__
             from .system import IS_LINUX
-            from .update_check import arch, os_version
+            from .update_check import arch, install_id, os_version
             import PySide6
             from PySide6.QtCore import qVersion
             osv = os_version() + (f" ({arch()})" if arch() else "")
@@ -206,7 +206,8 @@ class DiagnosticsDialog(QDialog):
                 osv += " · " + tr("kernel {0}", platform.release())
             self._about_rows = [(APP_NAME, __version__), (tr("Sistema operativo"), osv),
                                 ("Python", platform.python_version()),
-                                ("Qt", f"{qVersion()} (PySide6 {PySide6.__version__})")]
+                                ("Qt", f"{qVersion()} (PySide6 {PySide6.__version__})"),
+                                (tr("Codice dell'installazione"), install_id())]
         return self._about_rows
 
     def _summary(self, html=True):

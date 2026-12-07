@@ -1655,6 +1655,7 @@
   "  errore: {0}": "  error: {0}",
   "kernel {0}": "kernel {0}",
   "Sistema operativo": "Operating system",
+  "Codice dell'installazione": "Installation ID",
   "Carico medio (1/5/15 min)": "Load average (1/5/15 min)",
   "canali": "channels",
   "scelto: {0}": "chosen: {0}",

@@ -3938,6 +3938,8 @@ def t_rt_gc(w):
     assert f"{APP_NAME}: {cuevivo.__version__}" in info and _tr("Sistema operativo") in info, info[:400]
     assert os_version() in info and len(os_version()) > 2
     assert f"{APP_NAME}: {cuevivo.__version__}" in d.text() and os_version() in d.text()
+    from cuevivo.update_check import install_id
+    assert install_id() in info and _tr("Codice dell'installazione") in info, info[-300:]
     d.reset()
     assert rt.gc_stats()["count"] == 0
     d.close()
