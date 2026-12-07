@@ -21,7 +21,9 @@
   drivers for another system are shown as “Not available on this system”; **Restore built-in**; if an update does
   not load the previous file is put back at once; the mixers that use an updated plugin reconnect with the new
   code. “Mixer plugin updates (N)” next to Help counts only the drivers in use.
-- **Diagnostics › Status** shows the installation ID.
+- **Diagnostics › Status** shows the installation ID; **Send to the author…** sends the diagnostics to the
+  author through the website, with your description of the problem (the text is shown and editable before
+  sending).
 - Plugins and profiles declare their version (`VERSION = "1.0"`, `"version": "1.0"`): all the supplied ones start
   at 1.0.
 - **Vector masks** for video, image and PDF cues and for **groups** (“Mask” tab): rectangle, rounded rectangle,

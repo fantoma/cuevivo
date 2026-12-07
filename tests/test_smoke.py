@@ -7170,6 +7170,84 @@ def t_mixer_repository(w):
             w.plugin_updates._show()
 
 
+def t_site_diagnostics(w):
+    """Diagnostica › «Invia all'autore…»: POST al sito (finto, locale) con action=diagnostics, codice
+    dell'installazione, versione, testo e descrizione, User-Agent di Cuevivo; numero del messaggio; errore del sito
+    (429) e rete assente mostrati; testo troppo lungo tagliato tenendo inizio e fine."""
+    import http.server
+    import json as _json
+    import threading
+    import urllib.parse
+    from cuevivo import site_api
+    from cuevivo.i18n import tr
+    from cuevivo.ui_diag import DiagnosticsDialog
+    from cuevivo.update_check import install_id
+    got = []
+    state = {"code": 200, "body": {"ok": True, "num": 7}}
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            n = int(self.headers.get("Content-Length") or 0)
+            got.append((self.path, self.headers.get("User-Agent"),
+                        dict(urllib.parse.parse_qsl(self.rfile.read(n).decode("utf-8")))))
+            body = _json.dumps(state["body"]).encode()
+            self.send_response(state["code"])
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *a):
+            pass
+    srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{srv.server_port}/inbox.php"
+    try:
+        d = DiagnosticsDialog(w)
+        d.refresh()
+        s = d.send_to_site()
+        assert install_id() in s.body.toPlainText()
+        s.url = url
+        s.note.setPlainText("si blocca il video")
+        s.name.setText("Prova")
+        s.email.setText("")
+        assert s.send()
+        assert wait_until(lambda: s.result is not None, 5)
+        res, err = s.result
+        assert res == {"ok": True, "num": 7} and not err, s.result
+        assert s.status.text() == "✔ " + tr("Diagnostica inviata (n. {0}). Grazie!", 7)
+        path, ua, f = got[-1]
+        assert path == "/inbox.php" and ua.startswith("Cuevivo/"), (path, ua)
+        assert f["action"] == "diagnostics" and f["id"] == install_id() and f["note"] == "si blocca il video"
+        assert f["name"] == "Prova" and f["v"] and f["os"] and install_id() in f["text"], f
+        # errore del sito
+        state.update(code=429, body={"error": "troppi invii, riprova tra un'ora"})
+        s.result = None
+        assert s.send()
+        assert wait_until(lambda: s.result is not None, 5)
+        assert s.result[0] is None and "troppi invii" in s.status.text(), s.status.text()
+        try:
+            site_api.post({"action": "x"}, url=url)
+            raise AssertionError("errore non segnalato")
+        except site_api.SiteError as e:
+            assert e.status == 429 and not e.network and "troppi invii" in str(e)
+        # rete assente
+        try:
+            site_api.send_diagnostics("x", url="http://127.0.0.1:9/inbox.php", timeout=1)
+            raise AssertionError("rete assente non segnalata")
+        except site_api.SiteError as e:
+            assert e.network
+        # testo troppo lungo: tagliato in mezzo
+        big = "INIZIO\n" + "".join(f"riga {i}\n" for i in range(100000)) + "FINE\n"
+        t = site_api.trim_diagnostics(big, 20000)
+        assert len(t.encode()) <= 20000 and t.startswith("INIZIO") and t.endswith("FINE\n")
+        assert site_api.trim_diagnostics("corto") == "corto"
+        s.close()
+        d.close()
+    finally:
+        srv.shutdown()
+
+
 def make_pdf(name, n=4):
     """PDF di prova: n pagine A4 orizzontali, ognuna di un colore diverso con il suo numero."""
     from PySide6.QtCore import QMarginsF, QRectF
@@ -8156,6 +8234,7 @@ if __name__ == "__main__":
     check("Ingresso video dal vivo: fotogrammi, latenza, audio con ritardo, preset, ispettore, misura in loop", lambda: t_live_video(w))
     check("Plugin dei mixer dal sito: X32/M32 una voce, aggiornamento dell'integrato, rollback, altro sistema, ripristino",
           lambda: t_mixer_repository(w))
+    check("Diagnostica: invio all'autore sul sito", lambda: t_site_diagnostics(w))
     check("Normalizza: LUFS delle cue, correzione relativa del volume, misuratore in tempo reale", lambda: t_normalize(w))
     check("durante il play: ispettore fermo sulla cue scelta, marker creati e spostati, «Ricomincia da qui»", lambda: t_markers_live(w))
     check("schermo 1366×768: la finestra non esce dallo schermo", lambda: t_small_screen(w))

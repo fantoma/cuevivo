@@ -985,7 +985,11 @@ megabytes in memory and read from the disk cache) and the **video engine** in us
 graphics card is used and which model it is: *in use* (GPU engine: video and frame conversion; classic OpenGL engine:
 only to display the image), *not used* (raster engine, with the model of the card that is present), or *no real GPU*
 when OpenGL is emulated by the processor (e.g. Mesa llvmpipe in a virtual machine or without drivers), shown in red. “Reset maxima” and
-“Copy to clipboard” (useful to send a report).
+“Copy to clipboard” (useful to send a report). The State tab also shows the **installation ID** (the anonymous
+code sent with the version check). **Send to the author…** sends the summary to the author through the website
+(`inbox.php`, in a background thread): you describe the problem, optionally give name and email (remembered), and
+the text that will be sent is shown and can be edited before sending (remove file names or anything else you do
+not want to share); the site replies with the number of the message, or with its error.
 
 **Real-time audio.** The thread that computes the audio blocks raises its own priority at the first block, and the
 **Audio thread** row of each card says what it got: on Linux *real time (SCHED_FIFO)* if the user may use it,

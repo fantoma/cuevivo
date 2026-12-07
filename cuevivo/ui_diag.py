@@ -4,10 +4,10 @@ import os
 import sys
 import time
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QGuiApplication
-from PySide6.QtWidgets import (QDialog, QHBoxLayout, QLabel, QPlainTextEdit, QProgressBar, QPushButton, QTabWidget,
-                               QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QDialog, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QProgressBar, QPushButton,
+                               QTabWidget, QVBoxLayout, QWidget)
 
 from .i18n import tr
 from .appinfo import APP_NAME, settings as _app_settings
@@ -60,7 +60,8 @@ class DiagnosticsDialog(QDialog):
         v.addWidget(self.log, 1)
         h = QHBoxLayout()
         for text, fn in ((tr("Azzera i massimi"), self.reset), (tr("Azzera XRUN"), self.reset_xrun),
-                         (tr("Copia negli appunti"), self.copy), (tr("Chiudi"), self.close)):
+                         (tr("Copia negli appunti"), self.copy), (tr("Invia all'autore…"), self.send_to_site),
+                         (tr("Chiudi"), self.close)):
             b = QPushButton(text)
             b.clicked.connect(fn)
             h.addWidget(b)
@@ -68,6 +69,10 @@ class DiagnosticsDialog(QDialog):
                 b.setToolTip(tr("Riporta a zero i buchi audio (underrun) di tutte le schede e toglie l'avviso dalla "
                                 "barra di stato: utile dopo aver cambiato buffer o scheda"))
                 self.xrun_btn = b
+            if fn == self.send_to_site:
+                b.setToolTip(tr("Invia questo riepilogo all'autore di Cuevivo sul sito, con una tua descrizione "
+                                "del problema"))
+                self.send_btn = b
         h.insertStretch(3, 1)
         outer.addLayout(h)
         self._cpu0 = (time.process_time(), time.monotonic())
@@ -185,6 +190,16 @@ class DiagnosticsDialog(QDialog):
             if s is not None and self._sys0 is not None and s[1] > self._sys0[1]:
                 self._sys = (s[0] - self._sys0[0]) / (s[1] - self._sys0[1])
             self._sys0 = s
+
+    def send_to_site(self):
+        """«Invia all'autore…»: finestra con il testo (modificabile) e la descrizione del problema."""
+        d = getattr(self, "_send_dlg", None)
+        if d is None:
+            d = self._send_dlg = SendDiagnosticsDialog(self, self.text())
+        d.show()
+        d.raise_()
+        d.activateWindow()
+        return d
 
     def text(self):
         """Riepilogo in testo semplice (per «Copia negli appunti»)."""
@@ -384,3 +399,105 @@ class DiagnosticsDialog(QDialog):
 
     def copy(self):
         QGuiApplication.clipboard().setText(self.text())
+
+
+class _SendRelay(QObject):
+    done = Signal(object, str)                   # risposta del sito (dict) o None, errore
+
+
+class SendDiagnosticsDialog(QDialog):
+    """Invio della diagnostica al sito (inbox.php, action=diagnostics) in un thread: il testo mostrato è
+    esattamente quello inviato e si può correggere; nome ed email facoltativi (ricordati)."""
+
+    def __init__(self, parent, text, url=None):
+        super().__init__(parent)
+        from .site_api import INBOX_URL
+        self.url = url or INBOX_URL
+        self.setWindowTitle(tr("Invia la diagnostica all'autore"))
+        self.resize(720, 620)
+        self.result = None
+        self.relay = _SendRelay(self)
+        self.relay.done.connect(self._done)
+        v = QVBoxLayout(self)
+        lab = QLabel(tr("Il riepilogo va all'autore di Cuevivo (www.fantoma.it) insieme al codice anonimo "
+                        "dell'installazione. Il testo qui sotto è esattamente quello che viene inviato: puoi togliere "
+                        "ciò che non vuoi condividere (per esempio nomi di file e cartelle). La risposta arriva nei "
+                        "messaggi dell'autore (menu Aiuto) o all'email, se la indichi."))
+        lab.setWordWrap(True)
+        v.addWidget(lab)
+        v.addWidget(QLabel(tr("Descrivi il problema:")))
+        self.note = QPlainTextEdit()
+        self.note.setPlaceholderText(tr("Cosa stavi facendo, cosa è successo, cosa ti aspettavi…"))
+        self.note.setMaximumHeight(110)
+        v.addWidget(self.note)
+        form = QHBoxLayout()
+        st = _app_settings()
+        self.name = QLineEdit(str(st.value("site/name", "") or ""))
+        self.name.setPlaceholderText(tr("Nome (facoltativo)"))
+        self.email = QLineEdit(str(st.value("site/email", "") or ""))
+        self.email.setPlaceholderText(tr("Email (facoltativa, per la risposta)"))
+        form.addWidget(self.name, 1)
+        form.addWidget(self.email, 1)
+        v.addLayout(form)
+        v.addWidget(QLabel(tr("Diagnostica inviata:")))
+        self.body = QPlainTextEdit()
+        self.body.setPlainText(text)
+        self.body.setLineWrapMode(QPlainTextEdit.NoWrap)
+        v.addWidget(self.body, 1)
+        self.status = QLabel()
+        self.status.setWordWrap(True)
+        self.status.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        v.addWidget(self.status)
+        h = QHBoxLayout()
+        h.addStretch(1)
+        self.send_btn = QPushButton(tr("Invia"))
+        self.send_btn.setDefault(True)
+        self.send_btn.clicked.connect(self.send)
+        h.addWidget(self.send_btn)
+        close = QPushButton(tr("Chiudi"))
+        close.clicked.connect(self.close)
+        h.addWidget(close)
+        v.addLayout(h)
+
+    def send(self):
+        """Avvia l'invio in un thread (mai nella GUI). False se è già in corso o il testo è vuoto."""
+        import threading
+        from . import site_api
+        text = self.body.toPlainText()
+        if not self.send_btn.isEnabled() or not text.strip():
+            return False
+        st = _app_settings()
+        st.setValue("site/name", self.name.text().strip())
+        st.setValue("site/email", self.email.text().strip())
+        args = (text, self.note.toPlainText(), self.name.text(), self.email.text())
+        url = self.url
+        self.send_btn.setEnabled(False)
+        self.status.setStyleSheet("")
+        self.status.setText(tr("Invio in corso…"))
+
+        def run():
+            try:
+                res, err = site_api.send_diagnostics(*args, url=url), ""
+            except site_api.SiteError as e:
+                res, err = None, str(e)
+            except Exception as e:  # noqa: BLE001
+                res, err = None, str(e)
+            try:
+                self.relay.done.emit(res, err)
+            except RuntimeError:
+                pass
+        threading.Thread(target=run, name="diag-send", daemon=True).start()
+        return True
+
+    def _done(self, res, err):
+        self.result = (res, err)
+        self.send_btn.setEnabled(True)
+        if res is None:
+            self.status.setStyleSheet("color:#e05050;")
+            self.status.setText("✘ " + tr("Diagnostica non inviata: {0}", err))
+            return
+        num = res.get("num")
+        self.status.setStyleSheet("color:#3fae5a;")
+        self.status.setText("✔ " + (tr("Diagnostica inviata (n. {0}). Grazie!", num) if num
+                                    else tr("Diagnostica inviata. Grazie!")))
+        self.note.clear()
