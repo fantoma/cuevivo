@@ -1,7 +1,8 @@
 """Profili OSC: dispositivi (console luci, mixer, software…) con i loro comandi già pronti.
 
 Un profilo è un file JSON in cuevivo/osc_profiles/ o in ~/.local/share/cuevivo/osc_profiles/:
-  id, name, port (porta OSC predefinita), discover (facoltativo: {"type": "artnet", "match": [...]}),
+  id, name, version (es. "1.0": da aumentare a ogni modifica, per gli aggiornamenti dal sito), port (porta OSC
+  predefinita), discover (facoltativo: {"type": "artnet", "match": [...]}),
   notes, commands: [{id, label, address, args, params: [{id, label, type int|float|enum|text, …}], help}]
 Indirizzo e argomenti usano i parametri tra graffe: "/pb/{pb}/go".
 """
@@ -18,14 +19,22 @@ BUILTIN_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "osc_prof
 USER_DIR = data_dir("osc_profiles")
 
 _cache = None
+_sources = {}
+
+
+def sources():
+    """{id: percorso del file da cui viene il profilo} (dopo profiles())."""
+    profiles()
+    return dict(_sources)
 
 
 def profiles(reload=False):
     """{id: profilo}"""
-    global _cache
+    global _cache, _sources
     if _cache is not None and not reload:
         return _cache
     out = {}
+    src = {}
     for d in (BUILTIN_DIR, USER_DIR):
         if not os.path.isdir(d):
             continue
@@ -36,9 +45,11 @@ def profiles(reload=False):
                         p = json.load(f)
                     if p.get("id") and p.get("commands"):
                         out[p["id"]] = p
+                        src[p["id"]] = os.path.join(d, fn)
                 except (OSError, ValueError) as e:
                     print(tr("Profilo OSC {0} non valido: {1}", fn, e))
     _cache = out
+    _sources = src
     return out
 
 

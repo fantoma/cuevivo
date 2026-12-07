@@ -104,6 +104,7 @@ QU_BASE = {"ch": 0x20, "st": 0x40, "fx": 0x08, "fxs": 0x00, "aux": 0x60, "main":
 
 class AllenHeathQu(_AHBase):
     ID = "ah_qu"
+    VERSION = "1.0"                  # da aumentare a ogni modifica (aggiornamenti dal sito)
     NAME = tr("Allen & Heath Qu")
     MODELS = [("qu32", tr("Qu-32 / Qu-Pac / Qu-SB")), ("qu24", tr("Qu-24")), ("qu16", tr("Qu-16"))]
     NOTES = (tr("MIDI su TCP, porta 51325. Canale MIDI: quello impostato sul mixer (Setup › Control › MIDI). "
@@ -226,6 +227,7 @@ def _add(base, n):
 
 class AllenHeathSQ(_AHBase):
     ID = "ah_sq"
+    VERSION = "1.0"                  # da aumentare a ogni modifica (aggiornamenti dal sito)
     NAME = tr("Allen & Heath SQ")
     FIELDS = ("host", "port", "midi_ch", "fader_law")
     SECTIONS = [("ch", 48, {"mute", "fader"}), ("grp", 12, {"mute", "fader"}), ("fx", 8, {"mute"}),

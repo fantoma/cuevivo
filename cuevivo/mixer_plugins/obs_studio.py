@@ -65,6 +65,7 @@ class ObsError(MixerError):
 
 class OBSStudio(MixerDriver):
     ID = "obs_studio"
+    VERSION = "1.0"                  # da aumentare a ogni modifica (aggiornamenti dal sito)
     NAME = tr("OBS Studio (WebSocket)")
     DEFAULT_PORT = PORT
     FIELDS = ("host", "port", "password")

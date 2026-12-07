@@ -102,6 +102,10 @@ class ProjectorsDialog(QDialog):
         rb.clicked.connect(self._reload)
         ob = QPushButton(tr("Apri cartella plugin"))
         ob.clicked.connect(self._open_dir)
+        sb = QPushButton(tr("Dal sito…"))
+        sb.setToolTip(tr("Plugin per proiettori pubblicati sul sito di Cuevivo"))
+        sb.clicked.connect(self._from_site)
+        pl.addWidget(sb)
         pl.addWidget(rb)
         pl.addWidget(ob)
         v.addLayout(pl)
@@ -321,6 +325,15 @@ class ProjectorsDialog(QDialog):
 
     def _reload(self):
         self.pm.reload_plugins()
+        self._fill_drivers()
+        self._fill_list(self.list.currentRow())
+
+    def _from_site(self):
+        from .ui_repository import open_repository
+        return open_repository(self, "projector-plugins", modal=True)
+
+    def _repo_installed(self):
+        """Dopo un'installazione dal sito (i plugin sono già ricaricati)."""
         self._fill_drivers()
         self._fill_list(self.list.currentRow())
 

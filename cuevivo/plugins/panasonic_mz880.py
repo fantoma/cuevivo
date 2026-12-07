@@ -26,6 +26,7 @@ from cuevivo.projectors import ProjectorDriver, ProjectorError
 
 class PanasonicMZ880(ProjectorDriver):
     ID = "panasonic_mz880"
+    VERSION = "1.0"                  # da aumentare a ogni modifica (aggiornamenti dal sito)
     NAME = tr("Panasonic PT-MZ880 / PT-MZ882")
     DEFAULT_PORT = 1024
     FIELDS = ("host", "port", "user", "password")

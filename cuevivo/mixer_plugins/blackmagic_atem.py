@@ -285,6 +285,7 @@ class ATEMLink:
 
 class BlackmagicATEM(MixerDriver):
     ID = "blackmagic_atem"
+    VERSION = "1.0"                  # da aumentare a ogni modifica (aggiornamenti dal sito)
     NAME = tr("Blackmagic ATEM Mini / Pro / Extreme")
     DEFAULT_PORT = PORT
     FIELDS = ("host", "port", "model")

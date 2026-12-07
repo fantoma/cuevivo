@@ -83,6 +83,7 @@ def main():
     w.show()
     from PySide6.QtCore import QTimer
     QTimer.singleShot(0, w.start_update_check)     # controllo della nuova versione: non blocca l'avvio
+    QTimer.singleShot(0, w.start_plugin_check)     # profili e plugin dal sito: al più una volta al giorno
     sys.exit(app.exec())
 
 

@@ -21,6 +21,7 @@ PATHS = {"ch": "/ch/{:02d}/mix", "auxin": "/auxin/{:02d}/mix", "fx": "/fxrtn/{:0
 
 class BehringerX32(MixerDriver):
     ID = "behringer_x32"
+    VERSION = "1.0"                  # da aumentare a ogni modifica (aggiornamenti dal sito)
     NAME = tr("Behringer X32")
     DEFAULT_PORT = 10023
     FIELDS = ("host", "port")
@@ -118,6 +119,7 @@ class BehringerX32(MixerDriver):
 
 class MidasM32(BehringerX32):
     ID = "midas_m32"
+    VERSION = "1.0"                  # da aumentare a ogni modifica (aggiornamenti dal sito)
     NAME = tr("Midas M32")
     NOTES = (tr("OSC su UDP 10023 (stesso protocollo del Behringer X32). Aux = mix bus 1–16; "
              "Ritorni FX = FX return 1–8; Mute group 1–6."))

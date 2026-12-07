@@ -19,6 +19,7 @@ from cuevivo.projectors import ProjectorDriver, ProjectorError
 
 class OptomaZ506(ProjectorDriver):
     ID = "optoma_z506"
+    VERSION = "1.0"                  # da aumentare a ogni modifica (aggiornamenti dal sito)
     NAME = tr("Optoma ZU506T / ZH506 / ZW506")
     DEFAULT_PORT = 23
     FIELDS = ("host", "port", "proj_id")

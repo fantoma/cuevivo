@@ -133,6 +133,7 @@ class _WebSocket:
 
 class SoundcraftUi(MixerDriver):
     ID = "soundcraft_ui"
+    VERSION = "1.0"                  # da aumentare a ogni modifica (aggiornamenti dal sito)
     NAME = tr("Soundcraft Ui12 / Ui16")
     DEFAULT_PORT = PORT
     FIELDS = ("host", "port", "model")

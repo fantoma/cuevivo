@@ -326,7 +326,7 @@ class OscProfilesBox(QGroupBox):
         br = QHBoxLayout()
         for text, fn in ((tr("Nuovo…"), self.new), (tr("Modifica…"), self.edit), (tr("Duplica…"), self.duplicate),
                          (tr("Elimina"), self.delete), (tr("Importa JSON…"), self.import_json),
-                         (tr("Esporta JSON…"), self.export_json)):
+                         (tr("Esporta JSON…"), self.export_json), (tr("Dal sito…"), self.from_site)):
             b = QPushButton(text)
             b.clicked.connect(lambda _c=False, f=fn: f())    # senza il bool di clicked (non è un percorso)
             br.addWidget(b)
@@ -352,6 +352,14 @@ class OscProfilesBox(QGroupBox):
             self.list.setCurrentRow(0)
         self.info.setText(tr("I profili tuoi stanno in {0}; uno con lo stesso id di un profilo fornito lo sostituisce.",
                              op.USER_DIR))
+
+    def from_site(self):
+        from .ui_repository import open_repository
+        return open_repository(self, "osc-profiles", modal=True)
+
+    def _repo_installed(self):
+        pid, _p = self.current()
+        self.reload(pid)
 
     def current(self):
         it = self.list.currentItem()

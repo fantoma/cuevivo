@@ -753,6 +753,8 @@ class MainWindow(HardwareMixin, ClusterMixin, PlaybackMixin, EditingMixin, Group
         add(m, tr("Pannello regie video"), self.toggle_switcher_panel, "F11")
         m.addSeparator()
         add(m, tr("Tastiera, presenter e mouse…"), self.inputs_dialog)
+        m.addSeparator()
+        add(m, tr("Profili e plugin dal sito…"), self.repository_dialog)
 
         from . import i18n
         lm = mb.addMenu(tr("&Lingue") + ("" if i18n.language() == "en" else " / Languages"))
@@ -783,6 +785,24 @@ class MainWindow(HardwareMixin, ClusterMixin, PlaybackMixin, EditingMixin, Group
         self.update_checker = UpdateChecker(self, __version__)
         self.update_checker.start()
         return self.update_checker
+
+    def repository_dialog(self, updates_only=False):
+        """Periferiche › Profili e plugin dal sito: profili OSC e plugin pubblicati sul sito (sempre apribile)."""
+        from .ui_repository import open_repository
+        return open_repository(self, None, updates_only=updates_only, modal=False)
+
+    def start_plugin_check(self, force=False):
+        """All'avvio, con il controllo della versione: al più una volta al giorno legge l'elenco dei profili e
+        dei plugin dal sito (thread); con aggiornamenti accanto ad «Aiuto» compare «Aggiornamenti plugin (N)».
+        CUEVIVO_NO_UPDATE_CHECK=1 lo disattiva (la finestra resta apribile dal menu)."""
+        from .appinfo import env
+        from .ui_repository import PluginUpdates
+        if not force and str(env("NO_UPDATE_CHECK", "") or "").strip() not in ("", "0"):
+            return None
+        if getattr(self, "plugin_updates", None) is None:
+            self.plugin_updates = PluginUpdates(self)
+        self.plugin_updates.start(force)
+        return self.plugin_updates
 
     def diagnostics_dialog(self):
         """Aiuto › Diagnostica: carico del processore, buffer audio, uscita video, errori."""

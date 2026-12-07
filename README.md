@@ -767,7 +767,8 @@ appears next to the **Help** menu and opens `https://www.fantoma.it/cuevivo` (wi
 it is an extra menu after Help). Without network nothing happens; `CUEVIVO_NO_UPDATE_CHECK=1` disables the
 check. For the usage statistics the request also carries the installed version, the operating system with its
 version, the processor architecture and an anonymous installation code (random, created once in the program's
-data folder as `.install-id`): no personal data.
+data folder as `.install-id`): no personal data. The same start-up check, at most once a day, looks for updates
+of the installed profiles and plugins (see “Profiles and plugins from the website”).
 
 **Shows from a newer version.** The show file records the Cuevivo version that saved it. Opening a show saved
 by a newer Cuevivo (or containing data this version doesn't know) shows a warning: cues of an unknown type are
@@ -1530,6 +1531,40 @@ message. Saving checks the profile (ids, addresses starting with `/`, parameters
 Your profiles are JSON files in the program's data folder (`osc_profiles/`); one with the same id as a supplied
 profile replaces it (editing a supplied profile saves such a copy). The outgoing devices can be exported and
 imported as JSON too (Import JSON… / Export JSON… under their list).
+
+## Profiles and plugins from the website
+
+**Devices › Profiles and plugins from the website…** (also **From the website…** next to “Reload plugins” in
+Projectors… and Video switchers…, and under the OSC profiles) lists the OSC profiles and the plugins for
+projectors and video switchers published on `https://www.fantoma.it/cuevivo/repository.php`.
+
+- Filter by category, search (name, devices, description) and **Only updates**. For each entry: devices,
+  completeness (complete / partial, with the note in the tooltip), version on the site and installed, local state,
+  rating (★ average and number of votes), author; below the description and **Open on the website**.
+- Local state: **Not installed**, **Installed**, **Included in Cuevivo**, **Update available x → y** (also for
+  the supplied ones), **Modified locally** (your file differs from the one installed from the site: it is never
+  replaced without asking, and a copy is kept), **Requires Cuevivo ≥ x** (cannot be installed; link to update
+  Cuevivo). What is installed is recognised by the plugin `ID` / profile `id`, not by the file name.
+- **Install / Update / Reinstall**, **Update all**, **Open folder**, **Request a plugin…** and **Submit yours…**
+  (they open the site). Every installation asks first; the first time a Python plugin is installed the
+  confirmation reminds that plugins are Python code run by Cuevivo: install only plugins you trust. A plugin with
+  the same ID as a supplied one replaces it (removing the file brings the supplied one back).
+- Installing downloads the file, checks size and SHA-256 against the list (otherwise nothing is installed),
+  checks the content without running it (a valid profile with the same id; Python source that compiles and declares
+  the same `ID`), copies the file it replaces into `_backup/` (name ending with the date, so it is not loaded),
+  writes the new file atomically and reloads profiles and plugins without restarting (loading errors are shown).
+  Installations are recorded in `repository_installed.json` in the data folder.
+- The last list read is kept in `repository_index.json` (with its ETag), so the window opens without network too,
+  with the notice “list not updated”.
+- At start-up, together with the new-version check and at most once a day, the list is read in the background:
+  if a profile or plugin installed from the site (or supplied with Cuevivo) has a newer version,
+  **“Plugin updates (N)”** appears next to Help and opens the window with “Only updates”. Nothing is installed
+  without confirmation; `CUEVIVO_NO_UPDATE_CHECK=1` disables the automatic check (the window can still be opened
+  from the menu).
+
+Plugin and profile authors: declare the version (`VERSION = "1.0"` in the plugin class, `"version": "1.0"` in the
+profile JSON) and **raise it at every change**; see `cuevivo/plugins/LEGGIMI_PLUGIN.md` and
+`cuevivo/mixer_plugins/LEGGIMI.md`.
 
 ## OSC and MIDI
 

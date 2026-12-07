@@ -188,6 +188,7 @@ def _inputs(n, still=0):
 
 class RolandV8HD(_RolandMidi):
     ID = "roland_v8hd"
+    VERSION = "1.0"                  # da aumentare a ogni modifica (aggiornamenti dal sito)
     NAME = tr("Roland V-8HD (regia video, MIDI via USB)")
     FIELDS = ("midi_out",)
     CHANNEL_FIXED = 0
@@ -339,6 +340,7 @@ class RolandV8HD(_RolandMidi):
 
 class RolandV1HD(_RolandMidi):
     ID = "roland_v1hd"
+    VERSION = "1.0"                  # da aumentare a ogni modifica (aggiornamenti dal sito)
     NAME = tr("Roland V-1HD (regia video, MIDI via USB)")
     FIELDS = ("midi_out", "midi_ch")
     NO_STATE = ("cut_to", "auto_to", "show_a", "show_b")

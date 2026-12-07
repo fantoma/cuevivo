@@ -1,6 +1,7 @@
 {
   "id": "chamsys_magicq",
   "name": "ChamSys MagicQ",
+  "version": "1.0",
   "port": 8000,
   "discover": {"type": "artnet", "match": ["magicq", "chamsys"]},
   "notes": "Sulla MagicQ: Setup › View Settings › Network › OSC: modo OSC attivo, porta di ricezione (consigliata 8000). Richiede la console sbloccata (Unlocked Mode); non disponibile su MQ40/MQ40N. Via OSC si comandano i playback 1–10 e le griglie di exec. La ricerca in rete usa Art-Net (ArtPoll): l'uscita Art-Net della console deve essere attiva.",

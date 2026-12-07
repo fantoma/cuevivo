@@ -18,6 +18,7 @@ NODES = {"ch": "ch", "auxin": "aux", "aux": "bus", "main": "main", "mtx": "mtx",
 
 class BehringerWing(MixerDriver):
     ID = "behringer_wing"
+    VERSION = "1.0"                  # da aumentare a ogni modifica (aggiornamenti dal sito)
     NAME = tr("Behringer WING")
     DEFAULT_PORT = 2223
     FIELDS = ("host", "port")

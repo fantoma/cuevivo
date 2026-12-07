@@ -40,6 +40,7 @@ def db_to_ya(db):
 
 class Yamaha01V96(MixerDriver):
     ID = "yamaha_01v96"
+    VERSION = "1.0"                  # da aumentare a ogni modifica (aggiornamenti dal sito)
     NAME = tr("Yamaha 01V96 / 01V96i / VCM (MIDI)")
     DEFAULT_PORT = 0
     FIELDS = ("midi_out", "midi_in", "device")
@@ -149,6 +150,7 @@ class Yamaha01V96(MixerDriver):
 
 class Yamaha02R96(Yamaha01V96):
     ID = "yamaha_02r96"
+    VERSION = "1.0"                  # da aumentare a ogni modifica (aggiornamenti dal sito)
     NAME = tr("Yamaha 02R96 (MIDI, da verificare)")
     SECTIONS = [("ch", 56, {"mute", "fader"}), ("aux", 8, {"mute", "fader"}), ("grp", 8, {"mute", "fader"}),
                 ("main", 1, {"mute", "fader"})]

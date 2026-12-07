@@ -338,6 +338,7 @@ class MixerDriver:
     classmethod discover(indirizzi_locali, timeout) -> [{"driver", "host", "port", "name", "model", "info"}]
     """
     ID = ""
+    VERSION = ""                     # versione del plugin (es. "1.2"): da aumentare a ogni modifica
     NAME = ""
     PLATFORMS = ()
     DEFAULT_PORT = 0

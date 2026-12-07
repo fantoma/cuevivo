@@ -30,6 +30,7 @@ def _model_code(text):
 
 class BehringerXAir(MixerDriver):
     ID = "behringer_xair"
+    VERSION = "1.0"                  # da aumentare a ogni modifica (aggiornamenti dal sito)
     NAME = tr("Behringer X Air (XR12 / XR16 / XR18, Midas MR18)")
     DEFAULT_PORT = PORT
     FIELDS = ("host", "port", "model")

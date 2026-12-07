@@ -86,6 +86,7 @@ class ProjectorDriver:
       NOTES         testo informativo mostrato nelle impostazioni
     """
     ID = ""
+    VERSION = ""                     # versione del plugin (es. "1.2"): da aumentare a ogni modifica
     NAME = ""
     DEFAULT_PORT = 0
     FIELDS = ("host", "port")
@@ -249,6 +250,7 @@ class PJLinkDriver(ProjectorDriver):
     """PJLink classe 1: standard comune a quasi tutti i proiettori (porta 4352).
     Accensione, ingresso, otturatore (AV mute) e stato. Non prevede comandi per l'ottica."""
     ID = "pjlink"
+    VERSION = "1.0"
     NAME = tr("PJLink (qualsiasi marca)")
     DEFAULT_PORT = 4352
     FIELDS = ("host", "port", "password")

@@ -161,6 +161,7 @@ class _YamahaCC(MixerDriver):
 
 class Yamaha01V(_YamahaCC):
     ID = "yamaha_01v"
+    VERSION = "1.0"                  # da aumentare a ogni modifica (aggiornamenti dal sito)
     NAME = tr("Yamaha 01V (originale, MIDI CC)")
     FADER_CC = {"ch": list(range(1, 13)), "st": [13, 14], "fx": [15, 16], "aux": [17, 18, 19, 20],
                 "grp": [21, 22, 23, 24], "fxs": [25, 26], "main": [27]}
@@ -173,6 +174,7 @@ class Yamaha01V(_YamahaCC):
 
 class Yamaha02R(_YamahaCC):
     ID = "yamaha_02r"
+    VERSION = "1.0"                  # da aumentare a ogni modifica (aggiornamenti dal sito)
     NAME = tr("Yamaha 02R (originale, MIDI CC)")
     TRANSMITS_CC = False
     FADER_CC = {"ch": list(range(1, 17)), "st": [17, 18, 19, 20], "fx": [21, 22], "main": [23],

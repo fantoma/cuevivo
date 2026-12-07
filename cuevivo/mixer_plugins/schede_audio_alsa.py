@@ -32,6 +32,7 @@ def _is_focusrite(*names):
 
 class SchedaAudioAlsa(MixerDriver):
     ID = "alsa_card"
+    VERSION = "1.0"                  # da aumentare a ogni modifica (aggiornamenti dal sito)
     PLATFORMS = ("linux",)
     NAME = tr("Scheda audio (controlli ALSA, qualsiasi modello)")
     DEFAULT_PORT = 0
@@ -110,6 +111,7 @@ class SchedaAudioAlsa(MixerDriver):
 
 class FocusriteScarlett(SchedaAudioAlsa):
     ID = "focusrite_scarlett"
+    VERSION = "1.0"                  # da aumentare a ogni modifica (aggiornamenti dal sito)
     NAME = tr("Focusrite Scarlett / Clarett (driver scarlett2)")
     NAMES = True
     NOTES = (tr("Funzioni della scheda dal driver «scarlett2» del kernel (come Focusrite Control): ingressi (Inst, Pad, "

@@ -1,6 +1,7 @@
 {
   "id": "qlcplus",
   "name": "QLC+",
+  "version": "1.0",
   "port": 7700,
   "discover": {"type": "artnet", "match": ["qlc"]},
   "notes": "In QLC+: Ingressi/Uscite › universo 1 › riga OSC, spunta «Ingresso» (porta di ricezione 7700 per l'universo 1, 7701 per il 2…; l'indirizzo è quello del computer di QLC+). Poi in Virtual Console, proprietà del widget (pulsante, slider, cue list) › Ingresso esterno › «Rilevamento automatico» e da Cuevivo «Prova» la cue OSC: QLC+ impara l'indirizzo. I valori vanno da 0.0 a 1.0 (QLC+ li porta a 0–255): un pulsante si preme con 1.0 e si rilascia con 0.0. La ricerca in rete usa Art-Net (ArtPoll): l'uscita Art-Net di QLC+ deve essere attiva.",

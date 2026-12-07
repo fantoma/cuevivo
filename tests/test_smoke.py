@@ -6456,6 +6456,227 @@ def t_group_masks(w):
     gq.scale = 100.0
 
 
+def t_repository(w):
+    """Profili e plugin dal sito: indice (finto, servito in locale), ETag, cache senza rete, stati (non installato,
+    installato, incluso, aggiornamento, modificato, richiede versione), sha256 errato rifiutato, copia di
+    sicurezza, scrittura atomica, ricarica dei registri, finestra e «Aggiornamenti plugin (N)»."""
+    import hashlib
+    import http.server
+    import json as _json
+    import threading
+    from cuevivo import mixers as mx, osc_profiles as op, projectors as pj, repository as repo
+    from cuevivo.i18n import tr
+    from cuevivo.ui_repository import RepositoryDialog
+    base = os.path.join(TMP, "repo")
+    dirs = {"osc_profiles": os.path.join(base, "osc"), "plugins": os.path.join(base, "plugins"),
+            "mixer_plugins": os.path.join(base, "mixer")}
+    saved = (op.USER_DIR, pj.USER_PLUGIN_DIR, mx.USER_MIXER_DIR, repo.index_cache_path, repo.manifest_path)
+    op.USER_DIR, pj.USER_PLUGIN_DIR, mx.USER_MIXER_DIR = dirs["osc_profiles"], dirs["plugins"], dirs["mixer_plugins"]
+    repo.index_cache_path = lambda: os.path.join(base, "repository_index.json")
+    repo.manifest_path = lambda: os.path.join(base, "repository_installed.json")
+    files = {}
+    proj_src = ('from cuevivo.projectors import ProjectorDriver\n\n\nclass ProvaRep(ProjectorDriver):\n'
+                '    ID = "prova_rep_proj"\n    VERSION = "{v}"\n    NAME = "Prova repository {v}"\n')
+    sw_src = ('from cuevivo.mixers import MixerDriver\n\n\nclass ProvaSw(MixerDriver):\n    ID = "prova_rep_sw"\n'
+              '    VERSION = "1.0"\n    NAME = "Prova regia"\n    SWITCHER = True\n')
+    prof = {"id": "prova_rep", "name": "Prova", "version": "1.0", "port": 9000,
+            "commands": [{"id": "go", "label": "GO", "address": "/go", "args": ["1"]}]}
+    qlc = open(os.path.join(op.BUILTIN_DIR, "qlcplus.json"), "rb").read()
+
+    def item(cat, folder, fname, pid, data, version, **kw):
+        files[fname] = data
+        d = {"id": f"{cat}/{fname}", "category": cat, "folder": folder, "file": fname, "plugin_id": pid,
+             "name": pid, "description": "descrizione " + pid, "devices": "Modello " + pid, "status": "complete",
+             "status_note": "", "version": version, "requires_version": "", "author": "Prova", "builtin": False,
+             "updated": "2026-12-01", "size": len(data), "sha256": hashlib.sha256(data).hexdigest(),
+             "rating": {"avg": 4.5, "n": 2}, "url": f"{url}/files/{fname}", "page": "https://example.org/p"}
+        d.update(kw)
+        return d
+    state = {"items": [], "etag": "v1", "hits": []}
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            state["hits"].append((self.path, self.headers.get("If-None-Match"), self.headers.get("User-Agent")))
+            if self.path.startswith("/repo-index.php"):
+                if self.headers.get("If-None-Match") == state["etag"]:
+                    self.send_response(304)
+                    self.end_headers()
+                    return
+                body = _json.dumps({"format": 1, "categories": {
+                    "osc-profiles": {"title": "Profili OSC", "folder": "osc_profiles", "ext": ".json"},
+                    "projector-plugins": {"title": "Proiettori", "folder": "plugins", "ext": ".py"},
+                    "switcher-plugins": {"title": "Regie video", "folder": "mixer_plugins", "ext": ".py"}},
+                    "items": state["items"], "request_url": "https://example.org/req",
+                    "submit_url": "https://example.org/sub"}).encode()
+                self.send_response(200)
+                self.send_header("ETag", state["etag"])
+            else:
+                body = files.get(self.path.rsplit("/", 1)[-1])
+                if body is None:
+                    self.send_response(404)
+                    self.end_headers()
+                    return
+                self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *a):
+            pass
+    srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{srv.server_port}"
+    iurl = url + "/repo-index.php"
+    regs = {"plugins": w.projectors.registry, "mixer_plugins": [w.switchers.registry, w.mixers.registry]}
+    try:
+        p1 = item("osc-profiles", "osc_profiles", "prova_rep.json", "prova_rep",
+                  _json.dumps(prof).encode(), "1.0")
+        pq = item("osc-profiles", "osc_profiles", "qlcplus.json", "qlcplus", qlc, "1.0", builtin=True)
+        pp = item("projector-plugins", "plugins", "prova_rep_proj.py", "prova_rep_proj",
+                  proj_src.format(v="1.2").encode(), "1.2", status="partial", status_note="solo accensione")
+        ps = item("switcher-plugins", "mixer_plugins", "prova_rep_sw.py", "prova_rep_sw", sw_src.encode(), "1.0")
+        pr = item("projector-plugins", "plugins", "futuro.py", "futuro", b"x = 1\n", "1.0", requires_version="99.0")
+        state["items"] = [p1, pq, pp, ps, pr, dict(pp, file="../fuori.py", id="x/fuori")]   # l'ultima: ignorata
+        # --- indice: lettura, normalizzazione, cache, ETag, senza rete
+        assert repo.due_check()
+        c, fresh = repo.fetch_index(iurl)
+        assert fresh and len(c["index"]["items"]) == 5 and c["etag"] == "v1", c["index"]["items"]
+        assert state["hits"][-1][2].startswith("Cuevivo/"), state["hits"][-1]
+        assert not repo.due_check()
+        c, fresh = repo.fetch_index(iurl)                    # 304: stessa cache
+        assert fresh and state["hits"][-1][1] == "v1" and len(c["index"]["items"]) == 5
+        c, fresh = repo.fetch_index("http://127.0.0.1:9/repo-index.php", timeout=1)     # niente rete
+        assert not fresh and c.get("error") and len(c["index"]["items"]) == 5
+        try:
+            repo.parse_index('{"format": 9, "items": []}')
+            raise AssertionError("formato futuro accettato")
+        except repo.RepoError:
+            pass
+        idx = c["index"]
+
+        def st(pid):
+            for it, loc in repo.states(idx, regs):
+                if it["plugin_id"] == pid:
+                    return it, loc
+        assert st("prova_rep")[1].state == repo.MISSING and st("prova_rep")[1].action() == tr("Installa")
+        assert st("qlcplus")[1].state == repo.BUILTIN and st("qlcplus")[1].version == "1.0"
+        assert st("prova_rep_proj")[1].state == repo.MISSING
+        it, loc = st("futuro")
+        assert loc.state == repo.REQUIRES and loc.action() is None
+        assert loc.label() == tr("Richiede Cuevivo ≥ {0}", "99.0")
+        # --- sha256 errato: rifiutato, niente scritto
+        bad = dict(pp, sha256="0" * 64)
+        try:
+            repo.download(bad)
+            raise AssertionError("sha256 errato accettato")
+        except repo.RepoError as e:
+            assert "sha" in str(e).lower(), e
+        try:
+            repo.install(dict(pp, size=3), files["prova_rep_proj.py"], regs)
+            raise AssertionError("dimensione errata accettata")
+        except repo.RepoError:
+            pass
+        assert not os.path.exists(os.path.join(dirs["plugins"], "prova_rep_proj.py"))
+        try:
+            repo.check_content(dict(pp, plugin_id="altro"), files["prova_rep_proj.py"])
+            raise AssertionError("ID diverso accettato")
+        except repo.RepoError:
+            pass
+        # --- installazione: scrittura atomica, manifest, ricarica dei registri
+        it, loc = st("prova_rep_proj")
+        res = repo.install(it, repo.download(it), regs, loc)
+        assert res["path"] == os.path.join(dirs["plugins"], "prova_rep_proj.py") and not res["errors"], res
+        assert not [f for f in os.listdir(dirs["plugins"]) if f.endswith(".tmp")]
+        assert w.projectors.registry.get("prova_rep_proj").VERSION == "1.2"
+        assert st("prova_rep_proj")[1].state == repo.INSTALLED and st("prova_rep_proj")[1].from_site
+        man = repo.load_manifest()["plugins:prova_rep_proj"]
+        assert man["version"] == "1.2" and man["sha256"] == it["sha256"] and man["file"] == "prova_rep_proj.py"
+        it, loc = st("prova_rep")
+        repo.install(it, repo.download(it), regs, loc)
+        assert "prova_rep" in op.profiles() and st("prova_rep")[1].state == repo.INSTALLED
+        it, loc = st("prova_rep_sw")
+        repo.install(it, repo.download(it), regs, loc)
+        assert w.switchers.registry.get("prova_rep_sw") is not None and w.mixers.registry.get("prova_rep_sw")
+        # --- aggiornamenti sul sito: plugin installato dal sito e profilo incluso
+        new = proj_src.format(v="1.3").encode()
+        files["prova_rep_proj.py"] = new
+        state["items"][2] = dict(pp, version="1.3", size=len(new), sha256=hashlib.sha256(new).hexdigest())
+        qlc2 = qlc.replace(b'"version": "1.0"', b'"version": "1.1"')
+        files["qlcplus.json"] = qlc2
+        state["items"][1] = dict(pq, version="1.1", size=len(qlc2), sha256=hashlib.sha256(qlc2).hexdigest())
+        state["etag"] = "v2"
+        idx = repo.fetch_index(iurl)[0]["index"]
+        it, loc = st("prova_rep_proj")
+        assert loc.state == repo.UPDATE and loc.action() == tr("Aggiorna") and loc.counts_as_update()
+        assert loc.label() == tr("Aggiornamento disponibile {0} → {1}", "1.2", "1.3")
+        assert st("qlcplus")[1].state == repo.UPDATE and st("qlcplus")[1].counts_as_update()
+        assert sorted(i["plugin_id"] for i, _l in repo.updates(idx, regs)) == ["prova_rep_proj", "qlcplus"]
+        # --- modificato a mano: stato proprio, copia di sicurezza prima di sostituirlo
+        path = os.path.join(dirs["plugins"], "prova_rep_proj.py")
+        with open(path, "a", encoding="utf-8") as f:
+            f.write("# modifica mia\n")
+        it, loc = st("prova_rep_proj")
+        assert loc.state == repo.MODIFIED and loc.newer and tr("Modificato localmente") in loc.label()
+        res = repo.install(it, repo.download(it), regs, loc)
+        assert len(res["backups"]) == 1 and "_backup" in res["backups"][0], res
+        bk = res["backups"][0]
+        assert not bk.endswith((".py", ".json")) and "# modifica mia" in open(bk, encoding="utf-8").read()
+        assert w.projectors.registry.get("prova_rep_proj").VERSION == "1.3"
+        assert st("prova_rep_proj")[1].state == repo.INSTALLED
+        # stesso ID in un file con un altro nome (installato a mano): sostituito, con la copia
+        os.replace(path, os.path.join(dirs["plugins"], "mio_nome.py"))
+        w.projectors.registry.load()
+        it, loc = st("prova_rep_proj")
+        assert loc.path.endswith("mio_nome.py")
+        res = repo.install(it, repo.download(it), regs, loc)
+        assert not os.path.exists(os.path.join(dirs["plugins"], "mio_nome.py")) and os.path.exists(path)
+        assert any("mio_nome.py" in b for b in res["backups"]) and not w.projectors.registry.errors, \
+            w.projectors.registry.errors
+        # --- finestra: elenco, filtri, installazione dal pulsante (senza conferma nella prova)
+        w.start_plugin_check(force=True)
+        assert wait_until(lambda: w.plugin_updates.count == 1, 5), w.plugin_updates.count     # qlcplus
+        assert w.plugin_updates.label is not None and w.plugin_updates.label.isVisible()
+        assert tr("Aggiornamenti plugin ({0})", 1) in w.plugin_updates.label.text()
+        g = w.menuBar().actionGeometry(w.help_menu.menuAction())
+        assert w.plugin_updates.label.x() > g.right()
+        d = RepositoryDialog(w, "osc-profiles", url=iurl)
+        d.quiet = True
+        assert wait_until(lambda: not d.busy and d.info.text() == tr("Elenco letto dal sito ({0}).", time.strftime(
+            "%d/%m/%Y %H:%M", time.localtime(float(d.cache.get("fetched_at") or 0)))), 5), d.info.text()
+        assert [r[0]["plugin_id"] for r in d.rows] == ["qlcplus", "prova_rep"], [r[0]["plugin_id"] for r in d.rows]
+        assert d.act_btn.text() == tr("Aggiorna") and d.act_btn.isEnabled()
+        d.cat_cb.setCurrentIndex(0)
+        assert len(d.rows) == 5
+        d.search.setText("Modello futuro")
+        assert [r[0]["plugin_id"] for r in d.rows] == ["futuro"] and not d.act_btn.isEnabled()
+        d.search.setText("")
+        d.only_upd.setChecked(True)
+        assert [r[0]["plugin_id"] for r in d.rows] == ["qlcplus"]
+        assert "plugin" in d.confirm_text(d.rows).lower() or tr("sostituisce quello incluso in Cuevivo") in \
+            d.confirm_text(d.rows)
+        assert d.install(d.rows, confirm=False)
+        assert wait_until(lambda: not d.busy, 5)
+        assert d.last_result[0] and not d.last_result[1], d.last_result
+        assert op.profiles()["qlcplus"]["version"] == "1.1" and op.sources()["qlcplus"].startswith(dirs["osc_profiles"])
+        assert d.rows == [] and w.plugin_updates.count == 0 and not w.plugin_updates.label.isVisible()
+        d.close()
+        # plugin Python non ancora installato: nella conferma l'avviso «solo plugin di cui ti fidi»
+        it, loc = st("prova_rep_proj")
+        txt = d.confirm_text([(dict(it, plugin_id="nuovo"), repo.Local(dict(it, plugin_id="nuovo",
+                                                                            file="nuovo.py"), regs))])
+        assert tr("I plugin sono codice Python eseguito da Cuevivo con i tuoi permessi. "
+                  "Installa solo plugin di cui ti fidi.") in txt
+    finally:
+        srv.shutdown()
+        op.USER_DIR, pj.USER_PLUGIN_DIR, mx.USER_MIXER_DIR, repo.index_cache_path, repo.manifest_path = saved
+        op.profiles(reload=True)
+        w.projectors.registry.load()
+        w.switchers.registry.load()
+        w.mixers.registry.load()
+        if getattr(w, "plugin_updates", None) is not None and w.plugin_updates.label is not None:
+            w.plugin_updates.label.hide()
+
+
 def make_pdf(name, n=4):
     """PDF di prova: n pagine A4 orizzontali, ognuna di un colore diverso con il suo numero."""
     from PySide6.QtCore import QMarginsF, QRectF
@@ -7438,6 +7659,7 @@ if __name__ == "__main__":
     check("Correzione dell'immagine dei gruppi: dopo quella delle cue, annidata, ritaglio, preset, GPU, scheda", lambda: t_group_correction(w))
     check("Maschere vettoriali: forme, operazioni, sfumatura, riferimento, preset, GPU, editor", lambda: t_masks(w))
     check("Maschere dei gruppi: riferimento, gruppi annidati, GPU, editor", lambda: t_group_masks(w))
+    check("Profili e plugin dal sito: indice, stati, sha256, copia, ricarica, finestra", lambda: t_repository(w))
     check("Normalizza: LUFS delle cue, correzione relativa del volume, misuratore in tempo reale", lambda: t_normalize(w))
     check("durante il play: ispettore fermo sulla cue scelta, marker creati e spostati, «Ricomincia da qui»", lambda: t_markers_live(w))
     check("schermo 1366×768: la finestra non esce dallo schermo", lambda: t_small_screen(w))

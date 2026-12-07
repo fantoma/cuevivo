@@ -17,6 +17,7 @@ from cuevivo.projectors import ProjectorDriver, ProjectorError
 
 class MioProiettore(ProjectorDriver):
     ID = "marca_modello"                 # univoco
+    VERSION = "1.0"                      # da aumentare a ogni modifica
     NAME = "Marca Modello"
     DEFAULT_PORT = 4352
     FIELDS = ("host", "port", "password")  # campi chiesti: host, port, user, password, proj_id
@@ -62,6 +63,18 @@ Il pannello «Proiettori» costruisce i comandi diretti da `CAPS`, `INPUTS`, `EX
 I comandi vengono eseguiti in un thread separato per ogni proiettore (in ordine, senza bloccare
 Cuevivo): un plugin può usare `time.sleep` e connessioni bloccanti. Ogni eccezione viene mostrata
 nella barra di stato e non interrompe lo spettacolo.
+
+
+## Versione del plugin (`VERSION`)
+
+Ogni plugin dichiara la sua versione: `VERSION = "1.0"` nella classe. **Aumentala a ogni modifica** (1.0 → 1.1 →
+1.2…): la finestra *Periferiche › Profili e plugin dal sito…* confronta la versione installata con quella
+pubblicata sul sito e propone l'aggiornamento solo se quella del sito è maggiore. Senza `VERSION` vale la versione
+registrata all'installazione dal sito, altrimenti «1.0».
+
+Chi pubblica un plugin sul sito usa lo stesso `ID` della classe come identificativo: Cuevivo riconosce ciò che è
+installato dall'`ID`, non dal nome del file. Un plugin installato dal sito va nella cartella dei tuoi plugin; il
+file che sostituisce viene prima copiato in `_backup/` (con la data in fondo al nome, così non si carica).
 
 
 ## Correzione geometrica a 4 angoli

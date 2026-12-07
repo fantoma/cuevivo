@@ -8,6 +8,7 @@ from cuevivo.mixers import MixerDriver, MixerError, OscLink, TcpMidiLink, NrpnPa
 
 class MioMixer(MixerDriver):
     ID = "mio_mixer"                 # univoco
+    VERSION = "1.0"                  # da aumentare a ogni modifica
     NAME = "Marca Modello"
     DEFAULT_PORT = 10023
     FIELDS = ("host", "port")        # tra host, port, midi_ch, model, fader_law, midi_out, midi_in, device
@@ -35,6 +36,17 @@ Ogni mixer ha il suo thread: i metodi possono bloccare (attese di risposta) senz
 Un driver resta aperto tra un comando e l'altro: tenere socket/porte negli attributi e riaprirli se cadono.
 Utilità: `OscLink` (OSC su UDP con richiesta/risposta), `TcpMidiLink` + `NrpnParser` + `nrpn()` (MIDI su
 TCP), `udp_discover()` e `tcp_scan()` per la ricerca, `interp()` per tabelle di conversione dei fader.
+
+## Versione del plugin (`VERSION`)
+
+Ogni plugin dichiara la sua versione: `VERSION = "1.0"` nella classe. **Aumentala a ogni modifica** (1.0 → 1.1 →
+1.2…): la finestra *Periferiche › Profili e plugin dal sito…* confronta la versione installata con quella
+pubblicata sul sito e propone l'aggiornamento solo se quella del sito è maggiore. Senza `VERSION` vale la versione
+registrata all'installazione dal sito, altrimenti «1.0».
+
+Chi pubblica un plugin sul sito usa lo stesso `ID` della classe come identificativo: Cuevivo riconosce ciò che è
+installato dall'`ID`, non dal nome del file. Un plugin installato dal sito va nella cartella dei tuoi plugin; il
+file che sostituisce viene prima copiato in `_backup/` (con la data in fondo al nome, così non si carica).
 
 ## Schede audio (controlli generici)
 
