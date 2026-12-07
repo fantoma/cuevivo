@@ -6782,6 +6782,7 @@ def t_live_video(w):
     ins.tabs.setCurrentIndex(ins._tab_keys.index("Video / Immagine"))
     assert wait_until(lambda: ins.crop_panel.view.img is not None, 3)
     assert ins.crop_panel.still() is not None and inp["id"] in mgr.sources
+    assert mgr.users(inp["id"]) == {tr("scheda Video / Immagine"): 1}, mgr.users(inp["id"])
     ins.tabs.setCurrentIndex(ins._tab_keys.index("Ingresso"))
     run(0.1)
     assert wait_until(lambda: inp["id"] not in mgr.sources, 4)
@@ -6853,6 +6854,56 @@ def t_live_video(w):
     assert 8 <= len(seen) <= 30 and slow.stats.dropped > 20, (len(seen), slow.stats.dropped)
     assert seen[-1]._img is not None and seen[-1].t is not None and slow.stats.decode_ms >= 45
     assert w.ctrl.clock - clock0 > 1.0                      # il controller ha continuato a girare
+    # --- scheda nel suo thread: un QVideoSink creato in un QThread con il suo ciclo di eventi consegna i
+    # fotogrammi in quel thread (non nell'interfaccia); senza fotogrammi entro il tempo, ripiego
+    from PySide6.QtCore import QThread, QTimer, Qt
+    from PySide6.QtMultimedia import QVideoSink
+
+    class SinkThread(QThread):
+        def __init__(self, owner):
+            super().__init__()
+            self.owner = owner
+            self.active = True
+
+        def run(self):
+            import shiboken6
+            sink = QVideoSink()
+
+            def frame(f):
+                self.owner.incoming(f)
+
+            frs = [fr, lv.frame_from_image(big)]         # fotogrammi diversi (uguali: il sink non avvisa)
+
+            def push():
+                frs.reverse()
+                sink.setVideoFrame(frs[0])
+            sink.videoFrameChanged.connect(frame, Qt.DirectConnection)
+            tm = QTimer()
+            tm.timeout.connect(push)
+            tm.start(15)
+            self.exec()
+            tm.stop()
+            shiboken6.delete(tm)                          # nel thread in cui sono nati
+            shiboken6.delete(sink)
+    lv.CPU_IMAGES = False
+    th_src = lv.CameraSource({"fps": 60})
+    th_src._start_worker()
+    th_src.thread = SinkThread(th_src)
+    th_src.threaded = True
+    got_t = []
+    th_src.frame.connect(got_t.append)
+    th_src.thread.start()
+    assert wait_until(lambda: len(got_t) >= 5, 3), len(got_t)
+    assert th_src.stats.gui_thread is False and th_src.active()
+    th_src.close()
+    assert th_src.thread is None
+    reopened = []
+    th_src.thread = SinkThread(th_src)                     # thread che non riceve nulla → ripiego
+    th_src._watch_frames = th_src.stats.frames
+    th_src.open = lambda threaded=None: reopened.append(threaded)
+    th_src._check_thread()
+    assert reopened == [False] and th_src.fallback
+    lv.CPU_IMAGES = old_cpu
     # --- statistiche: fps contati su una finestra (non la media di 1/intervallo, falsata dai ritardi), persi
     # contati sui buchi rispetto all'intervallo tipico
     stt = lv.Stats()

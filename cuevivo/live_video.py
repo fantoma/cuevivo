@@ -18,7 +18,7 @@ import threading
 import time
 
 import numpy as np
-from PySide6.QtCore import QObject, Qt, QTimer, Signal
+from PySide6.QtCore import QObject, Qt, QThread, QTimer, Signal
 
 from .i18n import tr
 
@@ -321,6 +321,10 @@ class CameraSource(Source):
     def __init__(self, spec):
         super().__init__(spec)
         self.camera = self.session = self.sink = None
+        self.thread = None
+        self.threaded = False
+        self.fallback = False          # il thread proprio non funzionava: scheda nel thread dell'interfaccia
+        self._watch_frames = 0
         self.last_img = None           # ultimo QImage convertito (anteprime con l'uscita su GPU)
         self._last_img_t = 0.0
         self.thumb = None              # miniatura recente (anteprime: video_output.draw_layer con preview)
@@ -334,7 +338,11 @@ class CameraSource(Source):
         self._stop = False
         self._wake.connect(self._drain, Qt.QueuedConnection)
 
-    def open(self):
+    def open(self, threaded=None):
+        """Apre la scheda. threaded: la scheda vive in un thread suo (con il suo ciclo di eventi), così i
+        fotogrammi arrivano lì anche con i backend che leggono la scheda nel thread in cui è stata creata (Linux:
+        V4L2 di Qt legge con un QSocketNotifier). Se lì non arriva nulla entro qualche secondo, si riapre nel
+        thread dell'interfaccia (ripiego). CUEVIVO_CAMERA_GUI_THREAD=1: sempre nell'interfaccia."""
         from PySide6.QtMultimedia import QCamera, QMediaCaptureSession, QVideoSink
         quiet_jpeg()
         self.close()
@@ -342,11 +350,25 @@ class CameraSource(Source):
         if dev is None:
             self.error = tr("scheda «{0}» non collegata", self.spec.get("device_name") or self.spec.get("device"))
             return
-        cam = QCamera(dev)
         fmt = _pick_format(dev, self.spec)
         if fmt is not None:
-            cam.setCameraFormat(fmt)
             self.stats.nominal = float(fmt.maxFrameRate())
+        self.error = ""
+        self._start_worker()
+        if threaded is None:
+            from .appinfo import env
+            threaded = str(env("CAMERA_GUI_THREAD", "") or "").strip() in ("", "0")
+        self.threaded = bool(threaded)
+        if self.threaded:
+            th = _CamThread(self, dev, fmt)
+            self.thread = th
+            th.start()
+            self._watch_frames = self.stats.frames
+            QTimer.singleShot(4000, self._check_thread)
+            return
+        cam = QCamera(dev)
+        if fmt is not None:
+            cam.setCameraFormat(fmt)
         ses = QMediaCaptureSession()
         sink = QVideoSink()
         ses.setCamera(cam)
@@ -354,9 +376,15 @@ class CameraSource(Source):
         sink.videoFrameChanged.connect(self.incoming, Qt.DirectConnection)
         cam.errorOccurred.connect(self._on_error)
         self.camera, self.session, self.sink = cam, ses, sink
-        self.error = ""
-        self._start_worker()
         cam.start()
+
+    def _check_thread(self):
+        """Scheda nel suo thread ma nessun fotogramma: si riprova nel thread dell'interfaccia."""
+        th = getattr(self, "thread", None)
+        if th is None or self.stats.frames > self._watch_frames:
+            return
+        self.fallback = True
+        self.open(threaded=False)
 
     # ---- thread di Qt Multimedia (o delle prove)
     def incoming(self, f, t=None):
@@ -398,9 +426,10 @@ class CameraSource(Source):
 
     # ---- thread di conversione
     def _start_worker(self):
+        with self._cond:
+            self._stop = False                   # anche se il thread stava per uscire (riapertura)
         if self._worker is not None and self._worker.is_alive():
             return
-        self._stop = False
         self._worker = threading.Thread(target=self._work, name="live-video-decode", daemon=True)
         self._worker.start()
 
@@ -459,9 +488,18 @@ class CameraSource(Source):
         self.error = text or tr("errore della scheda")
 
     def active(self):
+        th = getattr(self, "thread", None)
+        if th is not None:
+            return not self.error and th.isRunning() and th.active
         return self.camera is not None and not self.error and self.camera.isActive()
 
     def close(self):
+        th = getattr(self, "thread", None)
+        self.thread = None
+        if th is not None:
+            th.quit()
+            if not th.wait(3000):
+                self.error = tr("la scheda non si chiude")
         cam, ses, sink = self.camera, self.session, self.sink
         self.camera = self.session = self.sink = None
         with self._cond:
@@ -477,6 +515,57 @@ class CameraSource(Source):
             cam.stop()
             for o in (sink, ses, cam):
                 QTimer.singleShot(1500, o.deleteLater)     # Qt Multimedia libera i suoi thread con calma
+
+
+class _CamThread(QThread):
+    """Thread della scheda: QCamera, sessione e QVideoSink creati qui, con il ciclo di eventi di questo thread
+    (i backend che leggono la scheda con un QSocketNotifier lo fanno qui, non nell'interfaccia)."""
+
+    def __init__(self, owner, dev, fmt):
+        super().__init__()
+        self.owner = owner
+        self.dev = dev
+        self.fmt = fmt
+        self.active = False
+
+    def run(self):
+        from PySide6.QtMultimedia import QCamera, QMediaCaptureSession, QVideoSink
+        owner = self.owner
+        cam = QCamera(self.dev)
+        if self.fmt is not None:
+            cam.setCameraFormat(self.fmt)
+        ses = QMediaCaptureSession()
+        sink = QVideoSink()
+        ses.setCamera(cam)
+        ses.setVideoSink(sink)
+
+        def frame(f):
+            owner.incoming(f)
+
+        def err(_e, text):
+            owner.error = text or tr("errore della scheda")
+
+        def act(on):
+            self.active = bool(on)
+        sink.videoFrameChanged.connect(frame, Qt.DirectConnection)
+        cam.errorOccurred.connect(err, Qt.DirectConnection)
+        cam.activeChanged.connect(act, Qt.DirectConnection)
+        cam.start()
+        self.exec()
+        try:
+            sink.videoFrameChanged.disconnect(frame)
+        except (RuntimeError, TypeError):
+            pass
+        cam.stop()
+        self.active = False
+        ses.setVideoSink(None)
+        ses.setCamera(None)
+        import shiboken6
+        for o in (ses, sink, cam):               # distrutti in questo thread, dove sono nati
+            try:
+                shiboken6.delete(o)
+            except RuntimeError:
+                pass
 
 
 class TestSource(Source):
@@ -620,14 +709,16 @@ class InputManager(QObject):
         return src
 
     # ---- video
-    def acquire(self, iid):
+    def acquire(self, iid, who=""):
+        """La sorgente dell'ingresso (aperta se serve). who: chi la usa (cue, anteprima…), per la diagnostica."""
         spec = self.spec(iid)
         if spec is None:
             raise LiveError(tr("ingresso video non trovato (Periferiche › Ingressi video…)"))
         ent = self.sources.get(spec["id"])
         if ent is None:
-            ent = self.sources[spec["id"]] = [self._make(spec), 0]
+            ent = self.sources[spec["id"]] = [self._make(spec), 0, collections.Counter()]
         ent[1] += 1
+        ent[2][who or "?"] += 1
         t = self._lingering.pop(spec["id"], None)
         if t is not None:
             t.stop()
@@ -637,7 +728,12 @@ class InputManager(QObject):
         ent = self.sources.get(iid)
         return ent[0] if ent is not None else None
 
-    def release(self, iid, linger=0.0):
+    def users(self, iid):
+        """Chi usa l'ingresso: {descrizione: quante volte}."""
+        ent = self.sources.get(iid)
+        return {k: v for k, v in ent[2].items() if v > 0} if ent is not None else {}
+
+    def release(self, iid, linger=0.0, who=""):
         """Una cue (o un'anteprima) non usa più l'ingresso. Con linger la scheda resta aperta ancora un po':
         riaprirla costa (fino a un secondo) e chi la rilascia spesso la richiede subito (ispettore ricostruito,
         cue fermata e ripartita)."""
@@ -645,6 +741,7 @@ class InputManager(QObject):
         if ent is None:
             return
         ent[1] -= 1
+        ent[2][who or "?"] -= 1
         if ent[1] > 0:
             return
         if linger > 0:
@@ -772,6 +869,8 @@ def diagnostics(mgr):
             st = src.stats
             d.update(fps=st.fps, nominal=st.nominal, lost=st.lost, dropped=st.dropped, decode_ms=st.decode_ms,
                      display_ms=st.display_ms(), users=mgr.sources.get(iid, [None, 0])[1],
+                     holders=mgr.users(iid), threaded=getattr(src, "threaded", None),
+                     fallback=getattr(src, "fallback", False),
                      decoder=getattr(src, "decoder", ""), gui_thread=st.gui_thread)
         ent = mgr.audio.get(iid)
         if ent is not None:
@@ -834,7 +933,7 @@ class Calibrator(QObject):
     # ---- avvio / fine
     def start(self):
         from PySide6.QtGui import QColor, QImage
-        self.src = self.mgr.acquire(self.iid)
+        self.src = self.mgr.acquire(self.iid, who=tr("misura latenza"))
         self.live, self.tap = self.mgr.acquire_audio(self.iid)
         self.src.hooks.append(self._on_frame)
         if self.live is not None:
@@ -873,7 +972,7 @@ class Calibrator(QObject):
         self.ctrl.comp.remove(self.KEY, self.layer)
         self.ctrl.audio.remove(self.KEY)
         self.mgr.release_audio(self.iid, self.tap)
-        self.mgr.release(self.iid)
+        self.mgr.release(self.iid, who=tr("misura latenza"))
         self.finished.emit(result if result is not None else self.result())
 
     # ---- misure

@@ -330,12 +330,12 @@ class VideoInputsDialog(QDialog):
 
     def _hold(self, iid):
         if self.held is not None:
-            self.mgr.release(self.held, linger=2.0)
+            self.mgr.release(self.held, linger=2.0, who=tr("finestra Ingressi video"))
             self.held = None
             self.preview.src = None
         if iid is not None:
             try:
-                self.preview.src = self.mgr.acquire(iid)
+                self.preview.src = self.mgr.acquire(iid, who=tr("finestra Ingressi video"))
                 self.held = iid
             except lv.LiveError:
                 self.preview.src = None

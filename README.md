@@ -1268,6 +1268,11 @@ its device on the fly (the format keeps the closest resolution) and **New input*
   arrival of a frame to its drawing on the output, measured continuously on both the classic and the GPU output),
   also shown in the cue's **Input** tab.
 - Changes apply at once (preview, running cues); Cancel puts back the inputs as they were.
+- **Each card in its own thread**: the camera is created in a thread of its own with its own event loop, so even
+  the backends that read the card from the thread where it was created (Qt's V4L2 on Linux reads it with a socket
+  notifier: before, that was the interface thread) do it there, and a busy interface no longer makes the card lose
+  frames. If nothing arrives within four seconds the card is reopened in the interface thread (fallback, shown in
+  Diagnostics); `CUEVIVO_CAMERA_GUI_THREAD=1` always uses the interface thread.
 - **The output keeps its pace**: frames arrive in Qt Multimedia's thread and only the latest one is kept; MJPEG
   decoding (and the conversion to an image for the classic output and for previews) happens in a thread of the
   input, again keeping only the latest. If the input is faster than the output or the decoding, input frames are
@@ -1283,7 +1288,8 @@ its device on the fly (the format keeps the closest resolution) and **New input*
   of the frame prepared in the input thread at most ten times a second, never the full frame.
 - **Help › Diagnostics** has a **Video inputs** section: real fps (counted over 2 s as they arrive from the card)
   against the nominal ones, lost frames (gaps longer than 1.8 times the typical interval: e.g. webcams halving
-  their frame rate in low light) and dropped ones, whether frames arrive in the interface thread (then a busy
+  their frame rate in low light) and dropped ones, who is using the input (cues, Video / Image tab, Video inputs
+  window, latency measurement), whether frames arrive in the card's own thread or in the interface thread (then a busy
   interface makes the card lose frames) or in a Qt Multimedia thread, conversion/decoding time per frame and
   decoder, internal latency and the input audio buffer (queue, device latency,
   lip-sync delay).

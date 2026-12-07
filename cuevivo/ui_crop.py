@@ -841,7 +841,7 @@ class CropPanel(QWidget):
         if on and self._live_src is None and mgr.spec(self.cue.live_input) is not None:
             from .live_video import LiveError
             try:
-                self._live_src = mgr.acquire(self.cue.live_input)
+                self._live_src = mgr.acquire(self.cue.live_input, who=tr("scheda Video / Immagine"))
                 self._live_iid = mgr.spec(self.cue.live_input)["id"]
             except LiveError:
                 self._live_src = None
@@ -849,7 +849,7 @@ class CropPanel(QWidget):
         elif not on and self._live_src is not None:
             self._live_tick.stop()
             self._live_src = None
-            mgr.release(self._live_iid, linger=2.0)
+            mgr.release(self._live_iid, linger=2.0, who=tr("scheda Video / Immagine"))
 
     def showEvent(self, e):
         super().showEvent(e)

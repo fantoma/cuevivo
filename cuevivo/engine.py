@@ -1460,7 +1460,8 @@ class LiveInstance(RoutedVoice, KeyframeMixin, Instance):
         mgr = ctrl.live_inputs
         from .live_video import LiveError
         try:
-            self.src = mgr.acquire(c.live_input)
+            self._who = tr("cue {0}", c.label())
+            self.src = mgr.acquire(c.live_input, who=self._who)
         except LiveError as e:
             ctrl.message.emit(tr("Ingresso video '{0}': {1}", c.label(), e))
             self.finish()
@@ -1579,7 +1580,7 @@ class LiveInstance(RoutedVoice, KeyframeMixin, Instance):
             if self.tap is not None:
                 mgr.release_audio(self.iid, self.tap)
                 self.tap = None
-            mgr.release(self.iid, linger=1.0)
+            mgr.release(self.iid, linger=1.0, who=getattr(self, "_who", ""))
             self.src = None
 
 

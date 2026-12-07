@@ -329,14 +329,23 @@ class DiagnosticsDialog(QDialog):
                     row(sp + tr("Stato"), tr("chiuso (nessuna cue lo usa)"))
                     continue
                 ratio = (d["fps"] / d["nominal"]) if d.get("nominal") else 1.0
-                fr = tr("{0:.1f} fps reali su {1:g} · persi {2} · scartati {3} · cue {4}",
-                        d["fps"], d["nominal"] or 0, d["lost"], d["dropped"], d["users"])
+                fr = tr("{0:.1f} fps reali su {1:g} · persi {2} · scartati {3}",
+                        d["fps"], d["nominal"] or 0, d["lost"], d["dropped"])
                 row(sp + tr("Fotogrammi"), fr, _color(max(0.0, 1.0 - ratio) * 4))
+                hold = d.get("holders") or {}
+                if hold:
+                    row(sp + tr("In uso da"), ", ".join(k + (f" ×{v}" if v > 1 else "") for k, v in hold.items()))
                 if d.get("gui_thread") is not None:
-                    row(sp + tr("Arrivo dei fotogrammi"),
-                        tr("nel thread dell'interfaccia: se l'interfaccia è impegnata la scheda perde fotogrammi "
-                           "(chiudi anteprime e pannelli che non servono)") if d["gui_thread"]
-                        else tr("in un thread di Qt Multimedia"))
+                    if d["gui_thread"]:
+                        txt = tr("nel thread dell'interfaccia: se l'interfaccia è impegnata la scheda perde "
+                                 "fotogrammi (chiudi anteprime e pannelli che non servono)")
+                        if d.get("fallback"):
+                            txt += " · " + tr("il thread proprio della scheda non riceveva nulla: ripiego")
+                    elif d.get("threaded"):
+                        txt = tr("nel thread proprio della scheda (l'interfaccia non la rallenta)")
+                    else:
+                        txt = tr("in un thread di Qt Multimedia")
+                    row(sp + tr("Arrivo dei fotogrammi"), txt)
                 if d["decode_ms"] > 0:
                     per = 1000.0 / d["nominal"] if d.get("nominal") else 33.3
                     dec = tr("{0:.1f} ms per fotogramma (thread dell'ingresso)", d["decode_ms"])
