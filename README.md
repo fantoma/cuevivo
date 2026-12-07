@@ -771,6 +771,21 @@ version, the processor architecture and an anonymous installation code (random, 
 data folder as `.install-id`): no personal data. The same start-up check, at most once a day, looks for updates
 of the installed profiles and plugins (see “Profiles and plugins from the website”).
 
+**Messages from the author.** Right after the version check, in the same background thread and with the same
+anonymous code, Cuevivo reads from `https://www.fantoma.it/cuevivo/inbox.php` the messages written by the author
+that this installation has not read yet (the version request carries `inbox=1`, so the site knows this version
+reads them by itself). The program never creates messages: it reads them and lets you reply. A window opens by
+itself without taking the keyboard from the main window; **while a cue is running it never opens**: a
+**“✉ Message (N)”** appears next to Help and the window opens on a click or when the show stops. The window lists
+the messages (title, date, “from”), shows the text with working links and, when the author allows it, a reply box
+with optional name and email (remembered); sending happens in the background and shows “✔ Reply sent” or the
+site's error. Without network the reply stays in a queue (`site_messages_outbox.json` in the data folder) and is
+sent at the next check. **Mark as read / Close** (or closing the window) tells the site that the shown messages
+have been read. Messages and your replies are kept in `site_messages.json`: **Help › Messages from the author…**
+reopens them grouped by conversation. If the program stays open the site can ask to check again later (at least
+one hour). `CUEVIVO_NO_UPDATE_CHECK=1` disables this too. It has nothing to do with “Instances and messages”
+(Ctrl+M), which is for messages between Cuevivo instances.
+
 **Shows from a newer version.** The show file records the Cuevivo version that saved it. Opening a show saved
 by a newer Cuevivo (or containing data this version doesn't know) shows a warning: cues of an unknown type are
 shown as **Memo** (they don't start), and every unknown field — of the show, its settings, the cues, the PANELs and

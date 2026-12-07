@@ -7248,6 +7248,161 @@ def t_site_diagnostics(w):
         srv.shutdown()
 
 
+def t_site_messages(w):
+    """Messaggi dell'autore dal sito (inbox.php finto, locale): inbox=1 nel controllo della versione, lettura nello
+    stesso thread, parsing, archivio, nessuna apertura automatica con una cue in corso («✉ Messaggio (N)» e apertura
+    quando lo show si ferma), risposta, coda delle risposte senza rete e invio al controllo successivo, «letto»."""
+    import http.server
+    import json as _json
+    import threading
+    import urllib.parse as _up
+    from cuevivo import site_api, site_messages as sm, ui_site_messages as usm
+    from cuevivo.i18n import tr
+    from cuevivo.update_check import UpdateChecker, install_id, request_url
+    # inbox=1: il sito sa che questa versione legge i messaggi da sola
+    assert _up.parse_qs(_up.urlparse(request_url()).query)["inbox"] == ["1"]
+    # parsing
+    msgs, again = site_api.parse_inbox({"messages": [
+        {"num": "3", "title": "Ciao", "text": "riga 1\nriga <2>", "html": "", "from": "Diego",
+         "created": "2026-12-07 10:00:00", "allow_reply": 1, "thread": "", "reply_to": None},
+        {"title": "senza numero"}, "strano",
+        {"num": 4, "title": "Seguito", "html": "<b>ok</b>", "allow_reply": False, "thread": "3", "reply_to": 3}],
+        "check_again": 60})
+    assert [m["num"] for m in msgs] == [3, 4] and again == site_api.MIN_CHECK_AGAIN
+    assert msgs[0]["html"] == "riga 1<br>riga &lt;2&gt;" and msgs[0]["allow_reply"] and msgs[0]["thread"] == "3"
+    assert not msgs[1]["allow_reply"] and msgs[1]["reply_to"] == 3 and msgs[1]["html"] == "<b>ok</b>"
+    assert site_api.parse_inbox('{"messages": []}') == ([], None)
+    for bad in ("non json", '{"error": "id non valido"}', "[1, 2]"):
+        try:
+            site_api.parse_inbox(bad)
+            raise AssertionError(bad)
+        except site_api.SiteError:
+            pass
+    base = os.path.join(TMP, "site_msgs")
+    os.makedirs(base, exist_ok=True)
+    saved = (sm.store_path, sm.outbox_path, usm.SiteMessages.running)
+    sm.store_path = lambda: os.path.join(base, "site_messages.json")
+    sm.outbox_path = lambda: os.path.join(base, "site_messages_outbox.json")
+    state = {"messages": [{"num": 3, "title": "Nuova funzione", "text": "Prova la cue X", "from": "Diego",
+                           "created": "2026-12-07 10:00:00", "allow_reply": True}], "posts": [], "gets": []}
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def _json(self, obj, code=200):
+            b = _json.dumps(obj).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(b)))
+            self.end_headers()
+            self.wfile.write(b)
+
+        def do_GET(self):
+            state["gets"].append((self.path, self.headers.get("User-Agent", "")))
+            if self.path.startswith("/version.php"):
+                b = b"0.0.1"
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(b)))
+                self.end_headers()
+                self.wfile.write(b)
+                return
+            self._json({"messages": state["messages"], "check_again": 7200})
+
+        def do_POST(self):
+            n = int(self.headers.get("Content-Length") or 0)
+            f = dict(_up.parse_qsl(self.rfile.read(n).decode()))
+            state["posts"].append(f)
+            if f.get("action") == "reply":
+                self._json({"ok": True, "num": 100 + len(state["posts"])})
+            else:
+                self._json({"ok": True})
+
+        def log_message(self, *a):
+            pass
+    srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{srv.server_port}"
+    iurl = url + "/inbox.php"
+    ctl = None
+    try:
+        ctl = w._site_messages()
+        ctl.url = iurl
+        running = {"on": True}
+        usm.SiteMessages.running = lambda self: running["on"]
+        # lettura insieme al controllo della versione, nello stesso thread
+        uc = UpdateChecker(w, "9.9.9", url=url + "/version.php", inbox_url=iurl)
+        got = []
+        uc.messages_found.connect(lambda m: got.append(m))
+        uc.messages_found.connect(ctl.received)
+        uc.start()
+        assert wait_until(lambda: got, 5), state["gets"]
+        q = _up.parse_qs(_up.urlparse(state["gets"][-1][0]).query)
+        assert q["id"] == [install_id()] and q["v"] and q["os"] and state["gets"][-1][1].startswith("Cuevivo/")
+        assert uc.timer.isActive() and uc.timer.interval() == 7200 * 1000
+        uc.timer.stop()
+        # cue in corso: niente finestra, la scritta accanto ad Aiuto
+        assert ctl.win is None or not ctl.win.isVisible()
+        assert ctl.waiting and [m["num"] for m in sm.unread()] == [3]
+        if ctl.label is not None:
+            assert ctl.label.isVisible() and tr("✉ Messaggio ({0})", 1) in ctl.label.text()
+        run(1.3)
+        assert ctl.win is None or not ctl.win.isVisible()
+        running["on"] = False                    # lo show si ferma: si apre
+        assert wait_until(lambda: ctl.win is not None and ctl.win.isVisible(), 3)
+        win = ctl.win
+        win.url = iurl
+        assert "Prova la cue X" in win.view.toPlainText() and win.reply_box.isVisibleTo(win)
+        assert ctl.label is None or not ctl.label.isVisible()
+        # stesso messaggio di nuovo dal sito (non ancora letto): niente doppioni
+        assert len(sm.load_store()["messages"]) == 1
+        # risposta
+        win.reply.setPlainText("Grazie, funziona")
+        win.name.setText("Prova")
+        assert win.send()
+        assert wait_until(lambda: win.last is not None, 5)
+        assert win.last[0]["ok"] and win.status.text() == "✔ " + tr("Risposta inviata"), win.last
+        f = state["posts"][-1]
+        assert f["action"] == "reply" and f["msg"] == "3" and f["text"] == "Grazie, funziona" and f["id"] == install_id()
+        assert sm.load_store()["replies"][-1]["num"] == 100 + len(state["posts"])
+        assert "Grazie, funziona" in win.view.toPlainText()
+        # senza rete: in coda, inviata al controllo successivo
+        win.url = "http://127.0.0.1:9/inbox.php"
+        win.last = None
+        win.reply.setPlainText("seconda risposta")
+        assert win.send()
+        assert wait_until(lambda: win.last is not None, 5)
+        assert win.last[0].get("queued"), win.last
+        assert len(sm.load_outbox()["replies"]) == 1 and sm.load_store()["replies"][-1]["queued"]
+        assert tr("in coda: verrà inviata al prossimo controllo") in win.view.toPlainText()
+        n = len(state["posts"])
+        assert sm.flush(url=iurl) == (1, 0)
+        assert state["posts"][n]["text"] == "seconda risposta" and not sm.load_outbox()["replies"]
+        assert not sm.load_store()["replies"][-1]["queued"]
+        # chiusura: letti (conferma al sito in un thread)
+        win.url = iurl
+        win.close()
+        assert wait_until(lambda: any(p.get("action") == "read" and p.get("nums") == "3" for p in state["posts"]), 5)
+        assert not sm.unread() and not sm.load_outbox()["read"]
+        # già letto qui: se il sito lo rimanda non si riapre
+        win.hide()
+        assert not ctl.received([dict(site_api.parse_inbox({"messages": state["messages"]})[0][0])])
+        assert not win.isVisible()
+        # storico per thread, dal menu
+        th = sm.threads()
+        assert len(th) == 1 and [k for k, _x in th[0][1]] == ["msg", "reply", "reply"], th
+        win2 = w.site_messages_window()
+        assert win2 is win and win.isVisible() and win.list.count() == 1
+        win.close()
+    finally:
+        srv.shutdown()
+        sm.store_path, sm.outbox_path, usm.SiteMessages.running = saved
+        if ctl is not None:
+            ctl.timer.stop()
+            ctl.waiting = False
+            if ctl.win is not None:
+                ctl.win.hide()
+            if ctl.label is not None:
+                ctl.label.hide()
+
+
 def make_pdf(name, n=4):
     """PDF di prova: n pagine A4 orizzontali, ognuna di un colore diverso con il suo numero."""
     from PySide6.QtCore import QMarginsF, QRectF
@@ -8235,6 +8390,7 @@ if __name__ == "__main__":
     check("Plugin dei mixer dal sito: X32/M32 una voce, aggiornamento dell'integrato, rollback, altro sistema, ripristino",
           lambda: t_mixer_repository(w))
     check("Diagnostica: invio all'autore sul sito", lambda: t_site_diagnostics(w))
+    check("Messaggi dell'autore dal sito: inbox, coda, nessuna apertura durante lo show", lambda: t_site_messages(w))
     check("Normalizza: LUFS delle cue, correzione relativa del volume, misuratore in tempo reale", lambda: t_normalize(w))
     check("durante il play: ispettore fermo sulla cue scelta, marker creati e spostati, «Ricomincia da qui»", lambda: t_markers_live(w))
     check("schermo 1366×768: la finestra non esce dallo schermo", lambda: t_small_screen(w))

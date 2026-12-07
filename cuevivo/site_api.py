@@ -104,3 +104,87 @@ def send_diagnostics(text, note="", name="", email="", url=INBOX_URL, timeout=TI
     return post({"action": "diagnostics", "text": trim_diagnostics(text), "note": note.strip(),
                  "name": name.strip(), "email": email.strip(), "lang": language()},
                 url=url, timeout=timeout)
+
+
+# ------------------------------------------------------------------ messaggi dell'autore
+INBOX_TIMEOUT = 8.0
+MIN_CHECK_AGAIN = 3600                  # il sito può chiedere di ricontrollare: non prima di un'ora
+
+
+def parse_inbox(data):
+    """Risposta di inbox.php (dict o testo JSON) → (messaggi normalizzati, check_again in secondi o None).
+    I messaggi senza numero si ignorano; "html" arriva già sicuro dal sito (link, grassetto, a capo)."""
+    if isinstance(data, (bytes, str)):
+        try:
+            data = json.loads(data)
+        except ValueError:
+            raise SiteError(tr("risposta del sito non valida (HTTP {0})", 200))
+    if not isinstance(data, dict):
+        raise SiteError(tr("risposta del sito non valida (HTTP {0})", 200))
+    if data.get("error"):
+        raise SiteError(str(data["error"]))
+    out = []
+    for m in data.get("messages") or []:
+        if not isinstance(m, dict):
+            continue
+        try:
+            num = int(m.get("num"))
+        except (TypeError, ValueError):
+            continue
+        msg = {"num": num}
+        for k in ("title", "text", "html", "from", "created", "thread"):
+            v = m.get(k)
+            msg[k] = "" if v is None else str(v)
+        try:
+            msg["reply_to"] = int(m.get("reply_to")) if m.get("reply_to") not in (None, "", 0, "0") else None
+        except (TypeError, ValueError):
+            msg["reply_to"] = None
+        msg["allow_reply"] = bool(m.get("allow_reply")) and m.get("allow_reply") not in ("0", "false")
+        msg["thread"] = msg["thread"] or str(msg["reply_to"] or num)
+        if not msg["html"]:
+            import html as _html
+            msg["html"] = _html.escape(msg["text"]).replace("\n", "<br>")
+        out.append(msg)
+    again = data.get("check_again")
+    try:
+        again = max(MIN_CHECK_AGAIN, int(again)) if again not in (None, "") else None
+    except (TypeError, ValueError):
+        again = None
+    return out, again
+
+
+def inbox_url(url=INBOX_URL):
+    import urllib.parse
+    from . import __version__
+    from .update_check import install_id, os_version
+    q = urllib.parse.urlencode({"id": install_id(), "v": __version__, "os": os_version()})
+    return url + ("&" if "?" in url else "?") + q
+
+
+def fetch_inbox(url=INBOX_URL, timeout=INBOX_TIMEOUT):
+    """Messaggi non ancora letti da questa installazione: (messaggi, check_again). SiteError se non si riesce."""
+    import urllib.error
+    import urllib.request
+    from .update_check import user_agent
+    req = urllib.request.Request(inbox_url(url), headers={"User-Agent": user_agent(), "Accept": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout, context=_ctx()) as r:
+            body = r.read(MAX_REPLY)
+    except urllib.error.HTTPError as e:
+        raise SiteError(tr("il sito risponde {0}", e.code), network=e.code >= 500, status=e.code)
+    except Exception as e:  # noqa: BLE001
+        raise SiteError(tr("sito non raggiungibile: {0}", getattr(e, "reason", None) or e), network=True)
+    return parse_inbox(body)
+
+
+def mark_read(nums, url=INBOX_URL, timeout=TIMEOUT):
+    nums = [int(n) for n in nums]
+    if not nums:
+        return {"ok": True}
+    return post({"action": "read", "nums": ",".join(str(n) for n in nums)}, url=url, timeout=timeout)
+
+
+def send_reply(msg, text, name="", email="", url=INBOX_URL, timeout=TIMEOUT):
+    """Risposta a un messaggio dell'autore: {"ok": true, "num": N}."""
+    return post({"action": "reply", "msg": str(int(msg)), "text": text, "name": name.strip(),
+                 "email": email.strip()}, url=url, timeout=timeout)

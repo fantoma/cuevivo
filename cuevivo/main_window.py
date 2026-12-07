@@ -777,6 +777,7 @@ class MainWindow(HardwareMixin, ClusterMixin, PlaybackMixin, EditingMixin, Group
         self.help_menu = m
         add(m, tr("Comandi OSC / MIDI / tastiera"), lambda: HelpDialog(self).exec())
         add(m, tr("Diagnostica…"), self.diagnostics_dialog)
+        add(m, tr("Messaggi dall'autore…"), self.site_messages_window)
         add(m, tr("Informazioni"), self._about)
 
     def start_update_check(self):
@@ -788,8 +789,21 @@ class MainWindow(HardwareMixin, ClusterMixin, PlaybackMixin, EditingMixin, Group
         if str(env("NO_UPDATE_CHECK", "") or "").strip() not in ("", "0"):
             return None
         self.update_checker = UpdateChecker(self, __version__)
+        self.update_checker.messages_found.connect(self._site_messages().received)
         self.update_checker.start()
         return self.update_checker
+
+    def _site_messages(self):
+        """Chi riceve e mostra i messaggi dell'autore dal sito (creato al primo uso)."""
+        if getattr(self, "site_messages", None) is None:
+            from .ui_site_messages import SiteMessages
+            self.site_messages = SiteMessages(self)
+        return self.site_messages
+
+    def site_messages_window(self):
+        """Aiuto › Messaggi dall'autore…: storico dei messaggi ricevuti dal sito e delle proprie risposte (non
+        modale; si apre anche senza rete)."""
+        return self._site_messages().open(activate=True)
 
     def repository_dialog(self, updates_only=False):
         """Periferiche › Profili e plugin dal sito: profili OSC e plugin pubblicati sul sito (sempre apribile)."""

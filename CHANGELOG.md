@@ -21,6 +21,10 @@
   drivers for another system are shown as “Not available on this system”; **Restore built-in**; if an update does
   not load the previous file is put back at once; the mixers that use an updated plugin reconnect with the new
   code. “Mixer plugin updates (N)” next to Help counts only the drivers in use.
+- **Messages from the author**: read from the website together with the new-version check; a non-modal window
+  that never opens by itself while a cue is running (“✉ Message (N)” next to Help instead), replies with optional
+  name and email (queued without network and sent at the next check), history in Help › Messages from the
+  author….
 - **Diagnostics › Status** shows the installation ID; **Send to the author…** sends the diagnostics to the
   author through the website, with your description of the problem (the text is shown and editable before
   sending).

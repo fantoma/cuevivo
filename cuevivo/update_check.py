@@ -6,7 +6,9 @@ nulla. Si disattiva con la variabile d'ambiente CUEVIVO_NO_UPDATE_CHECK=1.
 
 Con la richiesta il sito riceve, per le statistiche d'uso: versione installata, sistema operativo con la sua
 versione, architettura del processore e un codice anonimo dell'installazione (casuale, creato una volta e salvato
-nella cartella dei dati; nessun dato personale).
+nella cartella dei dati; nessun dato personale). Con lo stesso codice anonimo, subito dopo, il programma legge i
+messaggi dell'autore non ancora letti (inbox.php, vedi site_api e ui_site_messages) e invia le risposte rimaste
+in coda; inbox=1 dice al sito che questa versione legge i messaggi da sola.
 """
 import json
 import re
@@ -119,7 +121,7 @@ def request_url(url=VERSION_URL):
     import urllib.parse
     from . import __version__
     q = urllib.parse.urlencode({"v": __version__, "os": os_family(), "osver": os_version(), "arch": arch(),
-                                "id": install_id()})
+                                "id": install_id(), "inbox": "1"})
     return url + ("&" if "?" in url else "?") + q
 
 
@@ -152,14 +154,22 @@ def fetch(url=VERSION_URL, timeout=TIMEOUT):
 class UpdateChecker(QObject):
     """Controlla in un thread; il risultato torna nel thread di Qt con un segnale."""
     found = Signal(str)          # versione più recente disponibile
+    messages_found = Signal(list)   # messaggi dell'autore non ancora letti (inbox.php)
+    _again = Signal(int)         # il sito chiede di ricontrollare dopo N secondi
 
-    def __init__(self, window, current, url=VERSION_URL):
+    def __init__(self, window, current, url=VERSION_URL, inbox_url=None):
         super().__init__(window)
+        from .site_api import INBOX_URL
         self.window = window
         self.current = current
         self.url = url
+        self.inbox_url = inbox_url or INBOX_URL
         self.label = None
         self.found.connect(self._show)
+        self.timer = QTimer(self)
+        self.timer.setSingleShot(True)
+        self.timer.timeout.connect(self.start)
+        self._again.connect(lambda s: self.timer.start(int(s) * 1000))
 
     def start(self):
         threading.Thread(target=self._run, name="update-check", daemon=True).start()
@@ -171,6 +181,28 @@ class UpdateChecker(QObject):
                 self.found.emit(v)
             except RuntimeError:             # finestra già chiusa
                 pass
+        self._run_inbox()
+
+    def _run_inbox(self):
+        """Messaggi dell'autore (stesso thread, subito dopo la versione): prima la coda delle risposte, poi i
+        messaggi non letti. Senza rete non succede nulla."""
+        from . import site_api, site_messages
+        try:
+            site_messages.flush(url=self.inbox_url, timeout=TIMEOUT)
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            msgs, again = site_api.fetch_inbox(self.inbox_url, timeout=TIMEOUT)
+        except Exception:  # noqa: BLE001 - rete assente, risposta strana
+            return None
+        try:
+            if msgs:
+                self.messages_found.emit(msgs)
+            if again:
+                self._again.emit(int(again))
+        except RuntimeError:
+            pass
+        return msgs
 
     def _show(self, version):
         mb = self.window.menuBar()
