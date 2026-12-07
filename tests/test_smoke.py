@@ -7485,6 +7485,36 @@ def t_pdf_cue(w):
     ins.tabs.setCurrentIndex(ins._tab_keys.index("Pagine"))
     run(0.2)
     assert ins.pdf_list.count() == 4
+    # miniature disegnate in un thread: arrivano dopo, una per pagina, e restano in cache
+    sink = ins.pdf_thumbs
+    assert wait_until(lambda: all(sink.done), 5), sink.done
+    pm = sink.pics[0].pixmap()
+    assert not pm.isNull() and pm.toImage().pixelColor(pm.width() // 2, 5).red() > 150      # pagina 1 rossa
+    assert pm.width() <= 90 and pm.height() <= 120
+    before = pdf_doc.THUMBS.rendered
+    ins.set_cue(None)
+    ins.set_cue(c)
+    ins.tabs.setCurrentIndex(ins._tab_keys.index("Pagine"))
+    assert not any(ins.pdf_thumbs.done)                                    # l'apertura non aspetta le miniature
+    run(0.05)
+    assert all(ins.pdf_thumbs.done) and pdf_doc.THUMBS.rendered == before                  # dalla cache
+    # PDF lungo: la scheda si apre subito, le miniature arrivano dopo; scorrendo in fondo vengono prima quelle
+    long_pdf = make_pdf("lungo.pdf", 60)
+    lc = Cue("pdf", number="9", name="Lungo", file=long_pdf)
+    t0 = time.perf_counter()
+    ins.set_cue(lc)
+    ins.tabs.setCurrentIndex(ins._tab_keys.index("Pagine"))
+    opened = time.perf_counter() - t0
+    ls = ins.pdf_thumbs
+    assert sum(ls.done) < 60, sum(ls.done)
+    ins.pdf_list.scrollToBottom()
+    run(0.25)
+    assert wait_until(lambda: ls.done[59], 5)
+    assert wait_until(lambda: all(ls.done), 20), sum(ls.done)
+    assert opened < 2.0, opened
+    ins.set_cue(c)
+    ins.tabs.setCurrentIndex(ins._tab_keys.index("Pagine"))
+    run(0.05)
     ins.pdf_list.itemDoubleClicked.emit(ins.pdf_list.item(2))
     run(0.1)
     assert inst.idx == 1

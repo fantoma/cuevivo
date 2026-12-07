@@ -4,6 +4,7 @@ from ..appinfo import settings as _app_settings
 import os
 
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
+from PySide6.QtGui import QImage
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout, QFrame, QGridLayout, QGroupBox,
@@ -917,7 +918,6 @@ class MediaTabsMixin:
         """Cue PDF: pagine da mostrare (tutte, scelte con le miniature o scritte come «1-3, 5»), dissolvenza tra
         le pagine e, mentre la cue è in uscita, pagina precedente / successiva (doppio clic = vai a quella)."""
         from PySide6.QtCore import QSize
-        from PySide6.QtGui import QPixmap
         from PySide6.QtWidgets import QCheckBox, QLineEdit, QListView, QListWidget, QListWidgetItem
         from .. import pdf_doc
         cue = self.cue
@@ -958,6 +958,8 @@ class MediaTabsMixin:
         lw.setToolTip(tr("Spunta le pagine da mostrare (nessuna spunta = tutte) · doppio clic mentre la cue è in "
                          "uscita = vai a quella pagina"))
         checks = []                                  # casella di ogni pagina, sotto la miniatura
+        pics = []                                    # miniatura di ogni pagina
+        TW, TH = 90, 120
 
         def ticked_box(page, on):
             sel = [int(p) for p in (cue.pdf_pages or []) if 0 <= int(p) < n]
@@ -976,9 +978,10 @@ class MediaTabsMixin:
             tv = QVBoxLayout(tile)
             tv.setContentsMargins(2, 2, 2, 2)
             tv.setSpacing(2)
-            pic = QLabel()
-            pic.setPixmap(QPixmap.fromImage(pdf_doc.thumb(cue.file, i, 90, 120)))
+            pic = QLabel(str(i + 1))                 # la miniatura arriva dal thread (pdf_doc.THUMBS)
+            pic.setFixedSize(TW, TH)
             pic.setAlignment(Qt.AlignCenter)
+            pic.setStyleSheet("background:#3a3b42; color:#8a8a92;")
             pic.setAttribute(Qt.WA_TransparentForMouseEvents)        # doppio clic: alla lista (vai alla pagina)
             tv.addWidget(pic)
             cb = QCheckBox(str(i + 1))
@@ -986,10 +989,29 @@ class MediaTabsMixin:
             cb.toggled.connect(lambda on, page=i: ticked_box(page, on))
             tv.addWidget(cb, 0, Qt.AlignHCenter)
             checks.append(cb)
+            pics.append(pic)
             it.setSizeHint(tile.sizeHint())
             lw.addItem(it)
             lw.setItemWidget(it, tile)
         v.addWidget(lw, 1)
+        sink = _PdfThumbSink(w, cue.file, pics)
+        path = cue.file
+
+        def want_thumbs():
+            """Prima le pagine visibili, poi le altre ancora senza miniatura."""
+            vp = lw.viewport().rect()
+            vis = [k for k in range(lw.count()) if lw.visualItemRect(lw.item(k)).intersects(vp)]
+            rest = [k for k in range(lw.count()) if k not in vis]
+            todo = [k for k in vis + rest if not sink.done[k]]
+            if todo:
+                pdf_doc.THUMBS.want(path, todo, TW, TH, sink.deliver)
+        scroll_t = QTimer(w)
+        scroll_t.setSingleShot(True)
+        scroll_t.setInterval(120)
+        scroll_t.timeout.connect(want_thumbs)
+        lw.verticalScrollBar().valueChanged.connect(lambda _v: scroll_t.start())
+        QTimer.singleShot(0, want_thumbs)
+        self.pdf_thumbs = sink
         row = QHBoxLayout()
         all_b = QPushButton(tr("Tutte"))
         row.addWidget(all_b)
@@ -1879,3 +1901,34 @@ class CueMeter(QWidget):
         y0 = int(1 + h * (MAX_DB / (MAX_DB - MIN_DB)))             # riga dello 0 dB, come sul fader
         p.fillRect(0, y0, self.width(), 1, QColor(120, 120, 135))
         p.end()
+
+
+class _PdfThumbSink(QObject):
+    """Riceve le miniature delle pagine PDF dal thread (pdf_doc.THUMBS) e le mette nelle caselle: il segnale le
+    porta nel thread dell'interfaccia; se la scheda è già chiusa non arrivano più (l'oggetto è figlio della scheda)."""
+    got = Signal(str, int, QImage)
+
+    def __init__(self, parent, path, pics):
+        super().__init__(parent)
+        self.path = path
+        self.pics = pics
+        self.done = [False] * len(pics)
+        self.got.connect(self._set)
+
+    def deliver(self, path, i, img):
+        """Chiamato dal thread delle miniature (o subito, se già pronte)."""
+        try:
+            self.got.emit(path, i, img)
+        except RuntimeError:
+            pass
+
+    def _set(self, path, i, img):
+        if path != self.path or not (0 <= i < len(self.pics)) or img.isNull():
+            return
+        from PySide6.QtGui import QPixmap
+        try:
+            self.pics[i].setStyleSheet("")
+            self.pics[i].setPixmap(QPixmap.fromImage(img))
+        except RuntimeError:
+            return
+        self.done[i] = True
