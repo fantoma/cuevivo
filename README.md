@@ -1191,6 +1191,8 @@ control the projector while it is off, network standby must be enabled in its me
 
 ## Video output and 4-corner correction
 
+Diagnostics shows, for the output window, also the nominal frame rate (the screen refresh rate).
+
 **Video output** menu: choice of screen (by default the last one, i.e. the projector), full screen,
 **4-corner geometry** (Ctrl+G): drag the corners in the editor or directly on the output window, with a test grid,
 numeric values and keyboard nudge (1–4 = corner, arrows, Shift ×10). The correction is a perspective
@@ -1277,9 +1279,13 @@ its device on the fly (the format keeps the closest resolution) and **New input*
   **Pillow**, which releases it: the audio buffer does not need to change when a camera is opened. Without Pillow
   Qt is used and Diagnostics says so. The classic output draws every frame with the processor from Python, which
   also makes the audio wait: with live inputs prefer the GPU output.
+- Previews (output preview of the main window, Video / Image and Mask tabs, Video inputs window) use a small copy
+  of the frame prepared in the input thread at most ten times a second, never the full frame.
 - **Help › Diagnostics** has a **Video inputs** section: real fps (counted over 2 s as they arrive from the card)
   against the nominal ones, lost frames (gaps longer than 1.8 times the typical interval: e.g. webcams halving
-  their frame rate in low light) and dropped ones, conversion/decoding time per frame and decoder, internal latency and the input audio buffer (queue, device latency,
+  their frame rate in low light) and dropped ones, whether frames arrive in the interface thread (then a busy
+  interface makes the card lose frames) or in a Qt Multimedia thread, conversion/decoding time per frame and
+  decoder, internal latency and the input audio buffer (queue, device latency,
   lip-sync delay).
 
 **Video input cue**: Input tab (which input, “also play the input's audio”, fade in/out, duration — “until

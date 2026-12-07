@@ -26,7 +26,8 @@ TEST_ID = "__test__"           # sorgente di prova interna
 # l'uscita disegna con il processore (motore classico): ogni fotogramma serve come QImage, convertito nel thread
 # dell'ingresso; con l'uscita su GPU solo i fotogrammi compressi (MJPEG) si decodificano lì (lo imposta make_output)
 CPU_IMAGES = False
-PREVIEW_EVERY = 0.1            # GPU: QImage per anteprime e pannelli al più ogni 100 ms (fuori dal thread della GUI)
+PREVIEW_EVERY = 0.1            # miniature per anteprime e pannelli al più ogni 100 ms (fuori dal thread della GUI)
+THUMB_W = 640                  # larghezza delle miniature (anteprima dell'uscita, pannelli dell'ispettore)
 TEST_FORMATS = [(1280, 720, 30.0), (1920, 1080, 30.0), (640, 360, 25.0)]
 
 
@@ -144,6 +145,14 @@ def decode_jpeg(data):
         return None
 
 
+def make_thumb(img, width=THUMB_W):
+    """Miniatura per le anteprime (riduzione veloce: è piccola e si ridisegna spesso)."""
+    from PySide6.QtCore import Qt as _Qt
+    if img is None or img.isNull() or img.width() <= width:
+        return img
+    return img.scaledToWidth(width, _Qt.FastTransformation)
+
+
 def best_format(dev, spec):
     """Formato della scheda (dall'elenco di list_devices) più vicino a quello dell'ingresso."""
     fmts = dev.get("formats") or [{"w": 1280, "h": 720, "fps": 30.0, "pixel": ""}]
@@ -188,6 +197,7 @@ class Stats:
         self.dropped = 0              # scartati perché l'uscita o la decodifica non stavano al passo
         self.decode_ms = 0.0          # conversione / decodifica di un fotogramma (media, nel thread dell'ingresso)
         self.nominal = 0.0
+        self.gui_thread = None        # i fotogrammi arrivano nel thread della GUI (dipende dal backend di Qt)
         self._times = collections.deque()
         self._shown = None
         self.disp = collections.deque(maxlen=240)
@@ -313,6 +323,8 @@ class CameraSource(Source):
         self.camera = self.session = self.sink = None
         self.last_img = None           # ultimo QImage convertito (anteprime con l'uscita su GPU)
         self._last_img_t = 0.0
+        self.thumb = None              # miniatura recente (anteprime: video_output.draw_layer con preview)
+        self._thumb_t = 0.0
         self._lock = threading.Lock()
         self._cond = threading.Condition(self._lock)
         self._pending = None           # (fotogramma, istante, QImage o None) per la GUI
@@ -352,6 +364,7 @@ class CameraSource(Source):
             return
         t = t if t is not None else time.monotonic()
         self.stats.arrive(t)
+        self.stats.gui_thread = threading.current_thread() is threading.main_thread()
         from PySide6.QtMultimedia import QVideoFrameFormat
         compressed = f.pixelFormat() == QVideoFrameFormat.Format_Jpeg
         if compressed or CPU_IMAGES:
@@ -410,6 +423,9 @@ class CameraSource(Source):
             if img is None or img.isNull():
                 continue
             self.last_img = img
+            if t - self._thumb_t >= PREVIEW_EVERY:
+                self._thumb_t = t
+                self.thumb = make_thumb(img)
             if deliver:
                 out = f
                 from PySide6.QtMultimedia import QVideoFrameFormat
@@ -526,6 +542,9 @@ class TestSource(Source):
         self.n += 1
         img = self._image(now)
         self.last_img = img
+        if now - getattr(self, "_thumb_t", 0.0) >= PREVIEW_EVERY:
+            self._thumb_t = now
+            self.thumb = make_thumb(img)
         self._deliver(frame_from_image(img), now, img)
 
 
@@ -753,7 +772,7 @@ def diagnostics(mgr):
             st = src.stats
             d.update(fps=st.fps, nominal=st.nominal, lost=st.lost, dropped=st.dropped, decode_ms=st.decode_ms,
                      display_ms=st.display_ms(), users=mgr.sources.get(iid, [None, 0])[1],
-                     decoder=getattr(src, "decoder", ""))
+                     decoder=getattr(src, "decoder", ""), gui_thread=st.gui_thread)
         ent = mgr.audio.get(iid)
         if ent is not None:
             live = ent[0]

@@ -379,12 +379,25 @@ def apply_groups(p, groups, W, H, out_size=None):
             p.setClipRect(clip, Qt.IntersectClip)
 
 
-def draw_layer(p, lay, img, W, H, out_size):
-    """Disegna un layer (crop, posizione, scala, prospettiva) nel sistema di coordinate corrente."""
-    img = as_qimage(img)
-    if img is None or img.isNull():
-        return
-    src, dst = layer_geometry(lay, img, W, H, out_size)
+def draw_layer(p, lay, img, W, H, out_size, preview=False):
+    """Disegna un layer (crop, posizione, scala, prospettiva) nel sistema di coordinate corrente.
+    preview: anteprima (non l'uscita): per gli ingressi dal vivo basta la miniatura preparata nel thread
+    dell'ingresso, invece di convertire e ridurre ogni volta il fotogramma intero nella GUI."""
+    thumb = None
+    if preview and isinstance(img, FrameRef) and img.src is not None and img.width() > 0 and img.height() > 0:
+        thumb = getattr(img.src, "thumb", None)
+        if thumb is not None and thumb.isNull():
+            thumb = None
+    if thumb is not None:
+        src, dst = layer_geometry(lay, img, W, H, out_size)          # geometria del fotogramma intero
+        kx, ky = thumb.width() / img.width(), thumb.height() / img.height()
+        src = QRectF(src.x() * kx, src.y() * ky, src.width() * kx, src.height() * ky)
+        img = thumb
+    else:
+        img = as_qimage(img)
+        if img is None or img.isNull():
+            return
+        src, dst = layer_geometry(lay, img, W, H, out_size)
     c = lay.cue
     if c is not None and getattr(c, "mask", None) and getattr(c, "mask_space", "image") != "screen":
         # maschera che segue l'immagine: sulla parte ritagliata, in px dell'immagine
@@ -405,7 +418,7 @@ def draw_layer(p, lay, img, W, H, out_size):
     p.drawImage(dst, img, src)
 
 
-def _draw_masked(p, comp, lay, img, groups, cw, ch):
+def _draw_masked(p, comp, lay, img, groups, cw, ch, preview=False):
     """Layer con maschere da applicare su un «foglio» grande quanto il quadro WxH: quella della cue ferma sullo
     schermo e quelle dei gruppi (che segue il gruppo = nel suo quadro, prima della sua correzione; ferma sullo
     schermo = dopo). Le correzioni dei gruppi fra una maschera e l'altra si applicano disegnando il foglio in uno
@@ -423,7 +436,7 @@ def _draw_masked(p, comp, lay, img, groups, cw, ch):
         bp.scale(bw / max(1e-6, cw), bh / max(1e-6, ch))
         return b, bp
     buf, bp = sheet()
-    draw_layer(bp, lay, img, cw, ch, comp.out_size)
+    draw_layer(bp, lay, img, cw, ch, comp.out_size, preview)
     bp.end()
     c = lay.cue
     if c is not None and has_mask(c) and mask_space(c) == "screen":
@@ -521,7 +534,7 @@ def render(p, comp, W, H, ox=0.0, oy=0.0, sx=1.0, sy=1.0, handles=False, active_
         c = lay.cue
         if (c is not None and getattr(c, "mask", None) and getattr(c, "mask_space", "image") == "screen") \
                 or any(getattr(g, "mask", None) for g in groups):
-            _draw_masked(p, comp, lay, img, groups, cw, ch)  # maschere su fogli: della cue sullo schermo, dei gruppi
+            _draw_masked(p, comp, lay, img, groups, cw, ch, not output)   # maschere su fogli (cue sullo schermo, gruppi)
             continue
         if groups:                                  # correzione dei gruppi: dopo quella della cue
             op = lay.opacity * groups_opacity(groups)
@@ -530,11 +543,11 @@ def render(p, comp, W, H, ox=0.0, oy=0.0, sx=1.0, sy=1.0, handles=False, active_
             p.save()
             apply_groups(p, groups, cw, ch, comp.out_size)
             p.setOpacity(max(0.0, min(1.0, op)))
-            draw_layer(p, lay, img, cw, ch, comp.out_size)
+            draw_layer(p, lay, img, cw, ch, comp.out_size, not output)
             p.restore()
             continue
         p.setOpacity(max(0.0, min(1.0, lay.opacity)))
-        draw_layer(p, lay, img, cw, ch, comp.out_size)
+        draw_layer(p, lay, img, cw, ch, comp.out_size, not output)
     p.setOpacity(1.0)
     if comp.grid or handles:
         draw_grid(p, cw, ch)

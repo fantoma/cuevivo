@@ -788,7 +788,10 @@ class CropPanel(QWidget):
 
     # ------------------------------------------------ fermo immagine
     def still(self):
-        """Fermo immagine alla risoluzione del sorgente (il crop è in pixel del sorgente)."""
+        """Fermo immagine alla risoluzione del sorgente (il crop è in pixel del sorgente). Ingresso dal vivo:
+        l'ultimo fotogramma (FrameRef: le anteprime usano la sua miniatura, l'uscita su GPU il fotogramma)."""
+        if self.cue.type == "live":
+            return self._live_ref() if self.live_mgr is not None else None
         img = self.view.img
         if img is None or img.isNull():
             return None
@@ -860,20 +863,27 @@ class CropPanel(QWidget):
         """Il pannello sta per essere distrutto (ispettore ricostruito)."""
         self._live_hold(False)
 
-    def _live_frame(self):
+    def _live_ref(self):
         mgr = self.live_mgr
         src = self._live_src or (mgr.source((mgr.spec(self.cue.live_input) or {}).get("id")) if mgr else None)
-        ref = getattr(src, "latest", None)
-        return ref.qimage() if ref is not None else None
+        return getattr(src, "latest", None)
+
+    def _live_frame(self):
+        """Miniatura dell'ultimo fotogramma (le viste sono piccole: il fotogramma intero non serve)."""
+        ref = self._live_ref()
+        if ref is None:
+            return None
+        th = getattr(ref.src, "thumb", None) if ref.src is not None else None
+        return th if th is not None and not th.isNull() else ref.qimage()
 
     def _live_refresh(self):
+        ref = self._live_ref()
         img = self._live_frame()
-        if img is not None and not img.isNull():
-            first = self.view.img is None
+        if ref is not None and img is not None and not img.isNull():
             self.view.img = img
             self._full = None
-            if first or (self.view.src_w, self.view.src_h) != (img.width(), img.height()):
-                self.view.set_source(self.cue, img, img.width(), img.height())
+            if (self.view.src_w, self.view.src_h) != (ref.width(), ref.height()):
+                self.view.set_source(self.cue, img, ref.width(), ref.height())    # crop in px del fotogramma
             self.view.update()
             self.out_view.update()
 
@@ -881,12 +891,13 @@ class CropPanel(QWidget):
         c = self.cue
         self._full = None
         if c.type == "live":
-            img = self._live_frame() if self.live_mgr is not None else None
+            ref = self._live_ref() if self.live_mgr is not None else None
+            img = self._live_frame() if ref is not None else None
             if img is None or img.isNull():
                 self.view.message = tr("Nessun segnale: scegli l'ingresso nella scheda «Ingresso»")
                 self.view.set_source(c, None, 0, 0)
             else:
-                self.view.set_source(c, img, img.width(), img.height())
+                self.view.set_source(c, img, ref.width(), ref.height())
             self._set_range()
             return
         if not c.file:

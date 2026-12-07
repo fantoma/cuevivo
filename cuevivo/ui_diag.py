@@ -304,7 +304,13 @@ class DiagnosticsDialog(QDialog):
             mode = tr("schermo intero") if out.isFullScreen() else tr("ridotta a icona") if out.isMinimized() \
                 else tr("in finestra")
             small = out.width() < 320 or out.height() < 180 or out.isMinimized()
-            row(tr("Finestra di uscita"), tr("{0}×{1}, {2}", out.width(), out.height(), mode),
+            try:
+                scr = out.screen()
+                hz = float(scr.refreshRate()) if scr is not None else 0.0
+            except RuntimeError:
+                hz = 0.0
+            row(tr("Finestra di uscita"), tr("{0}×{1}, {2}", out.width(), out.height(), mode)
+                + (" · " + tr("{0:g} fps nominali (frequenza dello schermo)", round(hz, 2)) if hz > 0 else ""),
                 _color(0.6) if small else None)
             ms_max = st.get("max", 0.0) * 1000
             row(tr("Disegno"), tr("{0:.0f} fotogrammi/s · medio {1:.1f} ms · massimo {2:.1f} ms", st.get("fps", 0.0),
@@ -326,6 +332,11 @@ class DiagnosticsDialog(QDialog):
                 fr = tr("{0:.1f} fps reali su {1:g} · persi {2} · scartati {3} · cue {4}",
                         d["fps"], d["nominal"] or 0, d["lost"], d["dropped"], d["users"])
                 row(sp + tr("Fotogrammi"), fr, _color(max(0.0, 1.0 - ratio) * 4))
+                if d.get("gui_thread") is not None:
+                    row(sp + tr("Arrivo dei fotogrammi"),
+                        tr("nel thread dell'interfaccia: se l'interfaccia è impegnata la scheda perde fotogrammi "
+                           "(chiudi anteprime e pannelli che non servono)") if d["gui_thread"]
+                        else tr("in un thread di Qt Multimedia"))
                 if d["decode_ms"] > 0:
                     per = 1000.0 / d["nominal"] if d.get("nominal") else 33.3
                     dec = tr("{0:.1f} ms per fotogramma (thread dell'ingresso)", d["decode_ms"])

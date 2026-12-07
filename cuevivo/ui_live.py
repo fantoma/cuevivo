@@ -29,7 +29,7 @@ class LivePreview(QWidget):
         p.fillRect(self.rect(), Qt.black)
         ref = getattr(self.src, "latest", None)
         if ref is not None:
-            img = ref.qimage()
+            img = getattr(self.src, "thumb", None) or ref.qimage()      # miniatura: il fotogramma intero non serve
             if img is not None and not img.isNull():
                 s = img.size().scaled(self.size(), Qt.KeepAspectRatio)
                 x, y = (self.width() - s.width()) // 2, (self.height() - s.height()) // 2

@@ -22,7 +22,7 @@ from PySide6.QtWidgets import (
 from . import masks
 from .i18n import tr
 from .video_output import (
-    Layer, as_qimage, corner_transform, group_active, group_transform, groups_transform, layer_geometry, layer_groups, render,
+    FrameRef, Layer, as_qimage, corner_transform, group_active, group_transform, groups_transform, layer_geometry, layer_groups, render,
 )
 
 log = logging.getLogger(__name__)
@@ -574,8 +574,12 @@ class MaskPanel(QWidget):
     def layer(self):
         """Layer della cue per l'anteprima sullo schermo: dal vivo se in riproduzione, altrimenti il fermo."""
         live = self.comp.layers.get(self.cue.id)
-        limg = as_qimage(live.image) if live is not None and live.image is not None else None
-        if limg is not None and not limg.isNull():      # fotogramma del decoder (FrameRef) → QImage
+        limg = live.image if live is not None else None
+        if limg is not None and not isinstance(limg, FrameRef):
+            limg = as_qimage(limg)
+        elif limg is not None and limg.src is None:      # fotogramma di un video (FrameRef) → QImage
+            limg = as_qimage(limg)
+        if limg is not None and not limg.isNull():      # ingresso dal vivo: resta FrameRef (miniature)
             lay = Layer(self.cue.id, live.z, 10 ** 9, live.fit, live.cue)
             lay.image, lay.opacity = limg, live.opacity
             lay.groups_fn = self.comp.group_resolver
@@ -596,7 +600,16 @@ class MaskPanel(QWidget):
         if lay is None:
             return None
         src, _dst = layer_geometry(lay, lay.image, 100, 100, self.comp.out_size)
-        piece = lay.image.copy(src.toAlignedRect())
+        img = lay.image
+        if isinstance(img, FrameRef):                   # ingresso dal vivo: la miniatura, non il fotogramma intero
+            th = getattr(img.src, "thumb", None) if img.src is not None else None
+            if th is not None and not th.isNull() and img.width() > 0:
+                kx, ky = th.width() / img.width(), th.height() / img.height()
+                src = QRectF(src.x() * kx, src.y() * ky, src.width() * kx, src.height() * ky)
+                img = th
+            else:
+                img = as_qimage(img)
+        piece = img.copy(src.toAlignedRect())
         if piece.isNull():
             return None
         if max(piece.width(), piece.height()) > 1280:               # anteprima: basta più piccola
