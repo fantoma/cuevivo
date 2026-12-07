@@ -1494,8 +1494,7 @@ class LiveInstance(RoutedVoice, KeyframeMixin, Instance):
     def _frame(self, ref):
         if self.done or self.layer is None or self.paused:
             return
-        self.layer.image = ref
-        self.ctrl.comp.changed()                 # subito: un fotogramma che aspetta il giro dopo è latenza
+        self.layer.image = ref                  # l'uscita lo prende al suo passo (giro del controller, ~10 ms)
 
     def _inputs_changed(self):
         """Ingressi modificati (formato, scheda): si ricollega alla sorgente nuova; ritardo dell'audio."""

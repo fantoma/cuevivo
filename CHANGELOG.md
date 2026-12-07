@@ -6,7 +6,9 @@
   Linux, Windows and macOS, plus internal test bars; format choice, input audio into the mixer, crop, position,
   perspective, masks, groups and presets on the live picture, no timeline. Real frame rate, lost frames and
   internal latency always visible; **loop latency measurement** (flash and beep) that sets the **audio delay** for
-  lip sync automatically, plus a display delay.
+  lip sync automatically, plus a display delay. Frames are decoded outside the interface keeping only the latest
+  (the output never slows down: input frames are dropped instead); Video inputs section in Diagnostics; device of
+  each input selectable from the Devices menu.
 - **Profiles and plugins from the website** (Devices › Profiles and plugins from the website…, and **From the
   website…** in Projectors…, Video switchers… and the OSC profiles): list of the OSC profiles and of the projector
   and video switcher plugins published on fantoma.it, with completeness, rating, installed version and state;

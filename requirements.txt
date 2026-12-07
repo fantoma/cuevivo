@@ -4,4 +4,5 @@ scipy>=1.10           # effetti audio interni (filtri del rack: EQ, delay, river
 sounddevice>=0.4.6
 python-osc>=1.8
 mido>=1.3
+Pillow>=9.0           # ingressi video MJPEG: decodifica senza fermare il thread audio
 python-rtmidi>=1.5

@@ -1241,7 +1241,9 @@ advance**: file open and paused on the first frame to show. On GO it starts imme
 
 ## Live video inputs
 
-**Devices › Video inputs…** lists the live inputs of the show; **Video input** cues choose one of them.
+**Devices › Video inputs** has **Video inputs…** (the window below), one submenu per input of the show to switch
+its device on the fly (the format keeps the closest resolution) and **New input** with every connected device.
+**Video input** cues choose one of the inputs.
 
 - **Device**: any UVC capture card or webcam, through the system's own video capture (V4L2 on Linux, Media
   Foundation on Windows, AVFoundation on macOS — there the camera permission is asked the first time), recognised
@@ -1264,6 +1266,21 @@ advance**: file open and paused on the first frame to show. On GO it starts imme
   arrival of a frame to its drawing on the output, measured continuously on both the classic and the GPU output),
   also shown in the cue's **Input** tab.
 - Changes apply at once (preview, running cues); Cancel puts back the inputs as they were.
+- **The output keeps its pace**: frames arrive in Qt Multimedia's thread and only the latest one is kept; MJPEG
+  decoding (and the conversion to an image for the classic output and for previews) happens in a thread of the
+  input, again keeping only the latest. If the input is faster than the output or the decoding, input frames are
+  **dropped** (counted as “dropped”), never output frames or the interface. The harmless libjpeg warnings of many
+  cheap USB cards (“Corrupt JPEG data: N extraneous bytes before marker 0xd9”: padding after every frame) are
+  silenced.
+- **MJPEG and the audio**: Qt's JPEG decoder keeps Python's interpreter lock for the whole decoding (tens of ms
+  per 1080p frame), so the audio thread would wait and need a larger buffer. Cuevivo decodes MJPEG with
+  **Pillow**, which releases it: the audio buffer does not need to change when a camera is opened. Without Pillow
+  Qt is used and Diagnostics says so. The classic output draws every frame with the processor from Python, which
+  also makes the audio wait: with live inputs prefer the GPU output.
+- **Help › Diagnostics** has a **Video inputs** section: real fps (counted over 2 s as they arrive from the card)
+  against the nominal ones, lost frames (gaps longer than 1.8 times the typical interval: e.g. webcams halving
+  their frame rate in low light) and dropped ones, conversion/decoding time per frame and decoder, internal latency and the input audio buffer (queue, device latency,
+  lip-sync delay).
 
 **Video input cue**: Input tab (which input, “also play the input's audio”, fade in/out, duration — “until
 stopped” by default — and the live state), Audio, Effects, Video / Image and Mask tabs as for video cues. Pause

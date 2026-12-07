@@ -6795,6 +6795,85 @@ def t_live_video(w):
     assert len(dlg.items) == 2 and len(mgr.specs) == 2
     dlg.reject()
     assert len(mgr.specs) == 1 and dlg.held is None
+    # --- Aiuto › Diagnostica: ingressi video (fps, scartati, conversione, latenza, buffer audio)
+    w.ctrl.start_cue(c)
+    assert wait_until(lambda: c.id in w.ctrl.instances and w.ctrl.instances[c.id].src.stats.frames > 3, 3)
+    lv.note_shown(lv.live_refs(w.comp.output_layers()))
+    run(0.2)
+    dg = w.diagnostics_dialog()
+    txt = dg._summary(html=False)
+    assert tr("Ingressi video") in txt and tr("Buffer audio dell'ingresso") in txt, txt[-800:]
+    assert tr("Latenza interna (arrivo → a schermo)") in txt
+    dg.close()
+    w.ctrl.stop_all(0)
+    run(0.2)
+    # --- Periferiche › Ingressi video: scheda di ogni ingresso e nuovo ingresso dal menu
+    from PySide6.QtWidgets import QMenu
+    menu = QMenu()
+    w._fill_inputs_menu(menu)
+    titles = [a.text() for a in menu.actions()]
+    assert titles[0] == tr("Ingressi video…") and any(t.startswith(inp["name"]) for t in titles), titles
+    test_dev = lv.list_devices()[0]
+    nw = w.add_video_input(test_dev)
+    assert len(sh.settings["video_inputs"]) == 2 and nw["device"] == lv.TEST_ID
+    assert w.set_input_device(nw["id"], test_dev) and mgr.spec(nw["id"]) is not None
+    sh.settings["video_inputs"].pop()
+    # --- scheda vera simulata: i fotogrammi arrivano da un altro thread più veloci di quanto si convertono;
+    # si tiene l'ultimo, gli altri si scartano, l'interfaccia e il giro del controller non si fermano
+    import threading
+    import time as _time
+    big = QImage(640, 360, QImage.Format_RGB32)
+    big.fill(0xff3366aa)
+    fr = lv.frame_from_image(big)
+
+    class Slow(lv.CameraSource):
+        def convert(self, f):
+            _time.sleep(0.05)
+            return f.toImage()
+    old_cpu = lv.CPU_IMAGES
+    lv.CPU_IMAGES = True
+    slow = Slow({"fps": 60})
+    slow._start_worker()
+    seen = []
+    slow.frame.connect(seen.append)
+    stop = []
+
+    def feed():
+        while not stop:
+            slow.incoming(fr)
+            _time.sleep(1 / 60)
+    th = threading.Thread(target=feed, daemon=True)
+    clock0 = w.ctrl.clock
+    th.start()
+    run(1.2)
+    stop.append(1)
+    th.join(1)
+    slow.close()
+    lv.CPU_IMAGES = old_cpu
+    assert 8 <= len(seen) <= 30 and slow.stats.dropped > 20, (len(seen), slow.stats.dropped)
+    assert seen[-1]._img is not None and seen[-1].t is not None and slow.stats.decode_ms >= 45
+    assert w.ctrl.clock - clock0 > 1.0                      # il controller ha continuato a girare
+    # --- statistiche: fps contati su una finestra (non la media di 1/intervallo, falsata dai ritardi), persi
+    # contati sui buchi rispetto all'intervallo tipico
+    stt = lv.Stats()
+    tt = _time.monotonic() - 1.5
+    rng = np.random.default_rng(3)
+    for k in range(45):
+        if k == 30:
+            tt += 2 / 30.0                    # due fotogrammi mancanti
+        stt.arrive(tt)
+        tt += 1 / 30.0 + float(rng.normal(0, 0.004))
+    assert 26 <= stt.fps <= 32 and stt.lost == 2, (stt.fps, stt.lost)
+    # --- MJPEG con Pillow: decodifica senza tenere il GIL (il thread audio non aspetta)
+    if lv.HAVE_PIL:
+        from PySide6.QtCore import QBuffer, QByteArray
+        ba = QByteArray()
+        bf = QBuffer(ba)
+        bf.open(QBuffer.WriteOnly)
+        big.save(bf, "JPG", 90)
+        qi = lv.decode_jpeg(bytes(ba) + b"\0" * 300)      # con il riempimento delle schede USB in fondo
+        assert qi is not None and qi.width() == 640 and abs(qi.pixelColor(10, 10).blue() - 0xaa) < 8
+        assert lv.decode_jpeg(b"non jpeg") is None
     # --- misura della latenza in loop, simulata
     cal = lv.Calibrator(w.ctrl, inp["id"], reps=4)
     cal.SETTLE, cal.REST = 0.4, 0.3

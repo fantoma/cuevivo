@@ -18,11 +18,15 @@ import threading
 import time
 
 import numpy as np
-from PySide6.QtCore import QObject, QTimer, Signal
+from PySide6.QtCore import QObject, Qt, QTimer, Signal
 
 from .i18n import tr
 
 TEST_ID = "__test__"           # sorgente di prova interna
+# l'uscita disegna con il processore (motore classico): ogni fotogramma serve come QImage, convertito nel thread
+# dell'ingresso; con l'uscita su GPU solo i fotogrammi compressi (MJPEG) si decodificano lì (lo imposta make_output)
+CPU_IMAGES = False
+PREVIEW_EVERY = 0.1            # GPU: QImage per anteprime e pannelli al più ogni 100 ms (fuori dal thread della GUI)
 TEST_FORMATS = [(1280, 720, 30.0), (1920, 1080, 30.0), (640, 360, 25.0)]
 
 
@@ -98,6 +102,58 @@ def _pick_format(dev, spec):
     return min(fmts, key=score)
 
 
+try:
+    import PIL.Image as _PILImage          # decodifica MJPEG senza il GIL (vedi CameraSource.convert)
+    HAVE_PIL = True
+except Exception:  # noqa: BLE001
+    _PILImage = None
+    HAVE_PIL = False
+
+
+def jpeg_bytes(f):
+    """Dati JPEG di un fotogramma MJPEG (copia breve)."""
+    from PySide6.QtMultimedia import QVideoFrame
+    try:
+        mode = QVideoFrame.MapMode.ReadOnly
+    except AttributeError:
+        mode = QVideoFrame.ReadOnly
+    if not f.map(mode):
+        return None
+    try:
+        n = f.mappedBytes(0)
+        return bytes(f.bits(0))[:n] if n > 0 else None
+    finally:
+        f.unmap()
+
+
+def decode_jpeg(data):
+    """QImage (RGBX) da dati JPEG con Pillow: la decodifica lascia libero il GIL. None se non si riesce."""
+    if not data or not HAVE_PIL:
+        return None
+    import io
+    from PySide6.QtGui import QImage
+    try:
+        im = _PILImage.open(io.BytesIO(data))
+        im.load()
+        if im.mode != "RGB":
+            im = im.convert("RGB")
+        w, h = im.size
+        raw = im.tobytes("raw", "RGBX")
+        return QImage(raw, w, h, w * 4, QImage.Format_RGBX8888).copy()
+    except Exception:  # noqa: BLE001 - fotogramma rovinato: si prova con Qt
+        return None
+
+
+def best_format(dev, spec):
+    """Formato della scheda (dall'elenco di list_devices) più vicino a quello dell'ingresso."""
+    fmts = dev.get("formats") or [{"w": 1280, "h": 720, "fps": 30.0, "pixel": ""}]
+    w, h = int(spec.get("width") or 0), int(spec.get("height") or 0)
+    fps = float(spec.get("fps") or 0)
+    pix = spec.get("pixel") or ""
+    return min(fmts, key=lambda f: (abs(f["w"] * f["h"] - w * h), abs(float(f["fps"]) - fps),
+                                    0 if f.get("pixel") == pix else 1))
+
+
 def frame_from_image(img):
     """QVideoFrame da un QImage (sorgente di prova)."""
     from PySide6.QtGui import QImage
@@ -120,29 +176,46 @@ def frame_from_image(img):
 
 # ------------------------------------------------------------------ statistiche
 class Stats:
-    """Fotogrammi al secondo reali, fotogrammi persi, latenza interna (arrivo → a schermo)."""
+    """Fotogrammi al secondo reali (contati su una finestra di 2 s, all'arrivo dalla scheda), fotogrammi persi
+    (buchi più lunghi di 1,8 volte l'intervallo tipico), scartati (arrivati ma superati da uno più nuovo prima di
+    essere mostrati), tempo di conversione, latenza interna (arrivo → a schermo)."""
+
+    WINDOW = 2.0
 
     def __init__(self):
         self.frames = 0
         self.lost = 0
-        self.fps = 0.0
+        self.dropped = 0              # scartati perché l'uscita o la decodifica non stavano al passo
+        self.decode_ms = 0.0          # conversione / decodifica di un fotogramma (media, nel thread dell'ingresso)
         self.nominal = 0.0
-        self._last = None
+        self._times = collections.deque()
         self._shown = None
         self.disp = collections.deque(maxlen=240)
         self.lock = threading.Lock()
 
     def arrive(self, t):
-        if self._last is not None:
-            dt = t - self._last
-            if dt > 0:
-                inst = 1.0 / dt
-                self.fps = inst if self.fps <= 0 else self.fps * 0.9 + inst * 0.1
-                ref = self.nominal or self.fps
-                if ref > 0 and dt > 1.8 / ref:
-                    self.lost += max(0, int(round(dt * ref)) - 1)
-        self._last = t
-        self.frames += 1
+        with self.lock:
+            q = self._times
+            if len(q) >= 8:
+                iv = sorted(b - a for a, b in zip(list(q)[-9:], list(q)[-8:]))
+                typical = iv[len(iv) // 2]
+                gap = t - q[-1]
+                if typical > 0 and gap > 1.8 * typical:
+                    self.lost += max(0, int(round(gap / typical)) - 1)
+            q.append(t)
+            while q and t - q[0] > self.WINDOW:
+                q.popleft()
+            self.frames += 1
+
+    @property
+    def fps(self):
+        with self.lock:
+            q = self._times
+            if len(q) < 2 or q[-1] - q[0] <= 0:
+                return 0.0
+            if time.monotonic() - q[-1] > 1.0:      # non arriva più niente
+                return 0.0
+            return (len(q) - 1) / (q[-1] - q[0])
 
     def shown(self, ref, now=None):
         """Un'uscita ha mostrato il fotogramma (una volta per fotogramma)."""
@@ -187,12 +260,17 @@ class Source(QObject):
         self.stats.nominal = float(spec.get("fps") or 0)
         self.hooks = []                # funzione(FrameRef): misure (calibrazione)
 
-    def _deliver(self, f, t=None):
+    counts_arrivals = False            # True: le statistiche contano gli arrivi già dove arrivano (altro thread)
+
+    def _deliver(self, f, t=None, img=None):
         from .video_output import FrameRef
         ref = FrameRef(f)
         ref.t = t if t is not None else time.monotonic()
         ref.src = self
-        self.stats.arrive(ref.t)
+        if img is not None:
+            ref._img = img                 # già convertito (thread dell'ingresso o sorgente di prova)
+        if not self.counts_arrivals:
+            self.stats.arrive(ref.t)
         self.latest = ref
         for fn in list(self.hooks):
             try:
@@ -211,15 +289,42 @@ class Source(QObject):
         return not self.error
 
 
+def quiet_jpeg():
+    """Molte schede USB economiche mettono dei byte di riempimento in fondo a ogni fotogramma MJPEG: libjpeg li
+    segnala («Corrupt JPEG data: N extraneous bytes before marker 0xd9») a ogni fotogramma, ma l'immagine è
+    intera. Quegli avvisi si tacciono (le variabili QT_LOGGING_RULES dell'utente valgono comunque)."""
+    from PySide6.QtCore import QLoggingCategory
+    QLoggingCategory.setFilterRules("qt.gui.imageio.jpeg.warning=false")
+
+
 class CameraSource(Source):
-    """Scheda di acquisizione o webcam tramite Qt Multimedia (QCamera → QVideoSink)."""
+    """Scheda di acquisizione o webcam tramite Qt Multimedia (QCamera → QVideoSink).
+
+    I fotogrammi arrivano nel thread di Qt Multimedia e non passano dalla coda degli eventi uno per uno: si tiene
+    solo l'ultimo («casella»), la GUI lo prende quando può e quelli rimasti indietro si scartano. La decodifica dei
+    fotogrammi compressi (MJPEG) e la conversione in QImage (uscita classica, anteprime) si fanno in un thread a
+    parte, anche lì tenendo solo l'ultimo: se l'ingresso corre più dell'uscita si perdono fotogrammi
+    dell'ingresso, mai la fluidità dell'uscita né l'interfaccia."""
+    _wake = Signal()
+    counts_arrivals = True
 
     def __init__(self, spec):
         super().__init__(spec)
         self.camera = self.session = self.sink = None
+        self.last_img = None           # ultimo QImage convertito (anteprime con l'uscita su GPU)
+        self._last_img_t = 0.0
+        self._lock = threading.Lock()
+        self._cond = threading.Condition(self._lock)
+        self._pending = None           # (fotogramma, istante, QImage o None) per la GUI
+        self._posted = False
+        self._job = None               # (fotogramma, istante, da consegnare) per il thread di conversione
+        self._worker = None
+        self._stop = False
+        self._wake.connect(self._drain, Qt.QueuedConnection)
 
     def open(self):
         from PySide6.QtMultimedia import QCamera, QMediaCaptureSession, QVideoSink
+        quiet_jpeg()
         self.close()
         dev = _find_device(self.spec)
         if dev is None:
@@ -234,15 +339,105 @@ class CameraSource(Source):
         sink = QVideoSink()
         ses.setCamera(cam)
         ses.setVideoSink(sink)
-        sink.videoFrameChanged.connect(self._on_frame)
+        sink.videoFrameChanged.connect(self.incoming, Qt.DirectConnection)
         cam.errorOccurred.connect(self._on_error)
         self.camera, self.session, self.sink = cam, ses, sink
         self.error = ""
+        self._start_worker()
         cam.start()
 
-    def _on_frame(self, f):
-        if f.isValid():
-            self._deliver(f)
+    # ---- thread di Qt Multimedia (o delle prove)
+    def incoming(self, f, t=None):
+        if not f.isValid():
+            return
+        t = t if t is not None else time.monotonic()
+        self.stats.arrive(t)
+        from PySide6.QtMultimedia import QVideoFrameFormat
+        compressed = f.pixelFormat() == QVideoFrameFormat.Format_Jpeg
+        if compressed or CPU_IMAGES:
+            self._submit(f, t, True)
+            return
+        if t - self._last_img_t >= PREVIEW_EVERY and self._job is None:
+            self._last_img_t = t
+            self._submit(f, t, False)          # solo per le anteprime: la GPU usa il fotogramma così com'è
+        self.post(f, t, None)
+
+    def _submit(self, f, t, deliver):
+        with self._cond:
+            if self._job is not None and self._job[2]:
+                self.stats.dropped += 1        # il thread di conversione non sta al passo: vale l'ultimo
+            self._job = (f, t, deliver)
+            self._cond.notify()
+
+    def post(self, f, t, img):
+        """Fotogramma pronto per la GUI: resta solo l'ultimo."""
+        with self._lock:
+            if self._pending is not None:
+                self.stats.dropped += 1
+            self._pending = (f, t, img)
+            wake = not self._posted
+            self._posted = True
+        if wake:
+            try:
+                self._wake.emit()
+            except RuntimeError:
+                pass
+
+    # ---- thread di conversione
+    def _start_worker(self):
+        if self._worker is not None and self._worker.is_alive():
+            return
+        self._stop = False
+        self._worker = threading.Thread(target=self._work, name="live-video-decode", daemon=True)
+        self._worker.start()
+
+    def _work(self):
+        while True:
+            with self._cond:
+                while self._job is None and not self._stop:
+                    self._cond.wait(0.5)
+                if self._stop:
+                    return
+                f, t, deliver = self._job
+                self._job = None
+            t0 = time.perf_counter()
+            try:
+                img = self.convert(f)
+            except Exception:  # noqa: BLE001 - un fotogramma rovinato non ferma l'ingresso
+                img = None
+            dt = (time.perf_counter() - t0) * 1000.0
+            self.stats.decode_ms = dt if self.stats.decode_ms <= 0 else self.stats.decode_ms * 0.9 + dt * 0.1
+            if img is None or img.isNull():
+                continue
+            self.last_img = img
+            if deliver:
+                out = f
+                from PySide6.QtMultimedia import QVideoFrameFormat
+                if f.pixelFormat() == QVideoFrameFormat.Format_Jpeg:
+                    out = frame_from_image(img)          # la GPU riceve il fotogramma già decodificato
+                self.post(out, t, img)
+
+    def convert(self, f):
+        """QImage del fotogramma. MJPEG con Pillow, che decodifica senza tenere il GIL di Python: con la
+        decodifica di Qt (QVideoFrame.toImage) il thread audio resta fermo per tutta la decodifica (decine di ms
+        a 1080p) e servirebbe un buffer audio più grande."""
+        from PySide6.QtMultimedia import QVideoFrameFormat
+        if f.pixelFormat() == QVideoFrameFormat.Format_Jpeg and HAVE_PIL:
+            img = decode_jpeg(jpeg_bytes(f))
+            if img is not None:
+                self.decoder = "Pillow"
+                return img
+        self.decoder = "Qt"
+        return f.toImage()
+
+    # ---- GUI
+    def _drain(self):
+        with self._lock:
+            p, self._pending = self._pending, None
+            self._posted = False
+        if p is not None:
+            f, t, img = p
+            self._deliver(f, t, img)
 
     def _on_error(self, _err, text):
         self.error = text or tr("errore della scheda")
@@ -253,9 +448,14 @@ class CameraSource(Source):
     def close(self):
         cam, ses, sink = self.camera, self.session, self.sink
         self.camera = self.session = self.sink = None
+        with self._cond:
+            self._stop = True
+            self._job = None
+            self._pending = None
+            self._cond.notify()
         if cam is not None:
             try:
-                sink.videoFrameChanged.disconnect(self._on_frame)
+                sink.videoFrameChanged.disconnect(self.incoming)
             except (RuntimeError, TypeError):
                 pass
             cam.stop()
@@ -324,7 +524,9 @@ class TestSource(Source):
     def _tick(self):
         now = time.monotonic()
         self.n += 1
-        self._deliver(frame_from_image(self._image(now)), now)
+        img = self._image(now)
+        self.last_img = img
+        self._deliver(frame_from_image(img), now, img)
 
 
 # ------------------------------------------------------------------ ingressi dello show
@@ -514,6 +716,10 @@ def status_text(mgr, iid):
     else:
         st = src.stats
         parts.append(tr("{0:.1f} fps reali · {1} fotogrammi persi", st.fps, st.lost))
+        if st.dropped:
+            parts.append(tr("{0} scartati (l'uscita va al suo passo)", st.dropped))
+        if st.decode_ms > 0:
+            parts.append(tr("conversione {0:.1f} ms (fuori dalla GUI)", st.decode_ms))
         d = st.display_ms()
         if d is not None:
             parts.append(tr("latenza interna (arrivo → a schermo) {0:.0f} ms", d))
@@ -532,12 +738,42 @@ def status_text(mgr, iid):
     return " · ".join(parts)
 
 
+def diagnostics(mgr):
+    """Righe per Aiuto › Diagnostica: un elemento per ingresso aperto (o configurato)."""
+    out = []
+    if mgr is None:
+        return out
+    for iid, spec in mgr.specs.items():
+        src = mgr.source(iid)
+        d = {"name": spec.get("name") or iid, "device": spec.get("device_name") or spec.get("device"),
+             "format": format_label({"w": spec.get("width", 0), "h": spec.get("height", 0),
+                                     "fps": spec.get("fps", 0), "pixel": spec.get("pixel")}),
+             "open": src is not None, "error": getattr(src, "error", "") or ""}
+        if src is not None:
+            st = src.stats
+            d.update(fps=st.fps, nominal=st.nominal, lost=st.lost, dropped=st.dropped, decode_ms=st.decode_ms,
+                     display_ms=st.display_ms(), users=mgr.sources.get(iid, [None, 0])[1],
+                     decoder=getattr(src, "decoder", ""))
+        ent = mgr.audio.get(iid)
+        if ent is not None:
+            live = ent[0]
+            lags = [t.lag * 1000.0 for t in list(live.taps)]
+            d.update(audio_queue_ms=max(lags) if lags else None, audio_error=live.error or "",
+                     audio_in_ms=live.in_latency * 1000.0)
+        d["audio_delay_ms"] = mgr.audio_delay(iid) * 1000.0
+        out.append(d)
+    return out
+
+
 # ------------------------------------------------------------------ calibrazione in loop
 def luma(ref):
     """Luminosità media (0…255) di un fotogramma, su una versione piccolissima."""
     from PySide6.QtCore import Qt
     from PySide6.QtGui import QImage
-    img = ref.qimage() if hasattr(ref, "qimage") else ref
+    if hasattr(ref, "frame"):              # il fotogramma esatto (non l'ultima anteprima)
+        img = ref._img if ref._img is not None else ref.frame.toImage()
+    else:
+        img = ref
     if img is None or img.isNull():
         return None
     small = img.scaled(16, 9, Qt.IgnoreAspectRatio, Qt.FastTransformation).convertToFormat(QImage.Format_Grayscale8)

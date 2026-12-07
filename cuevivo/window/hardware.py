@@ -115,6 +115,69 @@ class HardwareMixin:
         if not ok:
             print(text)
 
+    def _fill_inputs_menu(self, menu):
+        """Periferiche › Ingressi video: la finestra, la scheda di ogni ingresso dello show (si cambia da qui) e
+        un ingresso nuovo per ogni scheda collegata."""
+        from PySide6.QtGui import QAction, QActionGroup
+        from .. import live_video as lv
+        menu.clear()
+        a = menu.addAction(tr("Ingressi video…"))
+        a.triggered.connect(lambda _c=False: self.video_inputs_dialog())
+        specs = self.show_data.settings.get("video_inputs") or []
+        devs = lv.list_devices()                 # schede collegate adesso (il menu si riempie a ogni apertura)
+        if specs:
+            menu.addSeparator()
+        for s in specs:
+            sub = menu.addMenu(f"{s.get('name') or s.get('id')} — {s.get('device_name') or s.get('device')}")
+            grp = QActionGroup(sub)
+            found = False
+            for d in devs:
+                act = QAction(d["name"], sub, checkable=True)
+                on = d["id"] == s.get("device") or (not found and d["name"] == s.get("device_name"))
+                act.setChecked(on)
+                found = found or on
+                act.triggered.connect(lambda _c=False, iid=s.get("id"), d=d: self.set_input_device(iid, d))
+                grp.addAction(act)
+                sub.addAction(act)
+            if not found:
+                act = QAction(tr("{0} (non collegata)", s.get("device_name") or s.get("device")), sub,
+                              checkable=True)
+                act.setChecked(True)
+                act.setEnabled(False)
+                sub.addAction(act)
+        menu.addSeparator()
+        new = menu.addMenu(tr("Nuovo ingresso"))
+        for d in devs:
+            act = new.addAction(d["name"])
+            act.triggered.connect(lambda _c=False, d=d: self.add_video_input(d))
+        return menu
+
+    def set_input_device(self, iid, dev):
+        """Cambia la scheda di un ingresso (dal menu): formato con la stessa risoluzione se c'è."""
+        from ..live_video import best_format
+        for s in self.show_data.settings.get("video_inputs") or []:
+            if s.get("id") == iid:
+                f = best_format(dev, s)
+                s.update(device=dev["id"], device_name=dev["name"], width=f["w"], height=f["h"], fps=f["fps"],
+                         pixel=f.get("pixel", ""))
+                self.show_data.dirty = True
+                self.ctrl.sync_live_inputs()
+                self.status(tr("Ingresso «{0}»: {1}", s.get("name"), dev["name"]))
+                if self.inspector.cue is not None and self.inspector.cue.type == "live":
+                    self.inspector.rebuild()
+                return True
+        return False
+
+    def add_video_input(self, dev):
+        from ..live_video import default_input
+        lst = self.show_data.settings.setdefault("video_inputs", [])
+        spec = default_input(len(lst) + 1, dev)
+        lst.append(spec)
+        self.show_data.dirty = True
+        self.ctrl.sync_live_inputs()
+        self.status(tr("Nuovo ingresso video «{0}»: {1}", spec["name"], dev["name"]))
+        return spec
+
     def video_inputs_dialog(self):
         """Periferiche › Ingressi video…: schede di acquisizione e webcam dello show, lip sync, misura latenza."""
         from ..ui_live import VideoInputsDialog

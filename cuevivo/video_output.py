@@ -52,7 +52,10 @@ class FrameRef:
 
     def qimage(self):
         if self._img is None:
-            self._img = self.frame.toImage()
+            # ingresso dal vivo con l'uscita su GPU: per anteprime e pannelli basta l'ultima immagine convertita
+            # nel thread dell'ingresso (al più 100 ms prima), invece di convertire qui nella GUI
+            alt = getattr(self.src, "last_img", None) if self.src is not None else None
+            self._img = alt if alt is not None else self.frame.toImage()
         return self._img
 
 
@@ -796,6 +799,13 @@ def make_output(comp, engine="auto"):
     elif engine is False:
         engine = "raster"
     eng = resolve_engine(engine)
+    out = _make_output(comp, eng)
+    from . import live_video
+    live_video.CPU_IMAGES = out.engine_name != "quick"     # ingressi dal vivo: QImage pronti per il processore
+    return out
+
+
+def _make_output(comp, eng):
     if eng == "quick":
         try:
             from .video_quick import QuickOutput

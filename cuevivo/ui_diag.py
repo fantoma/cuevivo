@@ -310,6 +310,39 @@ class DiagnosticsDialog(QDialog):
             row(tr("Disegno"), tr("{0:.0f} fotogrammi/s · medio {1:.1f} ms · massimo {2:.1f} ms", st.get("fps", 0.0),
                                   st.get("avg", 0.0) * 1000, ms_max), _color(ms_max / 40.0))
         row(tr("Livelli visibili"), str(len(mw.comp.layers)))
+        mgr = getattr(mw.ctrl, "__dict__", {}).get("_live_inputs")
+        if mgr is not None and mgr.specs:
+            from .live_video import diagnostics as live_diag
+            head(tr("Ingressi video"))
+            sp = "&nbsp;&nbsp;&nbsp;&nbsp;" if html else "    "
+            for d in live_diag(mgr):
+                lines.append(("&nbsp;&nbsp;• " if html else "  - ") + f"{d['name']} — {d['device']} · {d['format']}")
+                if d["error"]:
+                    row(sp + tr("Stato"), d["error"], "#e05050")
+                if not d["open"]:
+                    row(sp + tr("Stato"), tr("chiuso (nessuna cue lo usa)"))
+                    continue
+                ratio = (d["fps"] / d["nominal"]) if d.get("nominal") else 1.0
+                fr = tr("{0:.1f} fps reali su {1:g} · persi {2} · scartati {3} · cue {4}",
+                        d["fps"], d["nominal"] or 0, d["lost"], d["dropped"], d["users"])
+                row(sp + tr("Fotogrammi"), fr, _color(max(0.0, 1.0 - ratio) * 4))
+                if d["decode_ms"] > 0:
+                    per = 1000.0 / d["nominal"] if d.get("nominal") else 33.3
+                    dec = tr("{0:.1f} ms per fotogramma (thread dell'ingresso)", d["decode_ms"])
+                    if d.get("decoder") == "Pillow":
+                        dec += " · " + tr("MJPEG con Pillow (l'audio non aspetta)")
+                    elif d.get("decoder") == "Qt" and "MJPEG" in d["format"]:
+                        dec += " · " + tr("MJPEG con Qt: l'audio aspetta la decodifica (installa Pillow)")
+                    row(sp + tr("Conversione / decodifica"), dec, _color(d["decode_ms"] / per))
+                if d.get("display_ms") is not None:
+                    row(sp + tr("Latenza interna (arrivo → a schermo)"), f"{d['display_ms']:.0f} ms",
+                        _color(d["display_ms"] / 100.0))
+                if d.get("audio_queue_ms") is not None:
+                    row(sp + tr("Buffer audio dell'ingresso"),
+                        tr("coda {0:.0f} ms · latenza della scheda {1:.0f} ms · ritardo lip sync {2:.0f} ms",
+                           d["audio_queue_ms"], d["audio_in_ms"], d["audio_delay_ms"]))
+                if d.get("audio_error"):
+                    row(sp + tr("Audio"), d["audio_error"], "#e05050")
         dk = getattr(mw.ctrl, "video_decks", None)
         if dk is not None:
             row(tr("Video precaricati"), str(len(getattr(dk, "decks", {}) or {})))
