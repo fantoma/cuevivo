@@ -674,6 +674,7 @@ class MediaTabsMixin:
         self.timeline.restart_fn = lambda ft, c=cue: self._restart_from(c, ft)
         self.timeline.scrub_begin_fn = lambda c=cue: self._scrub_begin(c)
         self.timeline.scrub_end_fn = lambda ft, was, c=cue: self._scrub_end(c, ft, was)
+        self.timeline.live_fn = lambda c=cue: self._live_curves(c)
         v.addWidget(self.timeline)
         v.addWidget(self._timeline_scrollbar(self.timeline))
         if cue.type == "video":
@@ -1855,6 +1856,45 @@ class MediaTabsMixin:
             if self.timeline is not None:
                 self._load_media()
             self._update_px_labels()
+
+    def _live_curves(self, cue):
+        """Valori in uso mentre la cue suona con un preset richiamato (Cambia preset, marker Recall Preset), per la
+        timeline: curve del preset, volume (anche durante la transizione) e opacità. None se valgono quelli della
+        cue."""
+        from .. import keyframes as kfm
+        from ..engine import AudioMorph
+        inst = self.ctrl.instances.get(cue.id)
+        if inst is None or inst.done:
+            return None
+        out = {}
+        names = []
+        ov = getattr(inst, "_curve_ov", None) or {}
+        if "volume" in ov:
+            out["curve"] = ov["volume"] or []
+        if "opacity" in ov:
+            out["op_curve"] = ov["opacity"] or []
+        am = getattr(inst, "_aud_override", None)
+        if isinstance(am, AudioMorph):
+            v = getattr(inst, "voice", None)
+            try:
+                out["level_db"] = float(am(v.n_out() if v is not None else 2)[0])
+            except Exception:  # noqa: BLE001
+                pass
+            names.append(am.name)
+        if getattr(inst, "kf_vis_off", False) and getattr(inst, "env_op", None) is not None:
+            try:
+                out["opacity"] = max(0.0, min(1.0, float(inst.env_op.get(self.ctrl.clock))))
+            except Exception:  # noqa: BLE001
+                pass
+            vn = getattr(inst, "_live_vis_name", "")
+            if vn and vn not in names:
+                names.append(vn)
+        if not out:
+            return None
+        if names:
+            out["label"] = tr("▶ in uso: preset {0} (sola visualizzazione)",
+                              ", ".join(f"«{kfm.label(n)}»" for n in names))
+        return out
 
     def _timeline_changed(self):
         self.refresh_fields()

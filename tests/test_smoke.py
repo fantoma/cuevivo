@@ -7540,7 +7540,7 @@ def t_preset_live_inspector(w):
     eq2 = copy.deepcopy(eq)
     eq2["on"] = False
     c.preset_dict("audio")["Piano"] = dict(base, fx=[eq2, dsp.new_fx("comp")], level_db=-12.0,
-                                           matrix=[[-6.0, None], [None, -6.0]])
+                                           matrix=[[-6.0, None], [None, -6.0]], curve=[[0.0, -6.0], [10.0, -6.0]])
     pc = Cue("preset", number="2", name="Cambia", target="1", preset_audio="Piano", fade_duration=0.0)
     sh.cues[:] = [c, pc]
     w._set_show(sh)
@@ -7567,8 +7567,26 @@ def t_preset_live_inspector(w):
         assert wait_until(lambda: any(live_txt in l.text() for l in ins.findChildren(QLabel)), 3)
         sl = ins.findChild(QSlider, "matrix_fader")
         assert sl is not None and sl.value() == -60 and not sl.isEnabled()  # incrocio più alto del preset
+        # scheda Tempi e loop: la timeline disegna volume e curva del preset in uso (sola visualizzazione)
+        ins.tabs.setCurrentIndex(ins._tab_keys.index("Tempi e loop"))
+        run(0.4)
+        tl = ins.timeline
+        lv = tl._live()
+        assert lv is not None and abs(lv["level_db"] + 12.0) < 0.01 and lv["curve"] == [[0.0, -6.0], [10.0, -6.0]]
+        assert "Piano" in lv["label"]
+        tl.repaint()
+        assert tl.cue is c and c.curve == [] and c.level_db == 0.0           # la cue vera non cambia
+        from PySide6.QtCore import QPointF
+        y = tl.pt2y(-6.0)
+        assert tl._hit(QPointF(tl.t2x(5.0), y)) is None                     # curve non modificabili ora
+        n_pts = len(c.curve)
+        tl._add_point(QPointF(tl.t2x(5.0), y))
+        assert len(c.curve) == n_pts
+        ins.tabs.setCurrentIndex(ins._tab_keys.index("Audio"))
+        run(0.3)
         w.ctrl.stop_all(0)
         assert wait_until(lambda: c.id not in w.ctrl.instances, 3)
+        assert tl._live() is None
         assert wait_until(lambda: not any(live_txt in l.text() for l in ins.findChildren(QLabel)), 3)
         assert wait_until(lambda: sl.isEnabled() and sl.value() == 0, 3), sl.value()
         ins.tabs.setCurrentIndex(ins._tab_keys.index("Effetti"))

@@ -338,6 +338,7 @@ def start_preset(inst, target, vis_name, aud_name, dur, shape):
     if vis_name and view is not None:
         pv = target.preset_dict("visual").get(vis_name) or {}
         inst.kf_vis_off = True
+        inst._live_vis_name = vis_name
         env = getattr(inst, "env_op", None)
         if env is not None and inst.kf_op_ratio != 1.0:      # l'opacità riparte dal valore attuale
             env.set(min(1.0, env.get(inst.ctrl.clock) * inst.kf_op_ratio))

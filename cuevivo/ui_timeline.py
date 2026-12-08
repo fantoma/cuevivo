@@ -47,6 +47,10 @@ class TimelineEditor(QWidget):
         self.scrub_begin_fn = None
         self.scrub_end_fn = None
         self.thumbs = None            # (QImage striscia, n) miniature del video
+        # valori in uso mentre la cue suona con un preset richiamato: funzione() -> {"curve", "level_db",
+        # "op_curve", "opacity", "label"} (solo le voci cambiate) oppure None; si disegnano al posto di quelli
+        # della cue, in sola visualizzazione
+        self.live_fn = None
         self.point_mode = "volume"    # doppio clic / Ctrl+clic: punto di «volume» o di «opacity» (video)
         self.snap = True              # trascinando un punto si aggancia a quelli delle altre curve e ai marker
         self._snap_x = None
@@ -233,7 +237,39 @@ class TimelineEditor(QWidget):
             self.v0, self.v1 = v0, v0 + span
             self.update()
 
+    def _live(self):
+        if self.live_fn is None or self.cue is None:
+            return None
+        try:
+            return self.live_fn() or None
+        except Exception:  # noqa: BLE001 - solo visualizzazione
+            return None
+
     def paintEvent(self, e):
+        live = self._live() if not isinstance(self.cue, _LiveView) else None
+        if live is None:
+            return self._paint(e)
+        real = self.cue
+        self.cue = _LiveView(real, live)               # curve e livelli in uso: si disegnano quelli
+        try:
+            self._paint(e)
+        finally:
+            self.cue = real
+        if live.get("label"):
+            p = QPainter(self)
+            p.setPen(QColor("#50c8ff"))
+            f = p.font()
+            f.setPointSizeF(max(7.0, f.pointSizeF() - 1))
+            p.setFont(f)
+            r = self._plot()
+            fm = p.fontMetrics()
+            tw = fm.horizontalAdvance(live["label"]) + 10
+            box = QRectF(r.right() - 6 - tw, r.top() + HANDLE_H + 2, tw, fm.height() + 2)
+            p.fillRect(box, QColor(0, 0, 0, 170))                      # leggibile anche sulle miniature
+            p.drawText(box, Qt.AlignCenter, live["label"])
+            p.end()
+
+    def _paint(self, e):
         view = (round(self.v0, 4), round(self.v1, 4), round(float(self.duration or 0), 4))
         if view != getattr(self, "_last_view", None):
             self._last_view = view
@@ -815,6 +851,14 @@ class TimelineEditor(QWidget):
     def _hit(self, pos):
         if self.cue is None:
             return None
+        hit = self._hit_any(pos)
+        if hit and hit[0] in self._LIVE_LOCKED and self._live():
+            return None                     # curve del preset in uso: sola visualizzazione
+        return hit
+
+    _LIVE_LOCKED = ("point", "opoint", "seg", "oseg", "level", "opacity")
+
+    def _hit_any(self, pos):
         if self._video_mode():
             for i, (t, v) in enumerate(self._op_points()):
                 if abs(self.t2x(t) - pos.x()) < 7 and abs(self.op2y(v) - pos.y()) < 7:
@@ -919,6 +963,11 @@ class TimelineEditor(QWidget):
             self._add_point(e.position(), mode)
 
     def _add_point(self, pos, mode=None):
+        if self._live():
+            from PySide6.QtWidgets import QToolTip
+            QToolTip.showText(self.mapToGlobal(pos.toPoint()), tr("Mentre la cue suona con un preset richiamato le "
+                                                                 "curve sono in sola visualizzazione"), self)
+            return
         if (mode or self.point_mode) == "opacity" and self._video_mode():
             ops = self._op_points()
             ops.append([round(self.x2t(pos.x()), 3), round(self.y2op(pos.y()), 3)])
@@ -1248,3 +1297,20 @@ class TimelineEditor(QWidget):
         m.addSeparator()
         act(tr("Mostra tutto"), self.zoom_all)
         m.exec(e.globalPosition().toPoint())
+
+
+class _LiveView:
+    """La cue vista con i valori in uso (curve e livelli di un preset richiamato): solo per disegnare."""
+
+    def __init__(self, cue, live):
+        object.__setattr__(self, "_cue", cue)
+        object.__setattr__(self, "_live", {k: v for k, v in live.items() if k != "label" and v is not None})
+
+    def __getattr__(self, k):
+        lv = object.__getattribute__(self, "_live")
+        if k in lv:
+            return lv[k]
+        return getattr(object.__getattribute__(self, "_cue"), k)
+
+    def __setattr__(self, k, v):
+        object.__getattribute__(self, "_live")[k] = v       # mai sulla cue vera

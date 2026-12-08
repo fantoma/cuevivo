@@ -28,7 +28,8 @@
 - **Change preset fades the effects**: the parameters of the cue's effects fade over the transition time
   instead of jumping (on/off and added or removed effects still change at once).
 - **Inspector follows recalled presets**: while a Change preset / Recall Preset is active on a playing cue, the
-  Effects rack, the volume, the matrix and its fader show the values in use (display only).
+  Effects rack, the volume, the matrix and its fader show the values in use (display only), and the Times and
+  loop graph draws the volume and opacity curves in use.
 - **Presets and curves**: the opacity curve of a video is saved in the presets; recalling a preset on a
   playing cue (Recall Preset marker, Change preset cue) applies its volume and opacity curves at once.
 - **Full screen cue › “Open and bring to front”**: opens the output like “Open” and puts it in front of the
