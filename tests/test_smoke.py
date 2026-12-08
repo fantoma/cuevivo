@@ -2194,10 +2194,11 @@ def t_levels_zero(w):
 
 
 def t_fsclose(w):
-    """Cue «Schermo intero»: Apri (finestra di uscita a schermo intero) e Chiudi (la nasconde, o con «lascia
+    """Cue «Schermo intero»: Apri (finestra di uscita a schermo intero), Apri e porta in primo piano e Chiudi (la nasconde, o con «lascia
     aperta» esce dallo schermo intero; non apre mai l'uscita); le vecchie cue «Chiudi schermo intero» diventano
     Schermo intero › Chiudi."""
     from PySide6.QtWidgets import QApplication, QComboBox
+    from cuevivo.i18n import tr
     old = Cue.from_dict({"type": "fsclose", "number": "9", "fs_hide": True})
     assert old.type == "fullscreen" and old.fs_action == "close" and old.fs_hide
     assert Cue("fullscreen").fs_action == "open"
@@ -2216,6 +2217,22 @@ def t_fsclose(w):
     cb = [x for x in w.inspector.findChildren(QComboBox) if x.isVisible() and x.findData("close") >= 0][-1]
     cb.setCurrentIndex(cb.findData("close"))
     assert c3.fs_action == "close"
+    cb.setCurrentIndex(cb.findData("front"))
+    assert c3.fs_action == "front" and cb.currentText() == tr("Apri e porta in primo piano")
+    # «Apri e porta in primo piano»: come Apri, più la finestra davanti agli altri programmi (senza la tastiera)
+    from cuevivo import video_output as vout
+    fronts = []
+    orig_front = vout.bring_to_front
+    vout.bring_to_front = lambda win: fronts.append(win) or orig_front(win)
+    try:
+        w.ctrl.start_cue(c3)
+        run(0.5)
+    finally:
+        vout.bring_to_front = orig_front
+    assert w.output is not None and w.output.isVisible() and len(fronts) == 2 and fronts[0] is w.output
+    assert w.output.isFullScreen() == (len(QApplication.screens()) > 1)
+    assert orig_front(w.output) in ("qt", "win32", "cocoa")
+    w.output.hide()
     cb.setCurrentIndex(cb.findData("open"))
     assert c3.fs_action == "open"
     w.ctrl.start_cue(c3)                         # Apri: la finestra di uscita compare (a schermo intero se c'è un 2° schermo)

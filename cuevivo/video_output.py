@@ -563,6 +563,41 @@ def render(p, comp, W, H, ox=0.0, oy=0.0, sx=1.0, sy=1.0, handles=False, active_
             p.drawEllipse(pt, 7, 7)
 
 
+def bring_to_front(win):
+    """Porta la finestra di uscita davanti anche alle finestre degli altri programmi (presentazioni, browser…)
+    senza prenderle la tastiera: la regia resta pronta per il GO. Restituisce il modo usato."""
+    import sys
+    try:
+        win.raise_()
+    except RuntimeError:
+        return None
+    try:
+        if sys.platform.startswith("win"):
+            import ctypes
+            hwnd = int(win.winId())
+            u = ctypes.windll.user32
+            flags = 0x0001 | 0x0002 | 0x0010 | 0x0040     # NOSIZE, NOMOVE, NOACTIVATE, SHOWWINDOW
+            u.SetWindowPos(hwnd, -1, 0, 0, 0, 0, flags)    # HWND_TOPMOST: sopra tutto…
+            u.SetWindowPos(hwnd, -2, 0, 0, 0, 0, flags)    # …poi HWND_NOTOPMOST: resta davanti ma non «sempre sopra»
+            return "win32"
+        if sys.platform == "darwin":
+            import ctypes
+            import ctypes.util
+            objc = ctypes.cdll.LoadLibrary(ctypes.util.find_library("objc"))
+            objc.objc_msgSend.restype = ctypes.c_void_p
+            objc.objc_msgSend.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+            objc.sel_registerName.restype = ctypes.c_void_p
+            objc.sel_registerName.argtypes = [ctypes.c_char_p]
+            view = ctypes.c_void_p(int(win.winId()))                    # NSView
+            nswin = objc.objc_msgSend(view, objc.sel_registerName(b"window"))
+            if nswin:
+                objc.objc_msgSend(ctypes.c_void_p(nswin), objc.sel_registerName(b"orderFrontRegardless"))
+                return "cocoa"
+    except Exception:  # noqa: BLE001 - resta il raise_() di Qt
+        pass
+    return "qt"
+
+
 class _OutputMixin:
     cornersChanged = None  # definito nelle sottoclassi
 

@@ -1,6 +1,7 @@
 """Uscita video: finestra, schermi, geometria a 4 angoli (parte di MainWindow)."""
 
 from ..i18n import tr
+from PySide6.QtCore import QTimer
 from PySide6.QtGui import QAction, QActionGroup
 from PySide6.QtWidgets import (
     QApplication, )
@@ -113,9 +114,10 @@ class VideoMixin:
 
     def _output_request(self, what):
         """Cue «Schermo intero». Apri: la finestra di uscita si mostra a schermo intero sullo schermo scelto (con un
-        solo schermo resta in finestra, per non coprire la regia). Chiudi: esce dallo schermo intero (resta aperta in
+        solo schermo resta in finestra, per non coprire la regia); «Apri e porta in primo piano» la porta anche
+        davanti alle finestre degli altri programmi, senza prendere la tastiera. Chiudi: esce dallo schermo intero (resta aperta in
         finestra, sullo stesso schermo) oppure si nasconde. L'impostazione «Schermo intero» non cambia."""
-        if what == "open":
+        if what in ("open", "front"):
             self._create_output()
             scr, st = self._out_screen()
             self._note_screen_missing(st)
@@ -123,6 +125,14 @@ class VideoMixin:
             full = not (len(screens) == 1 and scr in (None, 0))
             self.output.place_on_screen(scr, full)
             self.act_out_show.setText(tr("Nascondi finestra di uscita"))
+            if what == "front":
+                # davanti anche agli altri programmi, senza togliere la tastiera alla regia; di nuovo appena il
+                # sistema ha finito di mettere la finestra a schermo intero
+                from ..video_output import bring_to_front
+                out = self.output
+                bring_to_front(out)
+                QTimer.singleShot(250, lambda: bring_to_front(out) if out is self.output and out.isVisible()
+                                  else None)
             self.status(tr("Schermo intero aperto") if full else tr("Finestra di uscita aperta (un solo schermo)"))
             return
         out = self.output

@@ -793,7 +793,8 @@ class ControlTabsMixin:
         w = QWidget()
         f = QFormLayout(w)
         cue = self.cue
-        act = self._combo("fs_action", ["open", "close"], {"open": tr("Apri"), "close": tr("Chiudi")})
+        act = self._combo("fs_action", ["open", "front", "close"],
+                          {"open": tr("Apri"), "front": tr("Apri e porta in primo piano"), "close": tr("Chiudi")})
         f.addRow(tr("Azione"), act)
         hide = self._check("fs_window", tr("Lascia aperta la finestra di uscita (in finestra)"))
         f.addRow(hide)
@@ -805,6 +806,8 @@ class ControlTabsMixin:
             "open": tr("Al GO la finestra di uscita video si apre a schermo intero sullo schermo scelto nel menu "
                        "Uscita video (con un solo schermo resta in finestra, per non coprire la regia). "
                        "L'impostazione «Schermo intero» del menu non cambia."),
+            "front": tr("Come «Apri», e in più la finestra di uscita va davanti anche alle finestre degli altri "
+                        "programmi aperti su quello schermo (presentazioni, browser…). La tastiera resta alla regia."),
             "close": tr("Al GO la finestra di uscita video esce dallo schermo intero e si nasconde: sul proiettore "
                         "non resta nessuna finestra (con la spunta resta aperta in finestra sullo stesso schermo). "
                         "Se l'uscita non è visibile non succede nulla. L'impostazione «Schermo intero» del menu "

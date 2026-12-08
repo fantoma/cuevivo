@@ -2017,14 +2017,16 @@ class ControlInstance(Instance):
 
 
 class FullscreenInstance(Instance):
-    """Schermo intero della finestra di uscita: Apri (la mostra a schermo intero) o Chiudi (la nasconde: sul
+    """Schermo intero della finestra di uscita: Apri (la mostra a schermo intero), Apri e porta in primo piano
+    (anche davanti alle finestre degli altri programmi) o Chiudi (la nasconde: sul
     proiettore non resta una finestra; con «resta aperta in finestra» la riporta in finestra). Chiudi non apre
     mai l'uscita se non è visibile."""
 
     def start(self, silent=False):
         c = self.cue
-        if (getattr(c, "fs_action", "open") or "open") == "open":
-            self.ctrl.outputRequest.emit("open")
+        act = getattr(c, "fs_action", "open") or "open"
+        if act in ("open", "front"):
+            self.ctrl.outputRequest.emit(act)
         else:
             self.ctrl.outputRequest.emit("windowed" if getattr(c, "fs_window", False) else "hide")
         self.finish()
@@ -2816,7 +2818,7 @@ INSTANCE_CLASSES = {
 class Controller(QObject):
     changed = Signal()
     message = Signal(str)
-    outputRequest = Signal(str)      # cue «Schermo intero»: "open", "windowed" o "hide" (lo esegue la finestra)
+    outputRequest = Signal(str)      # cue «Schermo intero»: "open", "front", "windowed" o "hide" (lo esegue la finestra)
     playheadChanged = Signal(int)
     cueStarted = Signal(str)
 
