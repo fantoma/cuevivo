@@ -136,6 +136,9 @@ class MainWindow(HardwareMixin, ClusterMixin, PlaybackMixin, EditingMixin, Group
         super().__init__()
         from .rt import install as _rt_install
         _rt_install()                    # misura del garbage collector, GIL ceduto più spesso al thread audio
+        from PySide6.QtWidgets import QApplication as _QA
+        from .context_guard import install as _ctx_install
+        _ctx_install(_QA.instance())     # niente menu contestuali «fantasma» sotto un menu appena scelto
         self.show_data = Show()
         self.loader = MediaLoader()
         self.audio = AudioEngine()

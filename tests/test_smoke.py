@@ -7655,6 +7655,39 @@ def t_preset_fx_fade(w):
         w.show_data.dirty = False
 
 
+def t_context_ghost(w):
+    """Menu contestuale «fantasma»: un menu contestuale dal mouse arrivato a un widget diverso da quello del
+    tasto destro (es. la lista sotto un menu della forma d'onda appena scelto) si scarta, senza togliere la
+    selezione; quello del widget premuto e quelli da tastiera passano."""
+    from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
+    from PySide6.QtGui import QContextMenuEvent, QMouseEvent
+    from cuevivo.context_guard import install
+    g = install(app)
+    assert install(app) is g, "filtro installato due volte"
+    vp = w.table.viewport()
+    got = []
+    w.table.customContextMenuRequested.disconnect(w._table_menu)     # niente menu vero (bloccherebbe)
+    w.table.customContextMenuRequested.connect(got.append)
+    try:
+        other = w.statusBar()
+        g.press = other                               # tasto destro premuto altrove (sulla forma d'onda)
+        ev = QContextMenuEvent(QContextMenuEvent.Mouse, QPoint(5, 5), vp.mapToGlobal(QPoint(5, 5)))
+        app.sendEvent(vp, ev)
+        assert not got, "menu fantasma della lista non scartato"
+        app.sendEvent(vp, QContextMenuEvent(QContextMenuEvent.Keyboard, QPoint(5, 5), vp.mapToGlobal(QPoint(5, 5))))
+        assert len(got) == 1, "menu da tastiera scartato"
+        pr = QMouseEvent(QEvent.MouseButtonPress, QPointF(5, 5), QPointF(vp.mapToGlobal(QPoint(5, 5))),
+                         Qt.RightButton, Qt.RightButton, Qt.NoModifier)
+        g.eventFilter(vp, pr)
+        assert g.press is not None, "tasto destro non registrato"
+        g.press = vp                                  # (offscreen widgetAt non è affidabile)
+        app.sendEvent(vp, QContextMenuEvent(QContextMenuEvent.Mouse, QPoint(5, 5), vp.mapToGlobal(QPoint(5, 5))))
+        assert len(got) == 2, "menu del widget premuto scartato"
+    finally:
+        w.table.customContextMenuRequested.disconnect(got.append)
+        w.table.customContextMenuRequested.connect(w._table_menu)
+
+
 def make_pdf(name, n=4):
     """PDF di prova: n pagine A4 orizzontali, ognuna di un colore diverso con il suo numero."""
     from PySide6.QtCore import QMarginsF, QRectF
@@ -8702,6 +8735,7 @@ if __name__ == "__main__":
     check("Preset: curva di opacità salvata, curve del preset richiamato subito", lambda: t_preset_curves(w))
     check("Cambia preset: l'ispettore mostra effetti, volume e matrice in uso", lambda: t_preset_live_inspector(w))
     check("Cambia preset: gli effetti sfumano nella durata", lambda: t_preset_fx_fade(w))
+    check("Menu contestuale fantasma sotto un menu appena scelto: scartato", lambda: t_context_ghost(w))
     check("Normalizza: LUFS delle cue, correzione relativa del volume, misuratore in tempo reale", lambda: t_normalize(w))
     check("durante il play: ispettore fermo sulla cue scelta, marker creati e spostati, «Ricomincia da qui»", lambda: t_markers_live(w))
     check("schermo 1366×768: la finestra non esce dallo schermo", lambda: t_small_screen(w))

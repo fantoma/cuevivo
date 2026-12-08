@@ -50,3 +50,6 @@
   live editing with handles; part of the visual presets; classic and GPU output.
 - **“Pause Cue” marker**: the cue now stops exactly on the marker (on Windows it could stop up to 0.2 s later and
   resume from there).
+- **Right-click menus**: choosing an item with the right button (e.g. «Add marker here» on the waveform) no longer
+  opens a ghost context menu on whatever lies under the menu — the cue list lost its selection, emptied the
+  inspector and showed «New cue at the end».
