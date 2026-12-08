@@ -1,4 +1,5 @@
 """Ispettore: modifica delle proprietà della cue selezionata."""
+import os
 
 from .i18n import tr
 from .appinfo import settings as _app_settings
@@ -265,8 +266,22 @@ class Inspector(MediaTabsMixin, TextTabMixin, ControlTabsMixin, MixerTabMixin, S
     def set_cue(self, cue):
         if cue is self.cue:
             return
+        if cue is None and self.cue is not None:
+            self._note_cleared()
         self.cue = cue
         self.rebuild()
+
+    def _note_cleared(self):
+        """Traccia nel registro della Diagnostica (solo testo, nessun avviso) chi svuota l'ispettore: serve a
+        trovare i casi in cui si svuota con una cue ancora selezionata."""
+        try:
+            import time
+            import traceback
+            here = [f"{os.path.basename(f.filename)}:{f.lineno} {f.name}"
+                    for f in traceback.extract_stack(limit=9)[:-2]]
+            self.ctrl.log.append((time.time(), "[ispettore] svuotato da: " + " ← ".join(reversed(here))))
+        except Exception:  # noqa: BLE001 - solo una traccia
+            pass
 
     def _compact_preset_bar(self):
         """Barra dei preset accanto alle schede in versione stretta sugli schermi piccoli (meno di 1500 pixel) o se

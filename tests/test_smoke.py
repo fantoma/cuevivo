@@ -7403,6 +7403,56 @@ def t_site_messages(w):
                 ctl.label.hide()
 
 
+def t_marker_goto(w):
+    """Marker «Vai al marker»: la cue salta sul marker scelto senza fermarsi, i marker saltati non scattano,
+    l'azione della destinazione parte subito (una sola volta); due «vai al marker» che puntano l'uno all'altro non
+    rimbalzano senza fine; nell'editor la scelta del marker compare anche per questa azione."""
+    sh = Show()
+    sh.settings["output_fullscreen"] = False
+    a = tone("mgoto.wav", 12)
+    c = Cue("audio", number="1", name="Brano", file=a, markers=[
+        {"t": 1.0, "name": "A", "action": "goto", "goto": "mC"},
+        {"t": 2.0, "name": "B", "action": "cue", "target": "3"},            # saltato: non scatta
+        {"t": 6.0, "name": "C", "id": "mC", "action": "cue", "target": "2"},
+        {"t": 8.0, "name": "D", "id": "mD", "action": "goto", "goto": "mE"},
+        {"t": 10.0, "name": "E", "id": "mE", "action": "goto", "goto": "mD"}])
+    nxt = Cue("wait", number="2", name="Chiamata", duration=10.0, trigger="trigger")
+    skipped = Cue("wait", number="3", name="Saltata", duration=10.0, trigger="trigger")
+    sh.cues[:] = [c, nxt, skipped]
+    w._set_show(sh)
+    w.loader.audio_now(a)
+    run(0.2)
+    try:
+        w.ctrl.start_cue(c)
+        inst = w.ctrl.instances[c.id]
+        assert wait_until(lambda: inst.position() > 6.0, 4), inst.position()
+        t0 = time.perf_counter()
+        assert wait_until(lambda: nxt.id in w.ctrl.instances, 3)           # azione della destinazione, subito
+        assert time.perf_counter() - t0 < 1.0 and not inst.paused and inst.marker_hold is None
+        assert skipped.id not in w.ctrl.instances
+        w.ctrl.stop_cue(nxt.id, 0.0)
+        assert wait_until(lambda: nxt.id not in w.ctrl.instances, 3)
+        # D → E: a E il «vai al marker» verso D non scatta subito (niente rimbalzo), la cue va avanti da E
+        assert wait_until(lambda: inst.position() > 10.2, 6), inst.position()
+        assert not inst.paused and nxt.id not in w.ctrl.instances
+        # editor: la scelta del marker c'è anche per «Vai al marker»
+        w._select_row(0)
+        ins = w.inspector
+        ins.tabs.setCurrentIndex(ins._tab_keys.index("Tempi e loop"))
+        run(0.3)
+        from PySide6.QtWidgets import QComboBox
+        from cuevivo.i18n import tr
+        acts = [cb for cb in ins.findChildren(QComboBox) if cb.isVisible() and cb.findData("goto") >= 0
+                and cb.findData("pause_goto") >= 0]
+        assert acts and acts[0].currentData() == "goto" and acts[0].currentText() == tr("Vai al marker")
+        gotos = [cb for cb in ins.findChildren(QComboBox) if cb.isVisible() and cb.findData("mC") >= 0]
+        assert gotos and gotos[0].currentData() == "mC" and gotos[0].toolTip() == tr(
+            "Marker a cui la cue salta, continuando a suonare da lì")
+    finally:
+        w.ctrl.stop_all(0)
+        run(0.2)
+
+
 def make_pdf(name, n=4):
     """PDF di prova: n pagine A4 orizzontali, ognuna di un colore diverso con il suo numero."""
     from PySide6.QtCore import QMarginsF, QRectF
@@ -8446,6 +8496,7 @@ if __name__ == "__main__":
           lambda: t_mixer_repository(w))
     check("Diagnostica: invio all'autore sul sito", lambda: t_site_diagnostics(w))
     check("Messaggi dell'autore dal sito: inbox, coda, nessuna apertura durante lo show", lambda: t_site_messages(w))
+    check("Marker «Vai al marker»: salto senza pausa, azione della destinazione, niente rimbalzi", lambda: t_marker_goto(w))
     check("Normalizza: LUFS delle cue, correzione relativa del volume, misuratore in tempo reale", lambda: t_normalize(w))
     check("durante il play: ispettore fermo sulla cue scelta, marker creati e spostati, «Ricomincia da qui»", lambda: t_markers_live(w))
     check("schermo 1366×768: la finestra non esce dallo schermo", lambda: t_small_screen(w))

@@ -503,8 +503,8 @@ class KeyframeMixin:
         from .markers import due_markers
         for m, dur in due_markers(self._marker_items(pos), prev, pos):
             self._marker_action(m, dur)
-            if (m.get("action") or "none") in ("pause", "pause_goto"):
-                break                                          # ferma (e riportata al marker): i successivi no
+            if (m.get("action") or "none") in ("pause", "pause_goto", "goto"):
+                break                                          # ferma o spostata su un altro marker: i successivi no
 
     def _marker_items(self, pos):
         """[(inizio, durata, marker)] dei marker della cue, nel tempo del file."""
@@ -624,26 +624,43 @@ class KeyframeMixin:
                 self.ctrl.trigger(tg, cascade=True)
         elif act in ("pause", "pause_goto"):
             self._marker_pause(m)
+        elif act == "goto":
+            self._marker_goto(m)
+
+    def _marker_jump(self, m, skip):
+        """Sposta la cue sul marker di destinazione di m (senza far scattare i marker in mezzo); l'azione della
+        destinazione, se non è in skip, parte al prossimo controllo dei marker (subito se la cue suona, alla
+        ripartenza se è in pausa). False se la destinazione non c'è."""
+        from .markers import find_marker
+        c = self.cue
+        tg = find_marker(getattr(c, "markers", None) or [], m.get("goto"))
+        if tg is None:
+            self.ctrl.message.emit(tr("Marker «{0}»: marker di destinazione non trovato", m.get("name") or "M"))
+            return False
+        t_file = float(tg.get("t", 0) or 0)
+        self._mk_skip_arrival = True
+        self.seek_to(max(0.0, t_file - float(c.start or 0)))
+        if self._mk_jump is None:                  # audio: il salto è già avvenuto
+            self._mk_skip_arrival = False
+            self._mk_pos = t_file + 0.0005          # non riscatta da solo: la sua azione è qui sotto
+        self._mk_dest = tg if (tg.get("action") or "none") not in skip else None
+        return True
+
+    def _marker_goto(self, m):
+        """«Vai al marker»: come «Pause Cue e vai al marker» ma senza pausa: la cue salta sul marker scelto e
+        continua da lì; l'azione della destinazione (anche una Pause Cue) parte subito. Un'altra «vai al marker»
+        sulla destinazione non scatta: niente catene di salti senza fine."""
+        if self._marker_jump(m, skip=("pause_goto", "goto", "none")):
+            self.ctrl.changed.emit()
 
     def _marker_pause(self, m):
         """«Pause Cue» (e «Pause Cue e vai al marker»): la cue si ferma (dopo essersi spostata sul marker scelto,
         che esegue la sua azione — Recall Preset, Call Cue, Stop Cue — quando la cue riparte; una sua pausa
         coincide con questa); riparte col ▶ delle cue attive oppure, con «riprende col GO», col GO principale."""
-        from .markers import find_marker
         c = self.cue
         if m.get("action") == "pause_goto":
-            tg = find_marker(getattr(c, "markers", None) or [], m.get("goto"))
-            if tg is None:
-                self.ctrl.message.emit(tr("Marker «{0}»: marker di destinazione non trovato", m.get("name") or "M"))
-            else:
-                t_file = float(tg.get("t", 0) or 0)
-                self._mk_skip_arrival = True
-                self.seek_to(max(0.0, t_file - float(c.start or 0)))
-                if self._mk_jump is None:                  # audio: il salto è già avvenuto
-                    self._mk_skip_arrival = False
-                    self._mk_pos = t_file + 0.0005          # non riscatta da solo: la sua azione è qui sotto
-                # l'azione della destinazione parte quando la cue riparte (una pausa coinciderebbe con questa)
-                self._mk_dest = tg if (tg.get("action") or "none") not in ("pause", "pause_goto", "none") else None
+            # l'azione della destinazione parte quando la cue riparte (una pausa coinciderebbe con questa)
+            self._marker_jump(m, skip=("pause", "pause_goto", "none"))
         elif "t" in m:
             # «Pause Cue»: il marker si vede con un po' di ritardo (controllo periodico, buffer della scheda audio:
             # su Windows anche 0,2 s); la cue torna esattamente sul marker, così riparte da lì

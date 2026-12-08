@@ -1131,7 +1131,10 @@ and audio keyframes (light blue ◆; hollow = “base”).
 - **Marker actions** (column “Action” of the marker list): **Recall Preset**, **Call Cue**, **Stop Cue**,
   **Pause Cue** (the cue stops at the marker) and **Pause Cue and go to marker** (the cue moves to the chosen
   marker of the same cue and stops there; the destination marker's own action — Recall Preset, Call Cue, Stop
-  Cue — runs once, when the cue resumes). Marker times are shown as minutes:seconds (seconds can be typed
+  Cue — runs once, when the cue resumes) and **Go to marker** (the same jump without stopping: the cue goes on
+  playing from the chosen marker, whose own action — Recall Preset, Call Cue, Stop Cue or Pause Cue — runs at
+  once; a “Go to marker” on the destination does not fire, so two markers pointing at each other cannot bounce
+  forever). Marker times are shown as minutes:seconds (seconds can be typed
   too). A
   paused cue resumes either with its **▶ in the Active cues** panel, or — with “resumes with the main GO” — with
   the **main GO**: while the cue is held, GO resumes it instead of sending the next cue (the standby shows

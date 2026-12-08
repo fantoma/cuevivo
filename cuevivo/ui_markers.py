@@ -1,7 +1,9 @@
 """Elenco dei marker di una cue audio/video (scheda «Tempi e loop»): nome, tempo, note e azione.
 
 Azioni: «Nessuna», «Recall Preset» (porta la cue in esecuzione a un suo preset, con un tempo di
-transizione) e «Call Cue» (avvia un'altra cue). Le esegue il motore quando la riproduzione passa sul marker."""
+transizione), «Call Cue» (avvia un'altra cue), «Stop Cue», «Pause Cue», «Pause Cue e vai al marker» e «Vai al
+marker» (salta su un altro marker della cue senza fermarsi). Le esegue il motore quando la riproduzione passa sul
+marker."""
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QComboBox, QDoubleSpinBox, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QToolButton, QWidget,
@@ -10,12 +12,12 @@ from PySide6.QtWidgets import (
 from .i18n import tr
 from .model import PRESET_KINDS_FOR, TYPE_LABELS
 
-ACTIONS = ("none", "preset", "cue", "stop", "pause", "pause_goto")
+ACTIONS = ("none", "preset", "cue", "stop", "pause", "pause_goto", "goto")
 
 
 def action_labels():
     return {"none": tr("Nessuna"), "preset": tr("Recall Preset"), "cue": tr("Call Cue"), "stop": tr("Stop Cue"),
-            "pause": tr("Pause Cue"), "pause_goto": tr("Pause Cue e vai al marker")}
+            "pause": tr("Pause Cue"), "pause_goto": tr("Pause Cue e vai al marker"), "goto": tr("Vai al marker")}
 
 
 def fmt_hms(t):
@@ -316,9 +318,11 @@ class MarkersPanel(QWidget):
             tgt.setVisible(k in ("cue", "stop"))
             if k in ("cue", "stop"):
                 fill_targets()
-            goto_lab.setVisible(k == "pause_goto")
-            goto.setVisible(k == "pause_goto")
-            if k == "pause_goto":
+            goto_lab.setVisible(k in ("pause_goto", "goto"))
+            goto.setVisible(k in ("pause_goto", "goto"))
+            goto.setToolTip(tr("Marker a cui la cue si sposta prima di fermarsi") if k == "pause_goto" else
+                            tr("Marker a cui la cue salta, continuando a suonare da lì"))
+            if k in ("pause_goto", "goto"):
                 fill_goto()
             resume.setVisible(k in ("pause", "pause_goto"))
 
