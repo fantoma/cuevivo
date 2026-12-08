@@ -18,6 +18,19 @@ sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+# Preferenze e dati del programma in una cartella provvisoria: i test non leggono (né cambiano) quelli di
+# chi li esegue — larghezze delle colonne, pannelli, lingua, autosalvataggi… (Linux; su macOS e Windows le
+# preferenze native restano quelle del sistema)
+_REAL_HOME = os.path.expanduser("~")
+_TEST_HOME = tempfile.mkdtemp(prefix="cuestage-test-home-")
+os.environ["HOME"] = _TEST_HOME
+for _k, _sub in (("XDG_CONFIG_HOME", ".config"), ("XDG_DATA_HOME", ".local/share"), ("XDG_CACHE_HOME", ".cache")):
+    os.environ[_k] = os.path.join(_TEST_HOME, _sub)
+    os.makedirs(os.environ[_k], exist_ok=True)
+import atexit  # noqa: E402
+import shutil  # noqa: E402
+atexit.register(shutil.rmtree, _TEST_HOME, True)
+
 import numpy as np  # noqa: E402
 from cuevivo.appinfo import settings as _app_settings  # noqa: E402
 from PySide6.QtWidgets import QApplication, QMessageBox  # noqa: E402
@@ -1989,7 +2002,7 @@ def t_volume_field(w):
 def t_column_widths(w):
     """Colonne della lista ridimensionabili (anche # , Tipo, Nome) e larghezze ricordate al riavvio."""
     from PySide6.QtWidgets import QHeaderView
-    from cuevivo.ui_cuelist import C_NAME, C_NUM, C_TYPE
+    from cuevivo.ui_cuelist import C_NAME, C_NUM, C_STATE, C_TYPE
     hh = w.table.horizontalHeader()
     for c in (C_NUM, C_TYPE, C_NAME):
         assert hh.sectionResizeMode(c) == QHeaderView.Interactive, c
@@ -2015,9 +2028,18 @@ def t_column_widths(w):
     assert w.table.columnWidth(C_NAME) < 333, w.table.columnWidth(C_NAME)
     assert [int(x) for x in _app_settings().value("cuelist_widths")][C_NAME] == 333
     assert w.table.preferred_widths(C_NAME + 1)[C_NAME] == 333
+    # di nuovo spazio sufficiente per tutte le colonne (quanto dipende dai caratteri del sistema)
+    t = w.table
+    need = sum(t.preferred_widths(t.horizontalHeader().count())[c] for c in range(t.horizontalHeader().count())
+               if c != C_STATE and not t.isColumnHidden(c)) + t.STATE_MIN + 40
     w.resize(max(1600, old.width()), w.height())
     run(0.6)
-    assert w.table.columnWidth(C_NAME) == 333, w.table.columnWidth(C_NAME)
+    for _ in range(6):            # lo spazio in più si divide con gli altri pannelli: si allarga a passi
+        if t.viewport().width() >= need:
+            break
+        w.resize(w.width() + need - t.viewport().width() + 100, w.height())
+        run(0.4)
+    assert t.columnWidth(C_NAME) == 333, (t.columnWidth(C_NAME), t.viewport().width(), need)
     w.resize(old)
     run(0.3)
     hh.resizeSection(C_NUM, 50)
