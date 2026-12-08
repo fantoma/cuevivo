@@ -25,6 +25,8 @@
   that never opens by itself while a cue is running (“✉ Message (N)” next to Help instead), replies with optional
   name and email (queued without network and sent at the next check), history in Help › Messages from the
   author….
+- **Presets and curves**: the opacity curve of a video is saved in the presets; recalling a preset on a
+  playing cue (Recall Preset marker, Change preset cue) applies its volume and opacity curves at once.
 - **Full screen cue › “Open and bring to front”**: opens the output like “Open” and puts it in front of the
   windows of other programs, without taking the keyboard from the control window.
 - **Marker action “Go to marker”**: like “Pause Cue and go to marker” but without the pause: the cue jumps to

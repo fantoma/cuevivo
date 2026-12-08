@@ -30,7 +30,7 @@ TYPE_ICONS = {
 PRESET_KINDS = {
     "audio": ["level_db", "fade_in", "fade_out", "matrix", "out_levels", "curve", "fx", "sends"],
     "visual": ["crop_l", "crop_t", "crop_r", "crop_b", "rotation", "off_x", "off_y", "scale", "scale_x", "scale_y", "warp",
-               "opacity", "fit", "mask", "mask_space", "mask_invert"],
+               "opacity", "fit", "mask", "mask_space", "mask_invert", "op_curve"],
     # bus effetti (vedi buses.py): rack, matrice d'uscita, volume e mute
     "bus": ["fx", "matrix", "out_levels", "level_db", "mute", "trims", "input"],
 }

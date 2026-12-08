@@ -709,8 +709,8 @@ the cue that used it.
 ### Preset keyframes
 
 The **keyframes** (added, moved and changed on the graph of the “Times and loop” tab, see above) are of two kinds:
-- **Image** (orange): the video part of the presets — crop, offset, size, distortion, perspective, opacity;
-- **Audio** (light blue): audio presets — volume, fades, **matrix**, **output volumes** and the **volume curve** (its points: clearing the curve from the cue does not remove it from the presets; recalling the preset brings it back; keyframes interpolate volume, matrix and output volumes, not the curve).
+- **Image** (orange): the video part of the presets — crop, offset, size, distortion, perspective, opacity and, for videos, the **opacity curve** (its points);
+- **Audio** (light blue): audio presets — volume, fades, **matrix**, **output volumes** and the **volume curve** (its points: clearing the curve from the cue does not remove it from the presets; recalling the preset brings it back; keyframes interpolate volume, matrix and output volumes, not the curve). When a preset is recalled on a playing cue (Recall Preset marker, Change preset cue) its volume curve and opacity curve apply at once, until the lane returns to the cue's values.
 
 Each keyframe uses a preset of the cue or the cue's **base values**. Between two consecutive keyframes of the
 same lane the values fade from one to the other: the keyframe positions are the start and end of the fades (two

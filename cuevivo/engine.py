@@ -271,6 +271,8 @@ def start_preset(inst, target, vis_name, aud_name, dur, shape):
     voice = getattr(inst, "voice", None)
     if aud_name:
         pa = target.preset_dict("audio").get(aud_name) or {}
+        if "curve" in pa and hasattr(inst, "set_curves"):
+            inst.set_curves(volume=pa["curve"])      # curva di volume del preset: vale da subito
         if "fx" in pa or "sends" in pa:          # rack del preset: subito; mandate: sfumano nella durata
             import copy as _copy
             cur_sends = inst._sends_spec() if hasattr(inst, "_sends_spec") else []
@@ -298,6 +300,8 @@ def start_preset(inst, target, vis_name, aud_name, dur, shape):
             inst.kf_op_ratio = 1.0
         if "opacity" in pv:
             inst.fade_to(None, float(pv["opacity"]), dur, shape, False)
+        if "op_curve" in pv and hasattr(inst, "set_curves"):
+            inst.set_curves(opacity=pv["op_curve"])  # curva di opacità del preset (video)
         inst.morph = Morph(view, pv, dur, shape)
 
 
@@ -574,6 +578,8 @@ class KeyframeMixin:
     def _markers_revert(self, kind):
         """Toglie l'effetto dei Recall Preset dei marker su una corsia: tornano i valori della cue."""
         c = self.cue
+        if hasattr(self, "set_curves"):
+            self.set_curves(**({"volume": None} if kind == "audio" else {"opacity": None}))
         if kind == "audio":
             self.kf_aud_off = False
             self._aud_override = None
@@ -727,7 +733,42 @@ class KeyframeMixin:
 
 # ------------------------------------------------------------------ audio
 
-class RoutedVoice:
+class _CurvesMixin:
+    """Curve di volume e di opacità di un preset richiamato (Recall Preset, Cambia preset) al posto di quelle della
+    cue, finché la corsia non torna ai valori della cue."""
+    _curve_ov = None                 # {"volume": punti, "opacity": punti}
+
+    def _curve_src(self, kind):
+        ov = self._curve_ov or {}
+        if kind in ov:
+            return ov[kind] or []
+        return (self.cue.curve if kind == "volume" else getattr(self.cue, "op_curve", None)) or []
+
+    def set_curves(self, **kw):
+        """volume=/opacity=: punti del preset (None = di nuovo quelli della cue). Valgono subito."""
+        import copy as _copy
+        ov = dict(self._curve_ov or {})
+        for k, pts in kw.items():
+            if pts is None:
+                ov.pop(k, None)
+            else:
+                ov[k] = _copy.deepcopy(pts)
+        self._curve_ov = ov or None
+        self._apply_curves()
+
+    def _apply_curves(self):
+        vol = curve_arrays(self._curve_src("volume"))
+        v = getattr(self, "voice", None)
+        if v is not None:
+            with self.ctrl.audio.lock:
+                v.curve = vol
+        if hasattr(self, "curve"):
+            self.curve = vol                           # video col lettore di sistema
+        if hasattr(self, "op_curve"):
+            self.op_curve = curve_arrays(self._curve_src("opacity"))
+
+
+class RoutedVoice(_CurvesMixin):
     """Voce del motore audio con scheda e matrice della cue (aggiornate dal vivo). I keyframe audio e
     i «Cambia preset» sostituiscono livello/matrice/volumi uscite tramite _aud_override."""
     voice = None
@@ -815,7 +856,7 @@ class RoutedVoice:
         if v is None:
             return
         c = self.cue
-        curve = curve_arrays(c.curve)
+        curve = curve_arrays(self._curve_src("volume"))
         lvl = _live_level(self)
         with self.ctrl.audio.lock:
             v.set_bounds(c.end, self.loop_on, c.loop_start, c.loop_end)
@@ -1312,10 +1353,10 @@ class VideoInstance(RoutedVoice, KeyframeMixin, Instance):
         return True
 
     def live_edit(self):
-        """Curve di volume e di opacità e volume della cue cambiati mentre il video suona: valgono subito."""
-        c = self.cue
-        self.curve = curve_arrays(c.curve)
-        self.op_curve = curve_arrays(getattr(c, "op_curve", None) or [])
+        """Curve di volume e di opacità e volume della cue cambiati mentre il video suona: valgono subito (se c'è un
+        preset richiamato, le sue curve)."""
+        self.curve = curve_arrays(self._curve_src("volume"))
+        self.op_curve = curve_arrays(self._curve_src("opacity"))
         _end, ls, _le = self._bounds()
         alt = getattr(self, "alt", None)
         if alt is not None and abs(alt.t - ls) > 0.02:

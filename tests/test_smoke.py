@@ -7397,7 +7397,8 @@ def t_site_messages(w):
         win.url = iurl
         win.close()
         assert wait_until(lambda: any(p.get("action") == "read" and p.get("nums") == "3" for p in state["posts"]), 5)
-        assert not sm.unread() and not sm.load_outbox()["read"]
+        assert not sm.unread()
+        assert wait_until(lambda: not sm.load_outbox()["read"], 5)    # la coda si svuota dopo la risposta del sito
         # già letto qui: se il sito lo rimanda non si riapre
         win.hide()
         assert not ctl.received([dict(site_api.parse_inbox({"messages": state["messages"]})[0][0])])
@@ -7468,6 +7469,57 @@ def t_marker_goto(w):
     finally:
         w.ctrl.stop_all(0)
         run(0.2)
+
+
+def t_preset_curves(w):
+    """Preset con le curve: la curva di opacità del video si salva nel preset (crop / posizione) e torna con
+    «Applica»; richiamando un preset su una cue che suona (Cambia preset, Recall Preset) valgono subito la curva di
+    volume e quella di opacità del preset; tornando ai valori della cue tornano le sue curve."""
+    from cuevivo.engine import start_preset
+    from cuevivo.media import curve_value
+    sh = Show()
+    sh.settings["output_fullscreen"] = False
+    a = tone("pcurve.wav", 8)
+    au = Cue("audio", number="1", name="Brano", file=a, curve=[[0.0, 0.0], [8.0, 0.0]])
+    vf = make_video("pcurve.mp4", 6)
+    vi = Cue("video", number="2", name="Video", file=vf, op_curve=[[0.0, 1.0], [6.0, 1.0]])
+    # salvataggio e «Applica»: la curva di opacità c'è
+    vi.op_curve = [[0.0, 0.2], [6.0, 0.2]]
+    vi.curve = [[0.0, -10.0], [6.0, -10.0]]
+    vi.preset_dict("visual")["P"] = vi.preset_values("visual")
+    vi.preset_dict("audio")["P"] = vi.preset_values("audio")
+    assert vi.preset_dict("visual")["P"]["op_curve"] == [[0.0, 0.2], [6.0, 0.2]]
+    vi.op_curve, vi.curve = [[0.0, 1.0], [6.0, 1.0]], []
+    assert vi.apply_preset("visual", "P") and vi.op_curve == [[0.0, 0.2], [6.0, 0.2]]
+    assert vi.apply_preset("audio", "P") and vi.curve == [[0.0, -10.0], [6.0, -10.0]]
+    vi.op_curve, vi.curve = [[0.0, 1.0], [6.0, 1.0]], []
+    au.preset_dict("audio")["Basso"] = dict(au.preset_values("audio"), curve=[[0.0, -20.0], [8.0, -20.0]])
+    sh.cues[:] = [au, vi]
+    w._set_show(sh)
+    w.loader.audio_now(a)
+    run(0.3)
+    try:
+        w.ctrl.start_cue(au)
+        w.ctrl.start_cue(vi)
+        assert wait_until(lambda: au.id in w.ctrl.instances and vi.id in w.ctrl.instances, 4)
+        ia, iv = w.ctrl.instances[au.id], w.ctrl.instances[vi.id]
+        assert wait_until(lambda: getattr(ia, "voice", None) is not None, 4)
+        start_preset(ia, au, "", "Basso", 0.0, "linear")
+        assert abs(float(curve_value(ia.voice.curve, 1.0, 0.0)) + 20.0) < 1e-6        # curva del preset, subito
+        ia.live_edit()                                                                  # modifica nell'ispettore
+        assert abs(float(curve_value(ia.voice.curve, 1.0, 0.0)) + 20.0) < 1e-6        # resta quella del preset
+        ia._markers_revert("audio")
+        assert abs(float(curve_value(ia.voice.curve, 1.0, 1.0))) < 1e-6                # di nuovo quella della cue
+        start_preset(iv, vi, "P", "P", 0.0, "linear")
+        assert abs(float(curve_value(iv.op_curve, 1.0)) - 0.2) < 1e-6
+        vol = iv.voice.curve if getattr(iv, "voice", None) is not None else iv.curve
+        assert abs(float(curve_value(vol, 1.0, 0.0)) + 10.0) < 1e-6
+        iv._markers_revert("visual")
+        assert abs(float(curve_value(iv.op_curve, 1.0)) - 1.0) < 1e-6
+    finally:
+        w.ctrl.stop_all(0)
+        run(0.2)
+        w.show_data.dirty = False
 
 
 def make_pdf(name, n=4):
@@ -8514,6 +8566,7 @@ if __name__ == "__main__":
     check("Diagnostica: invio all'autore sul sito", lambda: t_site_diagnostics(w))
     check("Messaggi dell'autore dal sito: inbox, coda, nessuna apertura durante lo show", lambda: t_site_messages(w))
     check("Marker «Vai al marker»: salto senza pausa, azione della destinazione, niente rimbalzi", lambda: t_marker_goto(w))
+    check("Preset: curva di opacità salvata, curve del preset richiamato subito", lambda: t_preset_curves(w))
     check("Normalizza: LUFS delle cue, correzione relativa del volume, misuratore in tempo reale", lambda: t_normalize(w))
     check("durante il play: ispettore fermo sulla cue scelta, marker creati e spostati, «Ricomincia da qui»", lambda: t_markers_live(w))
     check("schermo 1366×768: la finestra non esce dallo schermo", lambda: t_small_screen(w))
