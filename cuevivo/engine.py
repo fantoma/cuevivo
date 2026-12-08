@@ -234,6 +234,45 @@ class AudioMorph:
         return kf.interp_audio(s0, s1, f)
 
 
+class FxMorph:
+    """Rack della cue che sfuma verso quello di un preset (Cambia preset, Recall Preset con durata): i parametri
+    numerici degli effetti con lo stesso id (guadagni, frequenze, soglie…) sfumano con la forma scelta, il resto
+    (acceso/spento, tipo di filtro) cambia subito; se cambiano gli effetti (aggiunti, tolti, riordinati) il rack
+    del preset vale subito, come per i bus."""
+
+    def __init__(self, s0, s1, dur, shape):
+        import copy as _copy
+        self.s1 = _copy.deepcopy(s1 or [])
+        self.cur = {"fx": _copy.deepcopy(s0 or [])}
+        self.dur = max(0.0, float(dur))
+        self.shape = "linear" if shape == "db" else (shape or "scurve")
+        self.elapsed = 0.0
+        diff = _spec_diff(self.cur, {"fx": self.s1})
+        self.lanes = [(p, x, y) for p, x, y in diff if _is_num(x) and _is_num(y)]
+        for p, x, y in diff:
+            if not (_is_num(x) and _is_num(y)) and not _spec_set(self.cur, p, y):
+                self.cur = {"fx": _copy.deepcopy(self.s1)}
+                self.lanes = []
+                break
+        self.step(0.0)
+
+    def step(self, dt):
+        from .media import fade_shape
+        self.elapsed += dt
+        f = 1.0 if self.dur <= 0 else min(1.0, max(0.0, self.elapsed / self.dur))
+        k = float(fade_shape(f, self.shape))
+        for p, x, y in self.lanes:
+            _spec_set(self.cur, p, y if k >= 1.0 else x + (y - x) * k)
+
+    @property
+    def done(self):
+        return self.dur <= 0 or self.elapsed >= self.dur
+
+    def value(self):
+        import copy as _copy
+        return _copy.deepcopy(self.s1) if self.done else _copy.deepcopy(self.cur["fx"])
+
+
 class SendsMorph:
     """Mandate ai bus che sfumano verso quelle di un preset (Cambia preset con durata)."""
 
@@ -273,11 +312,16 @@ def start_preset(inst, target, vis_name, aud_name, dur, shape):
         pa = target.preset_dict("audio").get(aud_name) or {}
         if "curve" in pa and hasattr(inst, "set_curves"):
             inst.set_curves(volume=pa["curve"])      # curva di volume del preset: vale da subito
-        if "fx" in pa or "sends" in pa:          # rack del preset: subito; mandate: sfumano nella durata
+        if "fx" in pa or "sends" in pa:          # rack e mandate del preset: sfumano nella durata
             import copy as _copy
             cur_sends = inst._sends_spec() if hasattr(inst, "_sends_spec") else []
             new_sends = _copy.deepcopy(pa["sends"]) if "sends" in pa else None
-            inst._fx_override = (_copy.deepcopy(pa["fx"]) if "fx" in pa else None,
+            fxm = None
+            if "fx" in pa and dur > 0 and hasattr(inst, "_fx_spec"):
+                fxm = FxMorph(inst._fx_spec(), pa["fx"], dur, shape)
+            inst._fx_morph = fxm
+            inst._fx_override = (fxm.value() if fxm is not None else
+                                 _copy.deepcopy(pa["fx"]) if "fx" in pa else None,
                                  _copy.deepcopy(cur_sends) if new_sends is not None and dur > 0 else new_sends)
             inst._sends_morph = SendsMorph(cur_sends, new_sends, dur, shape) \
                 if new_sends is not None and dur > 0 else None
@@ -585,6 +629,7 @@ class KeyframeMixin:
             self._aud_override = None
             self._fx_override = None
             self._sends_morph = None
+            self._fx_morph = None
             if getattr(self, "voice", None) is None and c.type == "video":
                 self.fade_to(db_to_lin(c.level_db), None, 0.0, "linear", False)
         else:
@@ -707,6 +752,13 @@ class KeyframeMixin:
             else:
                 self.kf_op_ratio = 1.0
         voice = getattr(self, "voice", None)
+        fm = getattr(self, "_fx_morph", None)
+        if fm is not None:                                   # effetti che sfumano verso un preset
+            fm.step(dt)
+            ov = self._fx_override
+            self._fx_override = (fm.value(), ov[1] if ov is not None else None)
+            if fm.done:
+                self._fx_morph = None
         sm = getattr(self, "_sends_morph", None)
         if sm is not None:                                   # mandate che sfumano verso un preset
             sm.step(dt)

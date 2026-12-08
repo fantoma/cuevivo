@@ -220,14 +220,37 @@ class MediaTabsMixin:
             state_lab.setWordWrap(True)
             v.addWidget(state_lab)
 
+            def live():
+                """La cue suona con un preset richiamato (Cambia preset, marker Recall Preset): (livello, matrice,
+                volumi uscite, nome, frazione) in uso adesso, altrimenti None."""
+                from ..engine import AudioMorph
+                inst = self.ctrl.instances.get(cue.id)
+                ov = getattr(inst, "_aud_override", None) if inst is not None else None
+                if not isinstance(ov, AudioMorph):
+                    return None
+                try:
+                    lvl, mat, lev = ov(n_out)
+                except Exception:  # noqa: BLE001 - scheda cambiata nel frattempo
+                    return None
+                f = min(1.0, ov.elapsed / ov.dur) if ov.dur > 0 else 1.0
+                return lvl, mat, lev, ov.name, f
+
             def astate():
                 return kfm.audio_state(cue, kbar.cue_time(), n_src, n_out)
 
             def mstate():
+                lv = live()
+                if lv is not None:
+                    return lv[1], lv[2]
                 st = astate()
                 return None if st is None or kfm.is_base(*st[3:]) else (st[1], st[2])
 
             def mlocked():
+                lv = live()
+                if lv is not None:
+                    what = f"«{kfm.label(lv[3])}»" + ("" if lv[4] >= 1.0 else f" ({lv[4] * 100:.0f}%)")
+                    return tr("In riproduzione vale il preset {0}: sola visualizzazione finché la cue suona (i "
+                              "valori salvati della cue non cambiano).", what)
                 st = astate()
                 if st is None or kfm.is_base(*st[3:]):
                     return None
@@ -239,7 +262,11 @@ class MediaTabsMixin:
             def show_state(*a):
                 st = astate()
                 lk = mlocked()
-                if st is None:
+                lv = live()
+                if lv is not None:
+                    state_lab.setText(tr("Volume in riproduzione: {0:+.1f} dB", lv[0]) + f" — {lk}")
+                    state_lab.setStyleSheet("color:#50c8ff;")
+                elif st is None:
                     state_lab.setText(tr("Nessun keyframe audio: valgono i valori della cue (volume {0:+.1f} dB).", cue.level_db))
                     state_lab.setStyleSheet("color:#888;")
                 else:
@@ -255,12 +282,31 @@ class MediaTabsMixin:
             kbar.timeChanged.connect(show_state)
             kbar.edited.connect(lambda: (show_state(), self._emit()))
             show_state()
+            # mentre la cue suona con un preset richiamato i valori in uso si seguono dal vivo
+            live_t = QTimer(w)
+            live_t.setInterval(200)
+            last = {"sig": None}
+
+            def follow():
+                lv = live()
+                sig = None if lv is None else repr((round(lv[0], 1), lv[1], lv[2], lv[3]))
+                if sig == last["sig"]:
+                    return
+                last["sig"] = sig
+                show_state()
+                fs = getattr(w, "matrix_fader", None)
+                if fs is not None:
+                    fs.sync()
+            live_t.timeout.connect(follow)
+            live_t.start()
+            self.audio_live = live
             sa = QScrollArea()
             sa.setWidget(mx)
             sa.setFrameShape(QFrame.NoFrame)
             hgt = max(200, min(mx.height() + 20, 330))
             sa.setFixedHeight(hgt)
             fader = self._matrix_fader(mx, n_src, n_out, mlocked)
+            w.matrix_fader = fader
             fader.setFixedHeight(hgt)                    # alto quanto la matrice, alla sua sinistra
             hh = QHBoxLayout()
             hh.addWidget(fader)
@@ -356,7 +402,8 @@ class MediaTabsMixin:
             return max(vals) if vals else None
 
         def sync():
-            m = cur()
+            st = mx.state_fn() if getattr(mx, "state_fn", None) else None
+            m = st[0] if st is not None else cur()          # keyframe o preset in uso: quello che si sente
             top = top_of(m)
             lk = locked_fn() if locked_fn else None
             on = top is not None and not lk

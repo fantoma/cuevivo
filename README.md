@@ -710,7 +710,7 @@ the cue that used it.
 
 The **keyframes** (added, moved and changed on the graph of the “Times and loop” tab, see above) are of two kinds:
 - **Image** (orange): the video part of the presets — crop, offset, size, distortion, perspective, opacity and, for videos, the **opacity curve** (its points);
-- **Audio** (light blue): audio presets — volume, fades, **matrix**, **output volumes** and the **volume curve** (its points: clearing the curve from the cue does not remove it from the presets; recalling the preset brings it back; keyframes interpolate volume, matrix and output volumes, not the curve). When a preset is recalled on a playing cue (Recall Preset marker, Change preset cue) its volume curve and opacity curve apply at once, until the lane returns to the cue's values.
+- **Audio** (light blue): audio presets — volume, fades, **matrix**, **output volumes** and the **volume curve** (its points: clearing the curve from the cue does not remove it from the presets; recalling the preset brings it back; keyframes interpolate volume, matrix and output volumes, not the curve). When a preset is recalled on a playing cue (Recall Preset marker, Change preset cue) its volume curve and opacity curve apply at once, until the lane returns to the cue's values. Meanwhile the inspector shows the values in use: the Effects rack lists the preset's effects and the Audio tab shows the volume, the matrix and the matrix fader of the preset (display only, in light blue); the cue's saved values do not change and are editable again when the cue stops.
 
 Each keyframe uses a preset of the cue or the cue's **base values**. Between two consecutive keyframes of the
 same lane the values fade from one to the other: the keyframe positions are the start and end of the fades (two
@@ -1069,7 +1069,8 @@ send only the effect to the PA.
   a live input through the computer (tens of milliseconds, more with PipeWire or a large buffer): use it for the
   effect only (e.g. a microphone into the reverb) and leave the dry signal to the mixing desk.
 - **Presets**: the cue's audio presets also save its **rack and sends** (and “Change preset” cues apply them: the
-  rack at once, the sends fading over the transition time);
+  numeric parameters of the effects — gains, frequencies, thresholds… — and the sends fade over the transition
+  time; on/off switches and effects added or removed by the preset change at once);
   each bus has its own **presets** (rack, matrix, level, mute, trims, physical input) in its window, and “Change
   preset” and **Bus control** cues change buses during the show (see “Cue types”). When a cue has changed a bus
   live, the buses window says so and shows the **values in use** (also in the effect windows, which follow a fade

@@ -7522,6 +7522,112 @@ def t_preset_curves(w):
         w.show_data.dirty = False
 
 
+def t_preset_live_inspector(w):
+    """Cambia preset su una cue che suona: l'ispettore mostra i valori in uso (rack Effetti del preset, volume e
+    matrice, fader della matrice) in sola visualizzazione; finita la cue tornano quelli salvati, modificabili."""
+    import copy
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QLabel, QSlider
+    from cuevivo import dsp
+    from cuevivo.i18n import tr
+    sh = Show()
+    sh.settings["output_fullscreen"] = False
+    a = tone("plive.wav", 10)
+    c = Cue("audio", number="1", name="Brano", file=a)
+    eq = dsp.new_fx("eq")
+    c.fx = [eq]
+    base = c.preset_values("audio")
+    eq2 = copy.deepcopy(eq)
+    eq2["on"] = False
+    c.preset_dict("audio")["Piano"] = dict(base, fx=[eq2, dsp.new_fx("comp")], level_db=-12.0,
+                                           matrix=[[-6.0, None], [None, -6.0]])
+    pc = Cue("preset", number="2", name="Cambia", target="1", preset_audio="Piano", fade_duration=0.0)
+    sh.cues[:] = [c, pc]
+    w._set_show(sh)
+    w.loader.audio_now(a)
+    run(0.3)
+    try:
+        w._select_row(0)
+        ins = w.inspector
+        ins.tabs.setCurrentIndex(ins._tab_keys.index("Effetti"))
+        run(0.3)
+        from cuevivo.ui_fx import RackEditor
+        rack = ins.findChildren(RackEditor)[0]
+        assert rack.list.count() == 1 and not rack.live_lab.isVisibleTo(rack)
+        w.ctrl.start_cue(c)
+        assert wait_until(lambda: getattr(w.ctrl.instances.get(c.id), "voice", None) is not None, 4)
+        w.ctrl.start_cue(pc)
+        assert wait_until(lambda: rack.list.count() == 2, 3)              # effetti del preset, dal vivo
+        assert rack.live_lab.isVisibleTo(rack) and not rack._edit_btns[0].isEnabled()
+        assert rack.list.item(0).checkState() == Qt.Unchecked               # EQ spento nel preset
+        assert c.fx == [eq]                                                  # la cue salvata non cambia
+        ins.tabs.setCurrentIndex(ins._tab_keys.index("Audio"))
+        run(0.5)
+        live_txt = tr("Volume in riproduzione: {0:+.1f} dB", -12.0)
+        assert wait_until(lambda: any(live_txt in l.text() for l in ins.findChildren(QLabel)), 3)
+        sl = ins.findChild(QSlider, "matrix_fader")
+        assert sl is not None and sl.value() == -60 and not sl.isEnabled()  # incrocio più alto del preset
+        w.ctrl.stop_all(0)
+        assert wait_until(lambda: c.id not in w.ctrl.instances, 3)
+        assert wait_until(lambda: not any(live_txt in l.text() for l in ins.findChildren(QLabel)), 3)
+        assert wait_until(lambda: sl.isEnabled() and sl.value() == 0, 3), sl.value()
+        ins.tabs.setCurrentIndex(ins._tab_keys.index("Effetti"))
+        run(0.4)
+        rack = ins.findChildren(RackEditor)[0]
+        assert rack.list.count() == 1 and rack._edit_btns[0].isEnabled() and not rack.live_lab.isVisibleTo(rack)
+    finally:
+        w.ctrl.stop_all(0)
+        run(0.2)
+        w.show_data.dirty = False
+
+
+def t_preset_fx_fade(w):
+    """Cambia preset con durata: i parametri degli effetti sfumano (non cambiano di colpo); acceso/spento e effetti
+    aggiunti o tolti cambiano subito."""
+    import copy
+    from cuevivo import dsp
+    from cuevivo.engine import FxMorph
+    eq = dsp.new_fx("eq")
+    to = copy.deepcopy(eq)
+    to["bands"][1]["g"] = -12.0
+    m = FxMorph([eq], [to], 2.0, "linear")
+    assert m.value()[0]["bands"][1]["g"] == 0.0
+    m.step(1.0)
+    assert abs(m.value()[0]["bands"][1]["g"] + 6.0) < 1e-6 and not m.done
+    m.step(1.0)
+    assert m.done and m.value() == [to]
+    comp = dsp.new_fx("comp")
+    m2 = FxMorph([eq], [to, comp], 2.0, "linear")                   # effetto aggiunto: subito
+    assert [f["type"] for f in m2.value()] == ["eq", "comp"]
+    sh = Show()
+    sh.settings["output_fullscreen"] = False
+    a = tone("pfade.wav", 10)
+    c = Cue("audio", number="1", name="Brano", file=a, fx=[eq])
+    c.preset_dict("audio")["Scuro"] = dict(c.preset_values("audio"), fx=[to])
+    pc = Cue("preset", number="2", name="Cambia", target="1", preset_audio="Scuro", fade_duration=2.0,
+             fade_shape="linear")
+    sh.cues[:] = [c, pc]
+    w._set_show(sh)
+    w.loader.audio_now(a)
+    run(0.3)
+    try:
+        w.ctrl.start_cue(c)
+        assert wait_until(lambda: getattr(w.ctrl.instances.get(c.id), "voice", None) is not None, 4)
+        inst = w.ctrl.instances[c.id]
+        w.ctrl.start_cue(pc)
+        run(1.0)
+        g = inst._fx_spec()[0]["bands"][1]["g"]
+        assert -11.0 < g < -1.0, g                                     # a metà strada
+        proc = next(iter(inst.voice.fx.procs.values()))
+        assert -11.0 < proc.p["bands"][1]["g"] < -1.0                   # anche nel rack che suona
+        assert wait_until(lambda: inst._fx_spec()[0]["bands"][1]["g"] == -12.0, 3)
+        assert c.fx == [eq]
+    finally:
+        w.ctrl.stop_all(0)
+        run(0.2)
+        w.show_data.dirty = False
+
+
 def make_pdf(name, n=4):
     """PDF di prova: n pagine A4 orizzontali, ognuna di un colore diverso con il suo numero."""
     from PySide6.QtCore import QMarginsF, QRectF
@@ -8567,6 +8673,8 @@ if __name__ == "__main__":
     check("Messaggi dell'autore dal sito: inbox, coda, nessuna apertura durante lo show", lambda: t_site_messages(w))
     check("Marker «Vai al marker»: salto senza pausa, azione della destinazione, niente rimbalzi", lambda: t_marker_goto(w))
     check("Preset: curva di opacità salvata, curve del preset richiamato subito", lambda: t_preset_curves(w))
+    check("Cambia preset: l'ispettore mostra effetti, volume e matrice in uso", lambda: t_preset_live_inspector(w))
+    check("Cambia preset: gli effetti sfumano nella durata", lambda: t_preset_fx_fade(w))
     check("Normalizza: LUFS delle cue, correzione relativa del volume, misuratore in tempo reale", lambda: t_normalize(w))
     check("durante il play: ispettore fermo sulla cue scelta, marker creati e spostati, «Ricomincia da qui»", lambda: t_markers_live(w))
     check("schermo 1366×768: la finestra non esce dallo schermo", lambda: t_small_screen(w))

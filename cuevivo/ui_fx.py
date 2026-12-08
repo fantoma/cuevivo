@@ -826,6 +826,11 @@ class RackEditor(QWidget):
             warn.setWordWrap(True)
             warn.setStyleSheet("color:#e0b040;")
             v.addWidget(warn)
+        self.live_lab = QLabel()
+        self.live_lab.setWordWrap(True)
+        self.live_lab.setStyleSheet("color:#50c8ff;")
+        self.live_lab.hide()
+        v.addWidget(self.live_lab)
         self.list = QListWidget()
         self.list.setDragDropMode(QAbstractItemView.InternalMove)
         self.list.setDefaultDropAction(Qt.MoveAction)
@@ -841,14 +846,37 @@ class RackEditor(QWidget):
             m.addAction(dsp.FX_LABELS[k], lambda k=k: self.add(k))
         add.setMenu(m)
         h.addWidget(add)
+        self._edit_btns = [add]
         for text, fn in ((tr("Regola…"), lambda: self.open(self._sel())), (tr("↑"), lambda: self.move(-1)),
                          (tr("↓"), lambda: self.move(1)), (tr("Rimuovi"), self.remove)):
             b = QPushButton(text)
             b.clicked.connect(fn)
             h.addWidget(b)
+            if text != tr("Regola…"):
+                self._edit_btns.append(b)
         h.addStretch(1)
         v.addLayout(h)
+        self._live_sig = None
         self.reload()
+        if live_fn is not None:
+            # effetti di un preset richiamato mentre la cue suona: si mostrano quelli in uso
+            self._live_timer = QTimer(self)
+            self._live_timer.setInterval(250)
+            self._live_timer.timeout.connect(self._follow_live)
+            self._live_timer.start()
+
+    def _live(self):
+        try:
+            lv = self.live_fn() if self.live_fn is not None else None
+        except RuntimeError:
+            return None
+        return lv if isinstance(lv, list) else None
+
+    def _follow_live(self):
+        sig = repr(self._live())
+        if sig != self._live_sig:
+            self._live_sig = sig
+            self.reload()
 
     def _items(self):
         lst = self.get_list()
@@ -856,14 +884,27 @@ class RackEditor(QWidget):
 
     def reload(self):
         sel = self._sel()
+        live = self._live()
+        self._live_sig = repr(live)
+        self.live_lab.setVisible(live is not None)
+        if live is not None:
+            self.live_lab.setText(tr("▶ In uso adesso gli effetti di un preset richiamato da una cue: qui si vedono "
+                                     "quelli (sola visualizzazione). I valori salvati non cambiano."))
+        for b in self._edit_btns:
+            b.setEnabled(live is None)
+        self.list.setDragDropMode(QAbstractItemView.NoDragDrop if live is not None
+                                  else QAbstractItemView.InternalMove)
         self.list.blockSignals(True)
         self.list.clear()
-        for fx in self._items():
+        for fx in (live if live is not None else self._items()):
             if fx.get("type") not in self.allowed:
                 continue
             it = QListWidgetItem(f"{dsp.FX_LABELS.get(fx['type'], fx['type'])}   —   {fx_summary(fx)}")
             it.setData(Qt.UserRole, fx.get("id"))
-            it.setFlags(it.flags() | Qt.ItemIsUserCheckable | Qt.ItemIsDragEnabled)
+            if live is None:
+                it.setFlags(it.flags() | Qt.ItemIsUserCheckable | Qt.ItemIsDragEnabled)
+            else:
+                it.setFlags(Qt.ItemIsSelectable | Qt.ItemIsEnabled)        # spunta visibile, non modificabile
             it.setCheckState(Qt.Checked if fx.get("on", True) else Qt.Unchecked)
             self.list.addItem(it)
             if fx.get("id") == sel:
