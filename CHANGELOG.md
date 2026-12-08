@@ -31,7 +31,8 @@
   Effects rack, the volume, the matrix and its fader show the values in use (display only), and the Times and
   loop graph draws the volume and opacity curves in use.
 - **Presets and curves**: the opacity curve of a video is saved in the presets; recalling a preset on a
-  playing cue (Recall Preset marker, Change preset cue) applies its volume and opacity curves at once.
+  playing cue (Recall Preset marker, Change preset cue) applies its volume and opacity curves, fading over the
+  transition time.
 - **Full screen cue › “Open and bring to front”**: opens the output like “Open” and puts it in front of the
   windows of other programs, without taking the keyboard from the control window.
 - **Marker action “Go to marker”**: like “Pause Cue and go to marker” but without the pause: the cue jumps to

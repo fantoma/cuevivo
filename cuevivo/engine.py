@@ -311,7 +311,7 @@ def start_preset(inst, target, vis_name, aud_name, dur, shape):
     if aud_name:
         pa = target.preset_dict("audio").get(aud_name) or {}
         if "curve" in pa and hasattr(inst, "set_curves"):
-            inst.set_curves(volume=pa["curve"])      # curva di volume del preset: vale da subito
+            inst.set_curves(dur, shape, volume=pa["curve"])     # curva di volume del preset (sfuma nella durata)
         if "fx" in pa or "sends" in pa:          # rack e mandate del preset: sfumano nella durata
             import copy as _copy
             cur_sends = inst._sends_spec() if hasattr(inst, "_sends_spec") else []
@@ -346,7 +346,7 @@ def start_preset(inst, target, vis_name, aud_name, dur, shape):
         if "opacity" in pv:
             inst.fade_to(None, float(pv["opacity"]), dur, shape, False)
         if "op_curve" in pv and hasattr(inst, "set_curves"):
-            inst.set_curves(opacity=pv["op_curve"])  # curva di opacità del preset (video)
+            inst.set_curves(dur, shape, opacity=pv["op_curve"])  # curva di opacità del preset (video)
         inst.morph = Morph(view, pv, dur, shape)
 
 
@@ -753,6 +753,9 @@ class KeyframeMixin:
             else:
                 self.kf_op_ratio = 1.0
         voice = getattr(self, "voice", None)
+        cs = getattr(self, "_curves_step", None)
+        if cs is not None:
+            cs(dt)                                           # curve che sfumano verso quelle di un preset
         fm = getattr(self, "_fx_morph", None)
         if fm is not None:                                   # effetti che sfumano verso un preset
             fm.step(dt)
@@ -788,25 +791,71 @@ class KeyframeMixin:
 
 class _CurvesMixin:
     """Curve di volume e di opacità di un preset richiamato (Recall Preset, Cambia preset) al posto di quelle della
-    cue, finché la corsia non torna ai valori della cue."""
+    cue, finché la corsia non torna ai valori della cue. Con una durata la curva passa da quella in uso a quella del
+    preset in dissolvenza (punto per punto, con la forma del fade)."""
     _curve_ov = None                 # {"volume": punti, "opacity": punti}
+    _curve_morph = None              # {tipo: [punti di partenza, durata, forma, trascorso]}
 
-    def _curve_src(self, kind):
+    def _curve_own(self, kind):
         ov = self._curve_ov or {}
         if kind in ov:
             return ov[kind] or []
         return (self.cue.curve if kind == "volume" else getattr(self.cue, "op_curve", None)) or []
 
-    def set_curves(self, **kw):
-        """volume=/opacity=: punti del preset (None = di nuovo quelli della cue). Valgono subito."""
+    def _curve_src(self, kind):
+        """Punti in uso adesso (anche a metà di una dissolvenza tra due curve)."""
+        to = self._curve_own(kind)
+        mo = (self._curve_morph or {}).get(kind)
+        if not mo:
+            return to
+        from .media import fade_shape
+        frm, dur, shape, el = mo
+        k = float(fade_shape(min(1.0, el / dur) if dur > 0 else 1.0, shape))
+        if k >= 1.0:
+            return to
+        empty = 0.0 if kind == "volume" else float(getattr(self.cue, "opacity", 1.0))   # curva vuota = valore fisso
+        ts = sorted({float(t) for t, _v in frm} | {float(t) for t, _v in to})
+        if not ts:
+            return []
+
+        def val(pts, t):
+            if not pts:
+                return empty
+            pts = sorted((float(a), float(b)) for a, b in pts)
+            return float(np.interp(t, [a for a, _b in pts], [b for _a, b in pts]))
+        return [[t, val(frm, t) + (val(to, t) - val(frm, t)) * k] for t in ts]
+
+    def set_curves(self, dur=0.0, shape="scurve", **kw):
+        """volume=/opacity=: punti del preset (None = di nuovo quelli della cue). Con dur > 0 la curva in uso
+        sfuma verso la nuova."""
         import copy as _copy
         ov = dict(self._curve_ov or {})
+        morph = dict(self._curve_morph or {})
         for k, pts in kw.items():
+            frm = _copy.deepcopy(self._curve_src(k))
             if pts is None:
                 ov.pop(k, None)
             else:
                 ov[k] = _copy.deepcopy(pts)
+            if dur and dur > 0:
+                morph[k] = [frm, float(dur), "linear" if shape == "db" else (shape or "scurve"), 0.0]
+            else:
+                morph.pop(k, None)
         self._curve_ov = ov or None
+        self._curve_morph = morph or None
+        self._apply_curves()
+
+    def _curves_step(self, dt):
+        """Avanza le dissolvenze tra curve (dal tick dei keyframe)."""
+        mo = self._curve_morph
+        if not mo:
+            return
+        for k in list(mo):
+            mo[k][3] += dt
+            if mo[k][3] >= mo[k][1]:
+                del mo[k]
+        if not mo:
+            self._curve_morph = None
         self._apply_curves()
 
     def _apply_curves(self):

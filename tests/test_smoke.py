@@ -7516,6 +7516,15 @@ def t_preset_curves(w):
         assert abs(float(curve_value(vol, 1.0, 0.0)) + 10.0) < 1e-6
         iv._markers_revert("visual")
         assert abs(float(curve_value(iv.op_curve, 1.0)) - 1.0) < 1e-6
+        # con una durata la curva sfuma da quella in uso a quella del preset (cue in pausa: avanza solo la prova)
+        w.ctrl.pause_cue(au.id, True)
+        run(0.1)
+        start_preset(ia, au, "", "Basso", 2.0, "linear")
+        assert abs(float(curve_value(ia.voice.curve, 1.0, 0.0))) < 0.5                # parte da quella della cue
+        ia._curves_step(1.0)
+        assert abs(float(curve_value(ia.voice.curve, 1.0, 0.0)) + 10.0) < 0.5          # a metà
+        ia._curves_step(1.5)
+        assert abs(float(curve_value(ia.voice.curve, 1.0, 0.0)) + 20.0) < 1e-6 and ia._curve_morph is None
     finally:
         w.ctrl.stop_all(0)
         run(0.2)

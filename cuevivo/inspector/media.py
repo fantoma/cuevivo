@@ -1868,11 +1868,12 @@ class MediaTabsMixin:
             return None
         out = {}
         names = []
-        ov = getattr(inst, "_curve_ov", None) or {}
+        ov = dict(getattr(inst, "_curve_ov", None) or {})
+        ov.update(getattr(inst, "_curve_morph", None) or {})
         if "volume" in ov:
-            out["curve"] = ov["volume"] or []
+            out["curve"] = inst._curve_src("volume")            # anche a metà della dissolvenza
         if "opacity" in ov:
-            out["op_curve"] = ov["opacity"] or []
+            out["op_curve"] = inst._curve_src("opacity")
         am = getattr(inst, "_aud_override", None)
         if isinstance(am, AudioMorph):
             v = getattr(inst, "voice", None)
