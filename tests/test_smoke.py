@@ -6879,10 +6879,12 @@ def t_live_video(w):
     seen = []
     slow.frame.connect(seen.append)
     stop = []
+    fed = [0]
 
     def feed():
         while not stop:
             slow.incoming(fr)
+            fed[0] += 1
             _time.sleep(1 / 60)
     th = threading.Thread(target=feed, daemon=True)
     clock0 = w.ctrl.clock
@@ -6892,7 +6894,11 @@ def t_live_video(w):
     th.join(1)
     slow.close()
     lv.CPU_IMAGES = old_cpu
-    assert 8 <= len(seen) <= 30 and slow.stats.dropped > 20, (len(seen), slow.stats.dropped)
+    # quanti fotogrammi arrivano dipende dalla macchina (su macOS di GitHub lo sleep è molto più lungo):
+    # conta che non si convertano più di 1 ogni 50 ms e che quelli non convertiti siano scartati
+    info = (len(seen), slow.stats.dropped, fed[0])
+    assert 3 <= len(seen) <= 30 and len(seen) < fed[0], info
+    assert slow.stats.dropped >= fed[0] - len(seen) - 3 and slow.stats.dropped > 0, info
     assert seen[-1]._img is not None and seen[-1].t is not None and slow.stats.decode_ms >= 45
     assert w.ctrl.clock - clock0 > 1.0                      # il controller ha continuato a girare
     # --- scheda nel suo thread: un QVideoSink creato in un QThread con il suo ciclo di eventi consegna i
