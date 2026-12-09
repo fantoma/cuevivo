@@ -450,7 +450,20 @@ class ClusterMixin:
                 "paused": sorted(cid for cid, inst in insts if inst.paused),
                 "paused_all": bool(ctrl.paused_all),
                 "view": sh.current.id,
-                "texts": self._mirror_texts_info()}
+                "texts": self._mirror_texts_info(),
+                "clocks": self._mirror_clocks_info()}
+
+    def _mirror_clocks_info(self):
+        """(master) Orologi «non inviare allo schermo master» in corso: {cue: {"e": secondi contati, "go": conta}}
+        (per digitale e analogico basta sapere che vanno)."""
+        from ..engine import ClockInstance
+        out = {}
+        for cid, inst in list(self.ctrl.instances.items()):
+            if isinstance(inst, ClockInstance) and not inst.done and not inst._closing \
+                    and inst.cue.clock_no_master:
+                out[cid] = {"e": round(float(inst.elapsed), 3),
+                            "go": not (inst.paused or self.ctrl.paused_all)}
+        return out
 
     def _mirror_texts_info(self):
         """(master) Testi «non inviare allo schermo master» in corso, per gli slave normali che li mostrano:
@@ -500,6 +513,7 @@ class ClusterMixin:
             ctrl.remote_running = run
             self.model.refresh_state()
             self._mirror_texts(st.get("texts") or {})
+            self._mirror_clocks(st.get("clocks") or {})
             return
         ctrl.remote_running = {}
         self._redundancy_align(st, run)
@@ -532,8 +546,32 @@ class ClusterMixin:
                     and inst.cue.id not in texts and not getattr(inst, "_closing", False):
                 inst.stop(float(inst.cue.text_fade or 0))
 
+    def _mirror_clocks(self, clocks):
+        """(slave normale) Gli orologi «non inviare allo schermo master» in corso sul master si mostrano qui, con
+        il tempo del master (beep e cue li fa il master)."""
+        from ..engine import ClockInstance
+        ctrl, sh = self.ctrl, self.show_data
+        for cid, info in clocks.items():
+            c = sh.by_id(cid)
+            if c is None or c.type != "clock" or not c.clock_no_master:
+                continue
+            inst = ctrl.instances.get(cid)
+            if inst is None or inst.done or getattr(inst, "_closing", False):
+                ctrl._mirroring = True              # niente beep né cue qui
+                try:
+                    inst = ctrl.start_cue(c, cascade=False)
+                finally:
+                    ctrl._mirroring = False
+                if inst is None:
+                    continue
+            inst._remote = (float(info.get("e") or 0), ctrl.clock, bool(info.get("go")))
+        for inst in list(ctrl.instances.values()):
+            if isinstance(inst, ClockInstance) and inst._mirror and not inst.done \
+                    and inst.cue.id not in clocks and not inst._closing:
+                inst.stop(float(inst.cue.clock_fade or 0))
+
     SEEK_TOL = 0.3          # scarto (s) oltre il quale la ridondanza si riallinea al punto del master
-    SEEK_TYPES = ("audio", "video", "image", "pdf", "wait", "text")
+    SEEK_TYPES = ("audio", "video", "image", "pdf", "wait", "text", "clock")
 
     def _redundancy_align(self, st, run):
         """Ridondanza: fa esattamente quello che fa il master. Le cue che suonano sul master partono qui al

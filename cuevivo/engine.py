@@ -2721,6 +2721,222 @@ class TextInstance(Instance):
         self.layers = []
 
 
+class ClockInstance(Instance):
+    """Cue Orologio. Digitale e analogico mostrano l'ora del computer (la pausa non le ferma); conto alla
+    rovescia e cronometro contano il tempo della cue (la pausa li ferma). Dall'avviso — secondi dallo zero nel
+    conto alla rovescia, tempo parziale nel cronometro — colore diverso e/o lampeggio, con un beep a ogni
+    lampeggio se chiesto; alla partenza, all'avviso e alla fine (zero / tempo massimo) un beep e/o una cue.
+    Su uno slave normale (orologio «non inviare allo schermo master») segue il tempo del master e non fa né
+    beep né cue: quelli li fa il master."""
+    BLINK = 1.0             # periodo del lampeggio (s): acceso nella prima metà di ogni secondo
+
+    def start(self, silent=False):
+        ctrl = self.ctrl
+        c = self.cue
+        self._mirror = bool(getattr(ctrl, "_mirroring", False))
+        self._remote = None             # slave: (tempo sul master, orologio locale, sta contando)
+        self._fired = set()
+        self._tag = None                # secondo dell'ultimo beep di lampeggio
+        self._sig = None
+        self._beeps = []
+        self._closing = False
+        self._ended = False
+        fade = max(0.0, float(c.clock_fade or 0))
+        self.env = Envelope(0.0 if fade > 0 else 1.0)
+        if fade > 0:
+            self.env.ramp_to(ctrl.clock, 1.0, fade)
+        self.lkey = f"{self.key}#clock"
+        self.lay = ctrl.comp.add(self.lkey, int(c.layer), "stretch", cue=None)
+        self.lay.preview_only = bool(c.clock_no_master)
+        self.lay.opacity = self.env.get(ctrl.clock) * self.trim_op
+        if not self.wall:
+            self._event("start")
+        self._update()
+
+    @property
+    def wall(self):
+        return self.cue.clock_mode in ("digital", "analog")
+
+    # --- tempo
+    def value(self):
+        """Conto alla rovescia: secondi rimasti; cronometro: secondi passati."""
+        c = self.cue
+        e = self.elapsed
+        if c.clock_mode == "countdown":
+            return float(c.clock_cd_start or 0) - e
+        return e
+
+    def _phase(self):
+        """(fase, frazione del secondo per il lampeggio, secondo intero): fase «run», «warn» o «end»."""
+        c = self.cue
+        e = self.elapsed
+        if c.clock_mode == "countdown":
+            rem = float(c.clock_cd_start or 0) - e
+            if rem <= 0:
+                return "end", (-rem) % 1.0, math.floor(rem)
+            frac = math.ceil(rem) - rem
+            warn = float(c.clock_cd_warn or 0)
+            return ("warn" if warn > 0 and rem <= warn + 1e-9 else "run"), frac, math.ceil(rem)
+        mx, part = float(c.clock_tm_max or 0), float(c.clock_tm_partial or 0)
+        if mx > 0 and e >= mx:
+            return "end", (e - mx) % 1.0, math.floor(e)
+        return ("warn" if part > 0 and e >= part else "run"), e % 1.0, math.floor(e)
+
+    def _event(self, name):
+        """Partenza, avviso o fine: beep e cue (una volta sola; mai sulle copie degli slave)."""
+        if name in self._fired:
+            return
+        self._fired.add(name)
+        if self._mirror or self.blind:
+            return
+        c = self.cue
+        if getattr(c, f"clock_beep_{name}", False):
+            self.beep(1500.0 if name == "end" else 1000.0, 0.6 if name == "end" else 0.2)
+        ref = getattr(c, f"clock_cue_{name}", "") or ""
+        if ref:
+            tg = self.ctrl.show.resolve_target(ref) or self.ctrl.show.by_id(ref)
+            if tg is None:
+                self.ctrl.message.emit(tr("Orologio «{0}»: cue «{1}» non trovata", c.label(), ref))
+            elif tg.id != c.id:
+                self.ctrl.trigger(tg, cascade=True, depth=getattr(self.ctrl, "_depth", 0) + 1)
+
+    def beep(self, freq=1000.0, dur=0.15):
+        from .live_video import beep as tone
+        ctrl = self.ctrl
+        lvl = float(self.cue.clock_beep_db or 0)
+        if lvl <= -60 or ctrl.audio is None:
+            return
+        v = Voice(tone(freq, dur), 0.0, 0.0, False, 0.0, 0.0, 0, db_to_lin(lvl), None, 0.0, 0.0)
+        v.src_id = self.cue.id
+        key = f"{self.key}#beep{len(self._beeps)}#{int(ctrl.clock * 1000)}"
+        try:
+            ctrl.audio.play(key, v, self.cue.audio_device or None)
+            self._beeps.append(key)
+        except Exception as e:  # noqa: BLE001 - scheda assente: l'orologio va avanti lo stesso
+            ctrl.message.emit(tr("Orologio «{0}»: beep non riprodotto ({1})", self.cue.label(), e))
+
+    # --- disegno
+    def state(self):
+        """Cosa mostrare adesso (e la firma per ridisegnare solo quando cambia)."""
+        from .clock_render import counter_text
+        c = self.cue
+        if self.wall:
+            t = time.localtime()
+            if c.clock_mode == "analog":
+                st = {"h": t.tm_hour, "m": t.tm_min, "s": t.tm_sec if c.clock_seconds else 0}
+            else:
+                st = {"text": time.strftime("%H:%M:%S" if c.clock_seconds else "%H:%M", t)}
+            st.update(color=c.clock_color, visible=True)
+            return st
+        ph, frac, _n = self._phase()
+        hot = ph in ("warn", "end")
+        color = c.clock_warn_color if (hot and c.clock_warn_recolor) else c.clock_color
+        visible = not (hot and c.clock_warn_blink) or frac < 0.5
+        val = self.value()
+        if ph == "end" and c.clock_end != "over":         # fermo sullo zero / sul tempo massimo
+            val = 0.0 if c.clock_mode == "countdown" else float(c.clock_tm_max or 0)
+        return {"text": counter_text(c, val), "color": color, "visible": visible}
+
+    def _update(self):
+        c = self.cue
+        if not self.wall and not self._ended:
+            ph, _frac, n = self._phase()
+            has_warn = float((c.clock_cd_warn if c.clock_mode == "countdown" else c.clock_tm_partial) or 0) > 0
+            if ph in ("warn", "end") and has_warn:
+                self._event("warn")
+            if ph == "warn" and n != self._tag:            # un beep a ogni lampeggio (a ogni secondo)
+                self._tag = n
+                if c.clock_blink_beep and not self._mirror and not self.blind:
+                    self.beep(1000.0, 0.1)
+            if ph == "end":
+                self._ended = True
+                self._event("end")
+                if c.clock_end == "stop" and not self._mirror:
+                    self.stop(max(0.0, float(c.clock_fade or 0)))
+        st = self.state()
+        sig = tuple(sorted(st.items()))
+        if sig != self._sig:
+            from .clock_render import render_clock
+            self._sig = sig
+            W, H = self.ctrl.comp.out_size
+            self.lay.image = render_clock(c, st, int(W), int(H))
+            self.ctrl.comp.changed()
+
+    def refresh(self):
+        """Modificata nell'ispettore mentre va: si ridisegna (anche colori, area, layer, schermo master)."""
+        self._sig = None
+        self.lay.preview_only = bool(self.cue.clock_no_master)
+        self.lay.z = int(self.cue.layer)
+        if not self.wall and self._ended and self._phase()[0] != "end":
+            self._ended = False                 # tempo di fine allungato: si torna a contare
+            self._fired.discard("end")
+        self._update()
+
+    live_edit = refresh
+
+    def tick(self, now, dt):
+        if self.done:
+            return
+        if self._remote is not None:                 # slave: il tempo è quello del master
+            e, at, go = self._remote
+            self.elapsed = e + ((self.ctrl.clock - at) if go else 0.0)
+        elif not self.paused:
+            self.elapsed += dt
+        self.lay.opacity = self.env.get(now) * self.trim_op
+        if self._closing and self.env.get(now) <= 0.001:
+            self.finish()
+            return
+        if self._beeps:                              # beep finiti: via dal mixer
+            keep = []
+            for k in self._beeps:
+                v = self.ctrl.audio.get(k)
+                if v is None or v.done:
+                    self.ctrl.audio.remove(k)
+                else:
+                    keep.append(k)
+            self._beeps = keep
+        self._update()
+
+    def wall_tick(self):
+        """Pausa generale: l'orologio con l'ora va avanti lo stesso."""
+        if not self.done and self.wall:
+            self._update()
+
+    def stop(self, fade=0.0):
+        self.user_stopped = True
+        if fade > 0 and not self._closing:
+            self.env.ramp_to(self.ctrl.clock, 0.0, fade)
+            self._closing = True
+        elif fade <= 0:
+            self.finish()
+
+    def total(self):
+        c = self.cue
+        if c.clock_mode == "countdown":
+            return float(c.clock_cd_start or 0) or None
+        if c.clock_mode == "timer":
+            return float(c.clock_tm_max or 0) or None
+        return None
+
+    def progress(self):
+        t = self.total()
+        return max(0.0, min(1.0, self.elapsed / t)) if t else None
+
+    def status_text(self):
+        if self.wall:
+            return time.strftime("%H:%M:%S")
+        return self.state()["text"]
+
+    def cleanup(self):
+        self.ctrl.comp.remove(self.lkey, self.lay)
+        for k in self._beeps:
+            try:
+                self.ctrl.audio.remove(k)
+            except Exception:  # noqa: BLE001
+                pass
+        self._beeps = []
+
+
 class MidiOutInstance(Instance):
     """Invia i messaggi MIDI della cue (con le eventuali attese tra un messaggio e l'altro)."""
 
@@ -2953,6 +3169,7 @@ INSTANCE_CLASSES = {
     "osc": OscInstance, "projector": ProjectorInstance, "mixer": MixerInstance, "switcher": SwitcherInstance,
     "memo": MemoInstance, "buscontrol": BusControlInstance, "fullscreen": FullscreenInstance,
     "group": GroupInstance, "groupexit": GroupExitInstance, "stoppanel": StopPanelInstance, "text": TextInstance, "midiout": MidiOutInstance,
+    "clock": ClockInstance,
 }
 
 
@@ -3382,7 +3599,7 @@ class Controller(QObject):
         else:
             self.start_cue(cue, cascade, depth=depth)
 
-    SOLO_TYPES = ("audio", "video", "image", "pdf", "text", "group")
+    SOLO_TYPES = ("audio", "video", "image", "pdf", "text", "clock", "group")
 
     def _grid_solo(self, cue):
         """GRID in modalità Solo: una cue che parte (audio, video, immagine, testo o gruppo) ferma con il fade
@@ -3720,6 +3937,10 @@ class Controller(QObject):
         dt = t - self._last
         self._last = t
         if self.paused_all:
+            # pausa generale: gli orologi con l'ora (digitale, analogico) vanno avanti lo stesso
+            for inst in list(self.instances.values()):
+                if isinstance(inst, ClockInstance):
+                    inst.wall_tick()
             return
         self.clock += dt
         due = [p for p in self.pending if p[0] <= self.clock]

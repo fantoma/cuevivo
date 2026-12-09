@@ -7863,6 +7863,144 @@ def t_ssl_context():
         builtins.__import__, ssl.create_default_context = real_imp, real_ctx
 
 
+def t_clock_cue(w):
+    """Cue Orologio: digitale e analogico (la pausa non li ferma), conto alla rovescia (avviso con colore e
+    lampeggio, beep, cue alla partenza / all'avviso / allo zero, fine che ferma la cue), cronometro (parziale,
+    tempo massimo o senza fine), «non inviare allo schermo master» e copia sugli slave normali, ispettore,
+    colori delle righe delle liste."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QColor
+    from cuevivo import engine
+    from cuevivo.clock_render import counter_text, fmt_hms, render_clock
+    from cuevivo.i18n import tr
+    from cuevivo.ui_cuelist import C_NAME, ROW_COLORS, row_color
+    assert fmt_hms(65) == "01:05" and fmt_hms(3725) == "1:02:05" and fmt_hms(-3) == "−00:03"
+    probe = Cue("clock", clock_mode="countdown", clock_cd_start=90.0)
+    assert counter_text(probe, 89.2) == "01:30" and counter_text(probe, 0.0) == "00:00"
+    img = render_clock(probe, {"text": "01:30", "color": "#ffffff", "visible": True}, 640, 360)
+    cx, cy = int(640 * 0.5), int(360 * 0.5)
+    assert img.pixelColor(cx, cy).alpha() > 0 and img.pixelColor(5, 5).alpha() == 0   # area sì, fuori no
+    sh = Show()
+    sh.settings["output_fullscreen"] = False
+    dig = Cue("clock", number="1", name="Ora", clock_mode="digital", clock_fade=0.0)
+    ana = Cue("clock", number="2", name="Analogico", clock_mode="analog", clock_fade=0.0)
+    cd = Cue("clock", number="3", name="Countdown", clock_mode="countdown", clock_cd_start=3.0, clock_cd_warn=2.0,
+             clock_end="stop", clock_fade=0.0, clock_beep_end=True, clock_blink_beep=True)
+    m1 = Cue("wait", number="10", name="al via", duration=30.0, trigger="trigger")
+    m2 = Cue("wait", number="11", name="avviso", duration=30.0, trigger="trigger")
+    m3 = Cue("wait", number="12", name="zero", duration=30.0, trigger="trigger")
+    cd.clock_cue_start, cd.clock_cue_warn, cd.clock_cue_end = "10", "11", m3.id
+    tm = Cue("clock", number="4", name="Timer", clock_mode="timer", clock_tm_partial=1.0, clock_tm_max=2.0,
+             clock_end="hold", clock_fade=0.0, clock_no_master=True)
+    sh.cues = [dig, ana, cd, tm, m1, m2, m3]
+    w._set_show(sh)
+    run(0.2)
+    ctrl = w.ctrl
+    real_lt = engine.time.localtime
+    fake = [real_lt()]
+    engine.time.localtime = lambda *a: fake[0]
+    try:
+        # --- digitale e analogico: ora del computer, anche in pausa
+        di = ctrl.start_cue(dig, cascade=False)
+        ai = ctrl.start_cue(ana, cascade=False)
+        assert di is not None and ai is not None and di.lay.image is not None and not di.lay.preview_only
+        assert di.state()["text"] == engine.time.strftime("%H:%M:%S", fake[0])
+        ctrl.pause_all()
+        img0, aimg0 = di.lay.image, ai.lay.image
+        fake[0] = real_lt(engine.time.mktime(fake[0]) + 61)
+        run(0.3)
+        assert di.lay.image is not img0 and ai.lay.image is not aimg0, "orologio fermo durante la pausa"
+        ctrl.resume_all()
+        ctrl.pause_cue(dig.id, True)
+        fake[0] = real_lt(engine.time.mktime(fake[0]) + 61)
+        img1 = di.lay.image
+        run(0.3)
+        assert di.lay.image is not img1
+        ctrl.stop_cue(dig.id)
+        ctrl.stop_cue(ana.id)
+        # --- conto alla rovescia
+        ci = ctrl.start_cue(cd, cascade=False)
+        assert ci is not None and ci.total() == 3.0
+        assert m1.id in ctrl.instances, "cue alla partenza non avviata"
+        assert ci.state()["text"] == "00:03" and ci.state()["color"] == cd.clock_color
+        ci.elapsed = 1.2                                     # 1,8 s allo zero: avviso
+        ci.tick(ctrl.clock, 0.0)
+        st = ci.state()
+        assert st["color"] == cd.clock_warn_color and st["text"] == "00:02"
+        assert m2.id in ctrl.instances and "warn" in ci._fired and m3.id not in ctrl.instances
+        assert any("#beep" in k for k in ctrl.audio.voices), "nessun beep al lampeggio"
+        ci.elapsed = 1.6
+        assert ci.state()["visible"] is False                # seconda metà del secondo: spento (lampeggio)
+        ci.pause(True)                                       # la pausa ferma il conto alla rovescia
+        e0 = ci.elapsed
+        ci.tick(ctrl.clock, 0.5)
+        assert ci.elapsed == e0
+        ci.pause(False)
+        ci.elapsed = 3.05
+        ci.tick(ctrl.clock, 0.0)
+        assert m3.id in ctrl.instances and "end" in ci._fired
+        assert wait_until(lambda: cd.id not in ctrl.instances, 3), "allo zero la cue non è finita"
+        # --- cronometro «solo slave»: anteprima sì, uscita no; tempo massimo che resta fermo
+        ti = ctrl.start_cue(tm, cascade=False)
+        assert ti.lay.preview_only and ti.lay not in ctrl.comp.output_layers()
+        assert ti.total() == 2.0 and ti.state()["text"] == "00:00"
+        ti.elapsed = 1.3
+        ti.tick(ctrl.clock, 0.0)
+        assert "warn" in ti._fired and ti.state()["color"] == tm.clock_warn_color
+        ti.elapsed = 5.0
+        ti.tick(ctrl.clock, 0.0)
+        assert ti.state()["text"] == "00:02" and tm.id in ctrl.instances    # «resta fermo»
+        tm.clock_tm_max = 0.0                                # senza tempo massimo: conta fino allo stop
+        ti.refresh()
+        assert ti.state()["text"] == "00:05" and ti.total() is None
+        info = w._mirror_clocks_info()
+        assert tm.id in info and abs(info[tm.id]["e"] - 5.0) < 0.2
+        ctrl.stop_all(0)
+        run(0.2)
+        # --- slave normale: lo stesso orologio con il tempo del master, senza cue né beep
+        for c in (m1, m2, m3):
+            ctrl.stop_cue(c.id)
+        tm.clock_beep_start, tm.clock_cue_start = True, "10"
+        w._mirror_clocks({tm.id: {"e": 7.0, "go": False}})
+        mi = ctrl.instances.get(tm.id)
+        assert mi is not None and mi._mirror and m1.id not in ctrl.instances
+        mi.tick(ctrl.clock, 0.5)
+        assert abs(mi.elapsed - 7.0) < 1e-6 and mi.state()["text"] == "00:07"
+        w._mirror_clocks({})
+        assert wait_until(lambda: tm.id not in ctrl.instances, 3)
+        # --- ispettore
+        for mode in ("digital", "analog", "countdown", "timer"):
+            cd.clock_mode = mode
+            w.inspector.set_cue(cd)
+            run(0.1)
+            keys = w.inspector._tab_keys
+            assert "Orologio" in keys, keys
+        # --- colori delle righe: attive e pronta per partire
+        ctrl.stop_all(0)
+        run(0.2)
+        assert row_color(sh, "active").name() == ROW_COLORS["active"]
+        sh.settings["list_colors"] = {"active": "#aa0000", "ready": "#0000aa"}
+        ctrl.start_cue(m1, cascade=False)
+        ctrl.set_playhead(sh.cues.index(m2))
+        mdl = w.model
+        bg = mdl.data(mdl.index(sh.cues.index(m1), C_NAME), Qt.BackgroundRole)
+        assert QColor(bg).name() == "#aa0000", QColor(bg).name()
+        bg = mdl.data(mdl.index(sh.cues.index(m2), C_NAME), Qt.BackgroundRole)
+        assert QColor(bg).name() == "#0000aa", QColor(bg).name()
+        from cuevivo.ui_dialogs import SettingsDialog
+        dlg = SettingsDialog(sh.settings, lambda *a: None, w, only=("lists",))
+        dlg.list_colors["wait"] = "#123456"
+        res = dlg.result_settings()
+        assert res["list_colors"]["wait"] == "#123456" and res["list_colors"]["active"] == "#aa0000"
+        dlg.reject()
+        assert tr("Orologio")
+    finally:
+        engine.time.localtime = real_lt
+        ctrl.stop_all(0)
+        run(0.2)
+        w.show_data.dirty = False
+
+
 def make_pdf(name, n=4):
     """PDF di prova: n pagine A4 orizzontali, ognuna di un colore diverso con il suo numero."""
     from PySide6.QtCore import QMarginsF, QRectF
@@ -8914,6 +9052,8 @@ if __name__ == "__main__":
     check("Ingresso video da flusso di rete (RTSP…): ffmpeg, audio del flusso, password nascosta, riprova",
           lambda: t_live_network(w))
     check("HTTPS: certificati anche dove Python non vede quelli del sistema (macOS)", t_ssl_context)
+    check("Cue Orologio: digitale, analogico, conto alla rovescia, cronometro, eventi, solo slave; colori delle liste",
+          lambda: t_clock_cue(w))
     check("Normalizza: LUFS delle cue, correzione relativa del volume, misuratore in tempo reale", lambda: t_normalize(w))
     check("durante il play: ispettore fermo sulla cue scelta, marker creati e spostati, «Ricomincia da qui»", lambda: t_markers_live(w))
     check("schermo 1366×768: la finestra non esce dallo schermo", lambda: t_small_screen(w))

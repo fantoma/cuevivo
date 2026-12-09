@@ -61,3 +61,10 @@
   for update checks, messages and plugins from the site): Python on macOS does not see the system certificates.
   `certifi` is now a requirement and is bundled in the packages, and without it the system certificate file is
   used; verification always stays on.
+- **Clock cue**: digital or analogue clock (computer time, not affected by pause), countdown and stopwatch on the
+  video output, with area, colours, background and font. Countdown: start time, warning before zero with colour
+  change and/or blinking and a beep at every blink, what happens at zero; stopwatch: maximum time (or none) and
+  split time. Beep and/or a cue to start at the start, at the warning / split time and at zero / maximum time.
+  It can be shown only on the connected slaves, like subtitles.
+- **Cue list colours** (Edit › Cue list colours…): row colours of active cues, of the cue ready to start (next GO)
+  and of waiting cues.

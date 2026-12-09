@@ -135,6 +135,7 @@ The web interface for phones and tablets and the start-up self-test messages are
 | **Image** | PNG, JPG, … duration (0 = until stopped), fade in/out, layer, opacity, crop, position and size; photos taken with the phone upright are shown upright (EXIF orientation), and so are phone videos with a rotation in their metadata |
 | **PDF** | Pages of a PDF file on the video output, like a sequence group: the first GO shows the first page, every following GO shows the next one (crossfade between pages, adjustable); after the last page GO goes on to the next cue and the last page stays (until stopped or for the cue's duration), or — with **“Stop the PDF when GO moves on to the next cue”** — the PDF fades out with its fade out as GO starts the next cue. Alt+→ / Alt+← next / previous page, ESC leaves the PDF. In the **Pages** tab every thumbnail has its own **checkbox** with the page number (ticking adds the page, unticking removes it; a hand-written order is kept and a new page goes at the end) or the pages are written as “1-3, 5, 8-” (any order, also repeated; none = all), and a double-click on a thumbnail jumps to that page while the cue is on output. The thumbnails are drawn in a background thread (visible pages first, also after scrolling) and kept in memory, so the tab opens at once even with long PDFs. Crop, size, position, perspective, opacity, fades and presets apply to the whole file, as for an image |
 | **Video input** | Live video from a capture card or webcam (UVC) or a network stream (RTSP from IP cameras and encoders, SRT, RTMP…) on every system, with its audio: no timeline, shown until stopped (or for the duration), with crop, position, perspective, masks, groups, presets and lip-sync delay of the audio (see “Live video inputs”) |
+| **Clock** | A clock on the video output, in its own area (position and size), with colours for digits / hands and background (also none) and its own font: **digital** or **analogue** clock with the computer's time (pause does not stop them), **countdown** or **stopwatch (timer)** (see “Clock cue”). Like subtitles it can be kept off this instance's screen and shown only on the connected slaves |
 | **Change preset** | Takes a running cue to one of its presets (audio: volume, matrix, output volumes, rack and sends; video: crop, offset, size, perspective, opacity) over the chosen transition time. It only applies to that run: the saved cue does not change. The target list also contains the **effect buses** (“Bus: name”) with their presets: numeric values (level, trims, effect parameters) fade, the rest changes at once |
 | **Bus control** | Changes an effect bus live: return level, mute, physical input on/off and its trim, and for each effect of the bus on/off and its parameters (only the items marked “change”). Numeric values fade over the transition time with the chosen shape. Each cue drives only the items it changes: two Bus control cues on the same bus that change different items work together, while if a newer cue changes an item that another one is still fading, the newer cue takes it over (also when its target value is the current one). An effect level at −60 dB switches the effect output off. The values stay until another cue changes them, the show is reloaded or “Restore” is pressed in the buses window; the saved bus does not change |
 | **Fade** | Takes the volume and/or opacity of another cue to a value, with duration and shape (S, linear, dB). Presets “Fade OUT + stop” and “Fade IN” (starts the target from silence) |
@@ -197,6 +198,8 @@ walk-in music, effects on call, emergency cues).
   cue carries a label with the name of its list, in the same colour; clicking the label opens that list with
   the cue selected (the playhead does not move).
 - STOP ALL, Pause and Resume act on all cues of all lists.
+- **Edit › Cue list colours…** sets the row colours of all lists of the show: **active cues** (running),
+  the **cue ready to start** (playhead, next GO) and **waiting cues** (pre-wait), each with “Default”.
 
 **GO on** (next to the GO button):
 - **MAIN**: GO always starts the standby cue of the MAIN, whatever tab you are looking at — you can prepare or
@@ -357,6 +360,26 @@ The text is drawn on the video output, above (or below, with the **layer**) the 
   drives the surtitle projector: while the cue runs on the master, the slave shows the same line (following the
   master's GO) or, for timed subtitles, follows the position of the master's audio/video file (pause and jumps
   included), without playing the media itself.
+
+## “Clock” cue
+
+The **Clock** tab chooses the type and the look:
+- **Area** (x, y, width, height in % of the output, with quick positions): the clock fills it; **colour** of
+  the digits (and, for the analogue clock, of the hands and of the second hand), **background** (dial for the
+  analogue clock) with its opacity — right-click: no background —, font and bold, fade in/out, layer.
+- **Digital clock** and **analogue clock** show the computer's time (seconds optional) and are not affected by
+  pause (neither the cue's nor Pause all).
+- **Countdown**: starts from the chosen time (hours, minutes, seconds). From the **warning** time before zero it
+  can change colour and/or blink, with a beep at every blink. **At zero** it stays on 00:00 blinking, the cue
+  ends, or it keeps counting (negative). Pause stops it.
+- **Stopwatch (timer)**: counts up from 0 to the **maximum time** (none = until stopped, never stopping by
+  itself); from the **split time** it can change colour and/or blink like the countdown; at the maximum time it
+  stays still, the cue ends or it keeps counting. Pause stops it.
+- **Events** (countdown and stopwatch): at the start, at the warning / split time and at zero / maximum time a
+  **beep** and/or a **cue to start**. The beeps go to the sound card chosen in the tab (default: the project's)
+  at their own volume (“Test” plays one).
+- **Do not send to the master screen**: as for subtitles, the clock appears only in the preview here and on the
+  screen of the connected (non-redundancy) slaves, with the master's time; beeps and cues are done by the master.
 
 ## “MIDI out” cue
 

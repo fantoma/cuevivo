@@ -384,6 +384,14 @@ class CueTableModel(QAbstractTableModel):
                         return tr("T {0} frasi · «{1}»", len(ps), first[:50])
                     t = (cue.text_content or "").replace("\n", " / ")
                     return tr("T «{0}»", t[:60]) if t else tr("— nessun testo —")
+                if cue.type == "clock":
+                    from .clock_render import CLOCK_MODE_LABELS, fmt_hms
+                    lab = CLOCK_MODE_LABELS.get(cue.clock_mode, cue.clock_mode)
+                    if cue.clock_mode == "countdown":
+                        lab += f" · {fmt_hms(float(cue.clock_cd_start or 0))}"
+                    elif cue.clock_mode == "timer" and float(cue.clock_tm_max or 0) > 0:
+                        lab += f" · max {fmt_hms(float(cue.clock_tm_max))}"
+                    return "◷ " + lab + (tr(" · solo slave") if cue.clock_no_master else "")
                 if cue.type == "midiout":
                     lines = [l.strip() for l in (cue.mo_msgs or "").splitlines() if l.strip() and not l.strip().startswith("#")]
                     return (f"♫ {cue.mo_port or 'predefinita'}: " + " · ".join(lines[:3]) + (" …" if len(lines) > 3 else "")) if lines else tr("— nessun messaggio —")
@@ -517,11 +525,11 @@ class CueTableModel(QAbstractTableModel):
             if cue.type == "group" and st is None and idx.row() != self.ctrl.playhead:
                 return QColor(52, 44, 78)        # riga del gruppo
             if st is not None and not isinstance(st, float):
-                return QColor(30, 70, 45)
+                return row_color(self.show, "active")
             if isinstance(st, float):
-                return QColor(70, 60, 25)
+                return row_color(self.show, "wait")
             if idx.row() == self.ctrl.playhead:
-                return QColor(32, 52, 78)   # cue in standby (prossimo GO)
+                return row_color(self.show, "ready")   # cue in standby (prossimo GO)
             if cue.color:                   # colore scelto dall'utente (anche casella del GRID)
                 c = QColor(cue.color)
                 c.setAlpha(110 if col == C_NUM else 60)
@@ -731,6 +739,19 @@ class StateDelegate(QStyledItemDelegate):
         return super().helpEvent(event, view, opt, idx)
 
 
+# sfondo delle righe delle liste cue secondo lo stato (show settings["list_colors"], si cambiano in
+# Modifica › Colori delle liste cue…): in esecuzione, pronta per il GO (playhead), in attesa del pre-wait
+ROW_COLORS = {"active": "#1e462d", "ready": "#20344e", "wait": "#463c19"}
+ROW_COLOR_LABELS = {"active": tr("Cue attive (in esecuzione)"), "ready": tr("Cue pronta per partire (prossimo GO)"),
+                    "wait": tr("Cue in attesa (pre-wait)")}
+
+
+def row_color(show, key):
+    cols = (getattr(show, "settings", None) or {}).get("list_colors") or {}
+    c = QColor(str(cols.get(key) or ROW_COLORS[key]))
+    return c if c.isValid() else QColor(ROW_COLORS[key])
+
+
 LIST_COLORS = [QColor(70, 110, 170), QColor(150, 90, 170), QColor(40, 140, 140), QColor(180, 110, 50),
                QColor(160, 70, 100), QColor(90, 140, 60), QColor(120, 100, 70), QColor(70, 90, 150)]
 
@@ -776,7 +797,7 @@ class ActivePanel(QWidget):
 
     ROW_H = 50
     SCALES = (0.7, 1.0, 1.4, 2.0)                # dimensione delle righe: compatta, normale, grande, enorme
-    MEDIA_TYPES = ("audio", "video", "image", "pdf", "live", "text")
+    MEDIA_TYPES = ("audio", "video", "image", "pdf", "live", "text", "clock")
 
     def __init__(self, ctrl, parent=None):
         super().__init__(parent)

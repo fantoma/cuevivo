@@ -9,7 +9,7 @@ import weakref
 from .appinfo import PROTOCOL_ID
 from .system import local_path, portable_rel
 
-CUE_TYPES = ["audio", "video", "image", "pdf", "live", "text", "group", "groupexit", "fade", "preset", "control", "stoppanel",
+CUE_TYPES = ["audio", "video", "image", "pdf", "live", "text", "clock", "group", "groupexit", "fade", "preset", "control", "stoppanel",
              "osc", "midiout", "projector", "mixer", "switcher", "buscontrol", "fullscreen", "wait", "memo", "link"]
 TYPE_LABELS = {
     "audio": tr("Audio"), "video": tr("Video"), "image": tr("Immagine"), "pdf": tr("PDF"), "fade": tr("Fade"),
@@ -17,12 +17,13 @@ TYPE_LABELS = {
     "preset": tr("Cambia preset"), "control": tr("Comando"), "osc": "OSC", "projector": tr("Proiettore"), "mixer": tr("Mixer"),
     "switcher": tr("Regia video"),
     "group": tr("Gruppo"), "groupexit": tr("Esci dal gruppo"), "text": tr("Testo"), "midiout": tr("MIDI out"),
+    "clock": tr("Orologio"),
     "wait": tr("Attesa"), "memo": tr("Memo"), "stoppanel": tr("Stop panel"),
     "fullscreen": tr("Schermo intero"), "buscontrol": tr("Controllo bus"), "link": tr("Collegamento"),
 }
 TYPE_ICONS = {
     "audio": "♪", "video": "▶", "image": "▣", "pdf": "▤", "live": "◉", "fade": "◢", "preset": "⇢", "control": "⌘", "projector": "⌖",
-    "osc": "⇄", "wait": "⧗", "memo": "✎", "mixer": "≣", "group": "◫", "groupexit": "⇥", "text": "T", "midiout": "♫",
+    "osc": "⇄", "wait": "⧗", "memo": "✎", "mixer": "≣", "group": "◫", "groupexit": "⇥", "text": "T", "midiout": "♫", "clock": "◷",
     "stoppanel": "⊠", "switcher": "◧", "fullscreen": "⛶", "buscontrol": "⇶", "link": "↪",
 }
 
@@ -239,6 +240,28 @@ class Cue:
         # «non inviare allo schermo master»: sullo schermo di questa istanza il testo non va (si vede solo
         # nell'anteprima) a meno che sia uno slave collegato non di ridondanza, che lo mostra
         "text_no_master": False,
+        # cue Orologio: «digital» / «analog» (ora del computer, la pausa non conta), «countdown» (conto alla
+        # rovescia da clock_cd_start s), «timer» (cronometro fino a clock_tm_max s, 0 = senza fine)
+        "clock_mode": "digital",
+        "clock_area": [35.0, 40.0, 30.0, 20.0],        # x, y, larghezza, altezza in % dell'uscita
+        "clock_color": "#ffffff", "clock_bg": "#000000", "clock_bg_opacity": 60.0,
+        "clock_accent": "#ff3b30",                      # lancetta dei secondi (analogico)
+        "clock_font": "Sans Serif", "clock_bold": True,
+        "clock_seconds": True,                          # digitale e analogico: secondi visibili
+        "clock_fade": 0.5,                              # dissolvenza di entrata e di uscita (s)
+        # come i testi: non va sullo schermo di questa istanza (solo anteprima), sì sugli slave normali
+        "clock_no_master": False,
+        "clock_cd_start": 300.0, "clock_cd_warn": 10.0,     # conto alla rovescia: partenza e avviso (s da zero)
+        "clock_tm_max": 0.0, "clock_tm_partial": 0.0,       # cronometro: tempo massimo e parziale (0 = nessuno)
+        # dall'avviso (o dal parziale): colore diverso e/o lampeggio, beep a ogni lampeggio
+        "clock_warn_color": "#ff3030", "clock_warn_recolor": True, "clock_warn_blink": True,
+        "clock_blink_beep": False,
+        # alla fine (zero / tempo massimo): «hold» resta fermo, «stop» la cue finisce, «over» continua a contare
+        "clock_end": "hold",
+        # eventi: beep e cue da avviare alla partenza, all'avviso (parziale) e alla fine (zero / massimo)
+        "clock_beep_start": False, "clock_beep_warn": False, "clock_beep_end": True,
+        "clock_cue_start": "", "clock_cue_warn": "", "clock_cue_end": "",
+        "clock_beep_db": -6.0,                          # volume dei beep (uscita: audio_device della cue)
         # cue PDF: pagine mostrate (indici da 0, nell'ordine; vuoto = tutte) e dissolvenza tra le pagine (s)
         "pdf_pages": [], "pdf_fade": 0.3,
         # cue PDF: dopo l'ultima pagina il GO che passa alla cue successiva la ferma (con il suo fade out)
@@ -267,7 +290,7 @@ class Cue:
         return self.type in ("audio", "video", "image", "pdf")
 
     def is_visual(self):
-        return self.type in ("video", "image", "pdf", "live", "text")
+        return self.type in ("video", "image", "pdf", "live", "text", "clock")
 
     def to_dict(self, base_dir=None):
         d = {"id": self.id, "type": getattr(self, "_orig_type", None) or self.type}

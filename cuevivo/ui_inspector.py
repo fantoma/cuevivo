@@ -22,9 +22,10 @@ from .inspector.switcher import SwitcherTabMixin
 from .inspector.presets import PresetBar  # noqa: F401  (importata anche da qui)
 from .inspector.projector import ProjectorTabMixin
 from .inspector.text import TextTabMixin
+from .inspector.clock import ClockTabMixin
 
 
-class Inspector(MediaTabsMixin, TextTabMixin, ControlTabsMixin, MixerTabMixin, SwitcherTabMixin, ProjectorTabMixin,
+class Inspector(MediaTabsMixin, TextTabMixin, ClockTabMixin, ControlTabsMixin, MixerTabMixin, SwitcherTabMixin, ProjectorTabMixin,
                 QWidget):
     edited = Signal(bool)        # True se è cambiato il file (va ricaricato)
     testRequested = Signal(str)  # id cue da provare
@@ -394,6 +395,8 @@ class Inspector(MediaTabsMixin, TextTabMixin, ControlTabsMixin, MixerTabMixin, S
             add(self._tab_switcher(), tr("Regia video"), key="Regia video")
         if t == "text":
             add(self._tab_text(), tr("Testo"), key="Testo")
+        if t == "clock":
+            add(self._tab_clock(), tr("Orologio"), key="Orologio")
         if t == "midiout":
             add(self._tab_midiout(), tr("MIDI out"), key="MIDI out")
         if t == "group":

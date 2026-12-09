@@ -659,6 +659,9 @@ class MainWindow(HardwareMixin, ClusterMixin, PlaybackMixin, EditingMixin, Group
         sc.activated.connect(self.redo)
         m.addSeparator()
         add(m, tr("Cronologia…"), self.history_dialog, "Ctrl+H")
+        m.addSeparator()
+        add(m, tr("Colori delle liste cue…"),
+            lambda: self.settings_dialog(only=("lists",), title=tr("Colori delle liste cue")))
         self._history_changed()
 
         m = mb.addMenu(tr("&Cue"))
@@ -1025,6 +1028,7 @@ class MainWindow(HardwareMixin, ClusterMixin, PlaybackMixin, EditingMixin, Group
             self.show_data.settings = d.result_settings()
             self.show_data.dirty = True
             self._apply_settings(old=old)
+            self.model.refresh()                     # colori delle righe delle liste
 
     def _master_changed(self, v):
         db = v / 10.0

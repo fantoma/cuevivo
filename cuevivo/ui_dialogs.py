@@ -36,7 +36,7 @@ MIDI_CONTROLS = [
 
 
 class SettingsDialog(QDialog):
-    PAGES = ("audio", "osc", "midi", "web", "instances")
+    PAGES = ("audio", "osc", "midi", "web", "instances", "lists")
 
     def __init__(self, settings, learn_fn, parent=None, rescan_fn=None, web_fn=None, only=None, title=None):
         """only: schede da mostrare (chiavi di PAGES; None = tutte). Le altre si costruiscono comunque (nascoste),
@@ -54,7 +54,8 @@ class SettingsDialog(QDialog):
         pages = []
         self._hidden_pages = []                # schede non mostrate: restano vive per result_settings
         shown = tuple(only) if only else self.PAGES
-        for key, ptitle in zip(self.PAGES, (tr("Audio"), "OSC", "MIDI", tr("Interfaccia web"), tr("Istanze"))):
+        for key, ptitle in zip(self.PAGES, (tr("Audio"), "OSC", "MIDI", tr("Interfaccia web"), tr("Istanze"),
+                                            tr("Liste cue"))):
             w = QWidget()
             pages.append(QVBoxLayout(w))
             sa = QScrollArea()                 # ogni scheda scorre: i controlli non vengono mai schiacciati
@@ -362,6 +363,7 @@ class SettingsDialog(QDialog):
         ni.setStyleSheet("color:#888;")
         fi.addRow(ni)
         pages[4].addWidget(gi)
+        pages[5].addWidget(self._lists_page())
 
         bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         bb.accepted.connect(self.accept)
@@ -736,8 +738,52 @@ class SettingsDialog(QDialog):
         self._fill_devices()
         self._fill_preview_devices()
 
+    def _lists_page(self):
+        """Colori delle righe delle liste cue (MAIN e PANEL) secondo lo stato della cue."""
+        from PySide6.QtGui import QColor
+        from PySide6.QtWidgets import QColorDialog
+        from .ui_cuelist import ROW_COLOR_LABELS, ROW_COLORS
+        g = QGroupBox(tr("Colori delle righe"))
+        f = QFormLayout(g)
+        self.list_colors = dict(ROW_COLORS)
+        self.list_colors.update({k: v for k, v in (self.s.get("list_colors") or {}).items() if k in ROW_COLORS})
+        self.list_color_btns = {}
+        for key in ROW_COLORS:
+            row = QHBoxLayout()
+            b = QPushButton()
+            b.setFixedWidth(90)
+
+            def paint(b=b, key=key):
+                b.setStyleSheet(f"background:{self.list_colors[key]};")
+
+            def pick(_c=False, b=b, key=key, paint=paint):
+                c = QColorDialog.getColor(QColor(self.list_colors[key]), self, ROW_COLOR_LABELS[key])
+                if c.isValid():
+                    self.list_colors[key] = c.name()
+                    paint()
+
+            def reset(_c=False, key=key, paint=paint):
+                self.list_colors[key] = ROW_COLORS[key]
+                paint()
+            paint()
+            b.clicked.connect(pick)
+            row.addWidget(b)
+            r = QPushButton(tr("Predefinito"))
+            r.clicked.connect(reset)
+            row.addWidget(r)
+            row.addStretch(1)
+            f.addRow(ROW_COLOR_LABELS[key], row)
+            self.list_color_btns[key] = b
+        note = QLabel(tr("Valgono per tutte le liste dello show (MAIN e PANEL). Il colore scelto per una singola "
+                         "cue si vede quando non è né attiva né pronta."))
+        note.setWordWrap(True)
+        note.setStyleSheet("color:#888;")
+        f.addRow(note)
+        return g
+
     def result_settings(self):
         s = self.s
+        s["list_colors"] = {k: v for k, v in self.list_colors.items()}
         s["audio_device"] = self.dev.currentData()
         s["device_channels"] = {k: sp.value() for k, sp in self.ch_spins.items() if sp.value() > 0}
         s["master_db"] = self.master.value()
