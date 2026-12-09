@@ -1,6 +1,7 @@
 """Ingressi video dal vivo: schede di acquisizione UVC e webcam (Qt Multimedia: V4L2 su Linux, Media Foundation
-su Windows, AVFoundation su macOS), più una sorgente di prova interna (barre e orologio) per programmare senza
-scheda.
+su Windows, AVFoundation su macOS), flussi di rete (RTSP di telecamere IP ed encoder, SRT, RTMP, HTTP: letti con
+ffmpeg a bassa latenza, audio del flusso compreso) e una sorgente di prova interna (barre e orologio) per
+programmare senza scheda.
 
 - Gli ingressi sono nelle impostazioni dello show (settings["video_inputs"]): nome, scheda (riconosciuta per
   identità, poi per nome), formato (risoluzione, fps, tipo di pixel), audio (scheda, canali), ritardo dell'audio
@@ -23,6 +24,9 @@ from PySide6.QtCore import QObject, Qt, QThread, QTimer, Signal
 from .i18n import tr
 
 TEST_ID = "__test__"           # sorgente di prova interna
+NET_ID = "__net__"             # flusso di rete (indirizzo in spec["url"])
+STREAM_AUDIO = "__stream__"    # audio dell'ingresso: quello del flusso di rete (non una scheda audio)
+NET_SCHEMES = ("rtsp", "rtsps", "rtmp", "rtmps", "srt", "udp", "rtp", "http", "https", "tcp")
 # l'uscita disegna con il processore (motore classico): ogni fotogramma serve come QImage, convertito nel thread
 # dell'ingresso; con l'uscita su GPU solo i fotogrammi compressi (MJPEG) si decodificano lì (lo imposta make_output)
 CPU_IMAGES = False
@@ -50,7 +54,8 @@ def format_label(f):
 def list_devices():
     """[{id, name, formats: [{w, h, fps, pixel}]}]: prima la sorgente di prova, poi le schede del sistema."""
     out = [{"id": TEST_ID, "name": tr("Barre di prova (senza scheda)"),
-            "formats": [{"w": w, "h": h, "fps": f, "pixel": "RGB"} for w, h, f in TEST_FORMATS]}]
+            "formats": [{"w": w, "h": h, "fps": f, "pixel": "RGB"} for w, h, f in TEST_FORMATS]},
+           {"id": NET_ID, "name": tr("Flusso di rete (RTSP, SRT, RTMP…)"), "formats": []}]
     try:
         from PySide6.QtMultimedia import QMediaDevices
         devs = QMediaDevices.videoInputs()
@@ -239,6 +244,38 @@ class Stats:
         with self.lock:
             v = sorted(self.disp)
         return v[len(v) // 2] * 1000.0 if v else None
+
+
+class NetStats(Stats):
+    """Statistiche di un flusso di rete: i fotogrammi arrivano a gruppi (pacchetti, buffer di ffmpeg), quindi un
+    buco tra due arrivi non vuol dire un fotogramma perso. Persi = quelli che mancano rispetto agli fps del
+    flusso, contati dall'inizio (o dall'ultimo azzeramento)."""
+
+    def __init__(self):
+        super().__init__()
+        self._t0 = None
+        self._n0 = 0
+
+    def arrive(self, t):
+        with self.lock:
+            q = self._times
+            q.append(t)
+            while q and t - q[0] > self.WINDOW:
+                q.popleft()
+            self.frames += 1
+            if self._t0 is None:
+                self._t0, self._n0 = t, self.frames
+            elif self.nominal > 0:
+                expected = (t - self._t0) * self.nominal
+                got = self.frames - self._n0
+                self.lost = max(self.lost, int(expected - got - 2))      # 2 di tolleranza per il ritmo
+
+    def restart(self):
+        with self.lock:
+            self._times.clear()
+            self._t0 = None
+            self.lost = 0
+        self.dropped = 0
 
 
 def note_shown(refs, now=None):
@@ -567,6 +604,318 @@ class _CamThread(QThread):
             except RuntimeError:
                 pass
 
+# ------------------------------------------------------------------ flussi di rete
+def redact_url(url):
+    """Indirizzo da mostrare (diagnostica, messaggi): senza la password."""
+    import re
+    return re.sub(r"(://[^:/@\s]+):[^@/\s]*@", r"\1:***@", str(url or ""))
+
+
+def url_scheme(url):
+    u = str(url or "").strip()
+    return u.split("://", 1)[0].lower() if "://" in u else ""
+
+
+def is_network_url(url):
+    return url_scheme(url) in NET_SCHEMES
+
+
+_FF_MAJOR = {}
+
+
+def ffmpeg_major(ffmpeg):
+    """Versione principale di ffmpeg (0 se non si capisce): le opzioni dei flussi sono cambiate con la 5."""
+    if ffmpeg not in _FF_MAJOR:
+        import re
+        import subprocess
+        from .system import subprocess_flags
+        v = 0
+        try:
+            out = subprocess.run([ffmpeg, "-hide_banner", "-version"], capture_output=True, timeout=10,
+                                 **subprocess_flags()).stdout.decode("utf-8", "replace")
+            m = re.search(r"version\s+n?(\d+)\.", out)
+            v = int(m.group(1)) if m else 0
+        except Exception:  # noqa: BLE001
+            v = 0
+        _FF_MAJOR[ffmpeg] = v
+    return _FF_MAJOR[ffmpeg]
+
+
+def ffmpeg_args(ffmpeg, spec, audio_port=None, major=None):
+    """Comando ffmpeg per un flusso: video grezzo (RGB0) sull'uscita standard, audio del flusso (f32, 48 kHz,
+    stereo) su una connessione TCP locale. Buffer al minimo; un file locale (prove, riserva) va a velocità reale
+    e in loop."""
+    url = str(spec.get("url") or "").strip()
+    a = ["-hide_banner", "-nostdin", "-loglevel", "info", "-nostats"]
+    if is_network_url(url):
+        a += ["-fflags", "nobuffer", "-flags", "low_delay", "-probesize", "500000", "-analyzeduration", "1000000"]
+        sch = url_scheme(url)
+        if sch in ("rtsp", "rtsps"):
+            tr_ = str(spec.get("transport") or "tcp")
+            if tr_ in ("tcp", "udp"):
+                a += ["-rtsp_transport", tr_]
+            major = ffmpeg_major(ffmpeg) if major is None else major
+            # µs: un flusso fermo si chiude (e si riprova). Prima della 5 «-timeout» voleva dire «resta in
+            # ascolto» (server): lì l'opzione era «-stimeout»; le versioni «master» non hanno un numero
+            a += ["-stimeout" if 0 < major < 5 else "-timeout", "5000000"]
+        elif sch in ("http", "https", "rtmp", "rtmps", "tcp"):
+            a += ["-rw_timeout", "5000000"]
+    else:
+        a += ["-re", "-stream_loop", "-1"]
+    a += ["-i", url, "-map", "0:v:0", "-an", "-sn", "-dn", "-pix_fmt", "rgb0", "-f", "rawvideo", "pipe:1"]
+    if audio_port:
+        a += ["-map", "0:a:0?", "-vn", "-sn", "-dn", "-ac", "2", "-ar", "48000", "-f", "f32le",
+              f"tcp://127.0.0.1:{int(audio_port)}"]
+    return [ffmpeg] + a
+
+
+class NetworkSource(CameraSource):
+    """Flusso di rete letto da ffmpeg (incluso nel pacchetto): i fotogrammi arrivano già decodificati
+    sull'uscita standard e si leggono in un thread proprio, tenendo solo l'ultimo come per le schede. L'audio del
+    flusso, se chiesto, arriva su una connessione TCP locale e va nell'ingresso audio (StreamAudio). Se il
+    flusso cade si riprova da soli ogni pochi secondi.
+
+    Con ffmpeg la latenza è quella della rete e della telecamera (decine di ms in locale): il lettore di Qt
+    Multimedia ne aggiungeva quasi un secondo."""
+    RETRY = 2.0
+    START_TIMEOUT = 15.0
+
+    def __init__(self, spec):
+        super().__init__(spec)
+        self.proc = None
+        self.audio_sink = None           # StreamAudio dell'ingresso (InputManager.acquire_audio)
+        self.state = ""
+        self.size = None
+        self.decoder = "ffmpeg"
+        self.log = collections.deque(maxlen=30)
+        self.stats = NetStats()
+        self._settle = None
+        self._net_stop = threading.Event()
+        self._reader = None
+
+    def wants_audio(self):
+        a = self.spec.get("audio") or {}
+        return bool(a.get("on")) and (a.get("device") or "") == STREAM_AUDIO
+
+    def open(self, threaded=None):
+        self.close()
+        from .media import FFMPEG
+        url = str(self.spec.get("url") or "").strip()
+        if not FFMPEG:
+            self.error = tr("ffmpeg non trovato: serve per i flussi di rete")
+            return
+        if not url or url.endswith("://"):
+            self.error = tr("indirizzo del flusso mancante")
+            return
+        self.error = ""
+        self.state = tr("collegamento…")
+        self._start_worker()
+        self._net_stop = threading.Event()
+        self._reader = threading.Thread(target=self._run, args=(FFMPEG, self._net_stop), name="live-net",
+                                        daemon=True)
+        self._reader.start()
+
+    # ---- thread del flusso
+    def _run(self, ffmpeg, stop):
+        while not stop.is_set():
+            t0 = time.monotonic()
+            try:
+                self._once(ffmpeg, stop)
+            except Exception as e:  # noqa: BLE001 - il thread non deve morire: si riprova
+                self.log.append(str(e))
+            if stop.is_set():
+                break
+            err = self._last_error() or tr("il flusso si è interrotto")
+            self.error = tr("{0} — riprovo tra {1:.0f} s", err, self.RETRY)
+            self.state = tr("interrotto")
+            stop.wait(self.RETRY if time.monotonic() - t0 > 1.0 else self.RETRY * 2)
+
+    def _last_error(self):
+        keys = ("error", "Error", "failed", "refused", "timed out", "Unauthorized", "not found", "Invalid",
+                "No route", "unreachable", "401", "404")
+        for line in reversed(self.log):
+            if any(k in line for k in keys):
+                return redact_url(line.strip())[:200]
+        return ""
+
+    def _once(self, ffmpeg, stop):
+        import re
+        import socket
+        import subprocess
+        from .system import subprocess_flags
+        srv = None
+        port = None
+        if self.wants_audio():
+            srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            srv.bind(("127.0.0.1", 0))
+            srv.listen(1)
+            srv.settimeout(0.5)
+            port = srv.getsockname()[1]
+        args = ffmpeg_args(ffmpeg, self.spec, port)
+        p = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                             bufsize=0, **subprocess_flags())
+        self.proc = p
+        size_ev = threading.Event()
+
+        def errs():
+            out_sec = False
+            for raw in iter(p.stderr.readline, b""):
+                line = raw.decode("utf-8", "replace").rstrip()
+                self.log.append(line)
+                if line.startswith("Output #0"):
+                    out_sec = True
+                m = re.search(r"Video: .*?(\d+(?:\.\d+)?) fps", line)
+                if m and not out_sec:
+                    self.stats.nominal = float(m.group(1))
+                if out_sec and self.size is None:
+                    m = re.search(r"Video: rawvideo.*?\b(\d{2,5})x(\d{2,5})\b", line)
+                    if m:
+                        self.size = (int(m.group(1)), int(m.group(2)))
+                        size_ev.set()
+        self.size = None
+        te = threading.Thread(target=errs, name="live-net-log", daemon=True)
+        te.start()
+        ta = None
+        if srv is not None:
+            ta = threading.Thread(target=self._audio, args=(srv, p, stop), name="live-net-audio", daemon=True)
+            ta.start()
+        try:
+            t_end = time.monotonic() + self.START_TIMEOUT
+            while not size_ev.wait(0.2):
+                if stop.is_set() or p.poll() is not None:
+                    return
+                if time.monotonic() > t_end:
+                    self.log.append(tr("nessuna immagine dal flusso entro {0:.0f} s", self.START_TIMEOUT))
+                    return
+            w, h = self.size
+            self._settle = None
+            n = w * h * 4
+            buf = bytearray(n)
+            mv = memoryview(buf)
+            self.error = ""
+            self.state = tr("in onda {0}×{1}", w, h)
+            from PySide6.QtGui import QImage
+            while not stop.is_set():
+                got = 0
+                while got < n:
+                    k = p.stdout.readinto(mv[got:])
+                    if not k:
+                        return
+                    got += k
+                t = time.monotonic()
+                t0 = time.perf_counter()
+                img = QImage(bytes(buf), w, h, w * 4, QImage.Format_RGBX8888).copy()
+                self.incoming_image(img, t)
+                dt = (time.perf_counter() - t0) * 1000.0
+                st = self.stats
+                st.decode_ms = dt if st.decode_ms <= 0 else st.decode_ms * 0.9 + dt * 0.1
+        finally:
+            try:
+                p.kill()
+            except OSError:
+                pass
+            try:
+                p.wait(2)
+            except Exception:  # noqa: BLE001
+                pass
+            for f in (p.stdout, p.stderr):
+                try:
+                    f.close()
+                except OSError:
+                    pass
+            if srv is not None:
+                srv.close()
+            if self.proc is p:
+                self.proc = None
+
+    SETTLE = 2.0
+
+    def incoming_image(self, img, t):
+        """Un fotogramma decodificato (thread del flusso; usato anche dalle prove). All'avvio ffmpeg consegna di
+        fila quello che la telecamera aveva già mandato: i primi secondi non contano per persi e scartati."""
+        if self._settle is None:
+            self._settle = t + self.SETTLE
+        elif self._settle and t >= self._settle:
+            self._settle = 0.0
+            self.stats.restart()                   # la raffica iniziale non conta
+        self.stats.arrive(t)
+        self.stats.gui_thread = False
+        self.last_img = img
+        if t - self._thumb_t >= PREVIEW_EVERY:
+            self._thumb_t = t
+            self.thumb = make_thumb(img)
+        self.post(frame_from_image(img), t, img)
+
+    def _audio(self, srv, p, stop):
+        conn = None
+        while conn is None and not stop.is_set() and p.poll() is None:
+            try:
+                conn, _ = srv.accept()
+            except OSError:
+                continue
+        if conn is None:
+            return
+        conn.settimeout(1.0)
+        rest = b""
+        try:
+            while not stop.is_set():
+                try:
+                    data = conn.recv(16384)
+                except OSError:
+                    if p.poll() is not None:
+                        break
+                    continue
+                if not data:
+                    break
+                data = rest + data
+                k = len(data) - len(data) % 8               # campioni stereo float32 interi
+                rest = data[k:]
+                sink = self.audio_sink
+                if k and sink is not None:
+                    sink.push(np.frombuffer(data[:k], np.float32).reshape(-1, 2).copy())
+        finally:
+            conn.close()
+
+    def active(self):
+        return self.proc is not None and self.proc.poll() is None and not self.error
+
+    def close(self):
+        stop = getattr(self, "_net_stop", None)
+        if stop is not None:
+            stop.set()
+        p = getattr(self, "proc", None)
+        if p is not None:
+            try:
+                p.kill()
+            except OSError:
+                pass
+        r = getattr(self, "_reader", None)
+        self._reader = None
+        if r is not None and r is not threading.current_thread():
+            r.join(3.0)
+        self.state = ""
+        super().close()
+
+
+class StreamAudio:
+    """Audio di un flusso di rete come ingresso audio dello show: stessa coda e stessi lettori (LiveTap) di un
+    ingresso della scheda audio, ma i campioni arrivano da NetworkSource."""
+
+    def __new__(cls, *a, **k):
+        from .audio_input import LiveInput
+
+        class _StreamAudio(LiveInput):
+            def open(self):
+                self.error = ""
+
+            def close(self):
+                with self.lock:
+                    self.buf = np.zeros((0, 2), np.float32)
+                    self.primed = False
+        obj = _StreamAudio()
+        obj.stream_audio = True
+        return obj
+
 
 class TestSource(Source):
     """Barre di colore, una barra che scorre e l'orologio: per programmare senza scheda (e per le prove, con
@@ -643,10 +992,19 @@ def default_input(n=1, device=None):
                    "formats": [{"w": 1280, "h": 720, "fps": 30.0, "pixel": "RGB"}]}
     f = (d.get("formats") or [{"w": 1280, "h": 720, "fps": 30.0, "pixel": ""}])[0]
     import uuid
-    return {"id": uuid.uuid4().hex[:10], "name": tr("Ingresso {0}", n), "device": d["id"], "device_name": d["name"],
-            "width": f["w"], "height": f["h"], "fps": f["fps"], "pixel": f.get("pixel", ""),
-            "audio": {"on": False, "device": "", "ch": 1, "ch2": 2},
-            "audio_delay_ms": 0.0, "display_delay_ms": 0.0, "measured": {}}
+    out = {"id": uuid.uuid4().hex[:10], "name": tr("Ingresso {0}", n), "device": d["id"], "device_name": d["name"],
+           "width": f["w"], "height": f["h"], "fps": f["fps"], "pixel": f.get("pixel", ""),
+           "audio": {"on": False, "device": "", "ch": 1, "ch2": 2},
+           "audio_delay_ms": 0.0, "display_delay_ms": 0.0, "measured": {}}
+    if d["id"] == NET_ID:
+        out.update(url="rtsp://", transport="tcp", width=0, height=0, fps=0, pixel="")
+        out["audio"] = {"on": True, "device": STREAM_AUDIO, "ch": 1, "ch2": 2}
+    return out
+
+
+def source_class(spec):
+    dev = (spec or {}).get("device")
+    return TestSource if dev == TEST_ID else NetworkSource if dev == NET_ID else CameraSource
 
 
 class InputManager(QObject):
@@ -677,11 +1035,14 @@ class InputManager(QObject):
             if new is None:
                 continue
             o = old.get(iid) or {}
-            if any(o.get(k) != new.get(k) for k in ("device", "device_name", "width", "height", "fps", "pixel")):
+            keys = ("device", "device_name", "width", "height", "fps", "pixel", "url", "transport")
+            net_audio = new.get("device") == NET_ID and \
+                self._net_audio(o) != self._net_audio(new)          # audio del flusso: ffmpeg da rifare
+            if net_audio or any(o.get(k) != new.get(k) for k in keys):
                 # formato o scheda cambiati: si riapre; le cue in corso si ricollegano (segnale changed)
                 old_src = ent[0]
                 old_src.close()
-                if (new.get("device") == TEST_ID) == isinstance(old_src, TestSource):
+                if type(old_src) is source_class(new):
                     old_src.spec = dict(new)
                     old_src.stats.nominal = float(new.get("fps") or 0)
                     old_src.open()
@@ -689,24 +1050,47 @@ class InputManager(QObject):
                     src = self._make(new)
                     src.hooks = old_src.hooks
                     ent[0] = src
+                self._link_audio(iid)
         for iid, ent in list(self.audio.items()):
             a = (self.specs.get(iid) or {}).get("audio") or {}
             if self._asig(a) != ent[2]:
                 ent[0].close()
+                want_stream = (a.get("device") or "") == STREAM_AUDIO
+                if want_stream != bool(getattr(ent[0], "stream_audio", False)):
+                    # da scheda audio ad audio del flusso (o il contrario): oggetto nuovo, stessi lettori
+                    from .audio_input import LiveInput
+                    new = StreamAudio() if want_stream else LiveInput()
+                    new.taps, new.listeners = ent[0].taps, ent[0].listeners
+                    ent[0] = new
                 ent[0].device, ent[0].ch, ent[0].ch2 = a.get("device") or "", int(a.get("ch") or 1), \
                     int(a.get("ch2") or 0)
                 ent[2] = self._asig(a)
                 if a.get("on"):
                     ent[0].open()
+                self._link_audio(iid)
         self.changed.emit()
 
     def spec(self, iid):
         return self.specs.get(str(iid or ""))
 
+    @staticmethod
+    def _net_audio(spec):
+        a = (spec or {}).get("audio") or {}
+        return bool(a.get("on")) and (a.get("device") or "") == STREAM_AUDIO
+
     def _make(self, spec):
-        src = TestSource(spec) if spec.get("device") == TEST_ID else CameraSource(spec)
+        src = source_class(spec)(spec)
+        ent = self.audio.get(str(spec.get("id")))
+        if isinstance(src, NetworkSource) and ent is not None and getattr(ent[0], "stream_audio", False):
+            src.audio_sink = ent[0]
         src.open()
         return src
+
+    def _link_audio(self, iid):
+        """L'audio del flusso va nell'ingresso audio dell'ingresso (se tutti e due sono aperti)."""
+        ent, src = self.audio.get(iid), self.source(iid)
+        if isinstance(src, NetworkSource):
+            src.audio_sink = ent[0] if ent is not None and getattr(ent[0], "stream_audio", False) else None
 
     # ---- video
     def acquire(self, iid, who=""):
@@ -777,10 +1161,16 @@ class InputManager(QObject):
             return None, None
         ent = self.audio.get(spec["id"])
         if ent is None:
-            from .audio_input import LiveInput
-            live = LiveInput(a.get("device"), a.get("ch"), a.get("ch2"))
+            if (a.get("device") or "") == STREAM_AUDIO:
+                if spec.get("device") != NET_ID:
+                    return None, None
+                live = StreamAudio()
+            else:
+                from .audio_input import LiveInput
+                live = LiveInput(a.get("device"), a.get("ch"), a.get("ch2"))
             live.open()
             ent = self.audio[spec["id"]] = [live, 0, self._asig(a)]
+            self._link_audio(spec["id"])
         ent[1] += 1
         return ent[0], ent[0].tap()
 
@@ -794,6 +1184,7 @@ class InputManager(QObject):
         if ent[1] <= 0:
             ent[0].close()
             self.audio.pop(iid, None)
+            self._link_audio(iid)
 
     def audio_delay(self, iid):
         """Ritardo dell'audio (s) per il lip sync: quello misurato o scelto, più il ritardo del display."""
@@ -830,6 +1221,8 @@ def status_text(mgr, iid):
     elif src.error:
         parts.append("⚠ " + src.error)
     else:
+        if getattr(src, "state", ""):
+            parts.append(src.state)
         st = src.stats
         parts.append(tr("{0:.1f} fps reali · {1} fotogrammi persi", st.fps, st.lost))
         if st.dropped:
@@ -862,6 +1255,7 @@ def diagnostics(mgr):
     for iid, spec in mgr.specs.items():
         src = mgr.source(iid)
         d = {"name": spec.get("name") or iid, "device": spec.get("device_name") or spec.get("device"),
+             "url": redact_url(spec.get("url")) if spec.get("device") == NET_ID else "",
              "format": format_label({"w": spec.get("width", 0), "h": spec.get("height", 0),
                                      "fps": spec.get("fps", 0), "pixel": spec.get("pixel")}),
              "open": src is not None, "error": getattr(src, "error", "") or ""}
@@ -871,7 +1265,8 @@ def diagnostics(mgr):
                      display_ms=st.display_ms(), users=mgr.sources.get(iid, [None, 0])[1],
                      holders=mgr.users(iid), threaded=getattr(src, "threaded", None),
                      fallback=getattr(src, "fallback", False),
-                     decoder=getattr(src, "decoder", ""), gui_thread=st.gui_thread)
+                     decoder=getattr(src, "decoder", ""), gui_thread=st.gui_thread,
+                     state=getattr(src, "state", ""))
         ent = mgr.audio.get(iid)
         if ent is not None:
             live = ent[0]

@@ -338,7 +338,15 @@ class DiagnosticsDialog(QDialog):
             head(tr("Ingressi video"))
             sp = "&nbsp;&nbsp;&nbsp;&nbsp;" if html else "    "
             for d in live_diag(mgr):
-                lines.append(("&nbsp;&nbsp;• " if html else "  - ") + f"{d['name']} — {d['device']} · {d['format']}")
+                if d.get("url"):        # flusso di rete: indirizzo (senza password) al posto del formato
+                    from html import escape
+                    u = escape(d["url"]) if html else d["url"]
+                    lines.append(("&nbsp;&nbsp;• " if html else "  - ") + f"{d['name']} — {u}")
+                else:
+                    lines.append(("&nbsp;&nbsp;• " if html else "  - ") +
+                                 f"{d['name']} — {d['device']} · {d['format']}")
+                if d.get("state") and not d["error"]:
+                    row(sp + tr("Stato"), d["state"])
                 if d["error"]:
                     row(sp + tr("Stato"), d["error"], "#e05050")
                 if not d["open"]:
@@ -357,6 +365,8 @@ class DiagnosticsDialog(QDialog):
                                  "fotogrammi (chiudi anteprime e pannelli che non servono)")
                         if d.get("fallback"):
                             txt += " · " + tr("il thread proprio della scheda non riceveva nulla: ripiego")
+                    elif d.get("decoder") == "ffmpeg":
+                        txt = tr("ffmpeg in un processo a parte, letto da un thread proprio")
                     elif d.get("threaded"):
                         txt = tr("nel thread proprio della scheda (l'interfaccia non la rallenta)")
                     else:
@@ -365,7 +375,10 @@ class DiagnosticsDialog(QDialog):
                 if d["decode_ms"] > 0:
                     per = 1000.0 / d["nominal"] if d.get("nominal") else 33.3
                     dec = tr("{0:.1f} ms per fotogramma (thread dell'ingresso)", d["decode_ms"])
-                    if d.get("decoder") == "Pillow":
+                    if d.get("decoder") == "ffmpeg":
+                        dec = tr("{0:.1f} ms per fotogramma (copia dell'immagine decodificata da ffmpeg)",
+                                 d["decode_ms"])
+                    elif d.get("decoder") == "Pillow":
                         dec += " · " + tr("MJPEG con Pillow (l'audio non aspetta)")
                     elif d.get("decoder") == "Qt" and "MJPEG" in d["format"]:
                         dec += " · " + tr("MJPEG con Qt: l'audio aspetta la decodifica (installa Pillow)")

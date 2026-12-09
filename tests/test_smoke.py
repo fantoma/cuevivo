@@ -7727,6 +7727,115 @@ def t_context_ghost(w):
         w.table.customContextMenuRequested.connect(w._table_menu)
 
 
+def t_live_network(w):
+    """Ingresso video da flusso di rete (RTSP…) letto con ffmpeg: opzioni (trasporto, timeout per la versione,
+    file locale in loop), cue con immagine e audio del flusso nel mixer, password mai mostrata, flusso che non
+    risponde (si riprova), finestra Ingressi video (indirizzo al posto del formato, «Audio del flusso»)."""
+    from PySide6.QtWidgets import QFormLayout
+    from cuevivo import live_video as lv
+    from cuevivo.audio_engine import LiveVoice
+    from cuevivo.i18n import tr
+    from cuevivo.media import FFMPEG
+    from cuevivo.video_output import FrameRef
+    assert any(d["id"] == lv.NET_ID for d in lv.list_devices())
+    assert lv.redact_url("rtsp://admin:s3gr3ta@10.0.0.5:554/h264") == "rtsp://admin:***@10.0.0.5:554/h264"
+    assert lv.redact_url("rtsp://10.0.0.5/x") == "rtsp://10.0.0.5/x"
+    a7 = lv.ffmpeg_args("ffmpeg", {"url": "rtsp://cam/x", "transport": "udp"}, 4321, major=7)
+    assert a7[a7.index("-rtsp_transport") + 1] == "udp" and "-timeout" in a7 and "-stimeout" not in a7
+    assert "tcp://127.0.0.1:4321" in a7 and "-re" not in a7 and "nobuffer" in a7
+    a4 = lv.ffmpeg_args("ffmpeg", {"url": "rtsp://cam/x", "transport": "auto"}, None, major=4)
+    assert "-stimeout" in a4 and "-rtsp_transport" not in a4 and not any(x.startswith("tcp://") for x in a4)
+    af = lv.ffmpeg_args("ffmpeg", {"url": "/tmp/prova.mp4"}, None, major=7)
+    assert "-re" in af and af[af.index("-stream_loop") + 1] == "-1" and "-rtsp_transport" not in af
+    if not FFMPEG:
+        print("   (ffmpeg mancante: prova del flusso saltata)")
+        return
+    # --- cue su un «flusso» (file locale in loop, come una telecamera): immagine e audio del flusso
+    sh = Show()
+    sh.settings["output_fullscreen"] = False
+    inp = lv.default_input(1, {"id": lv.NET_ID, "name": "net"})
+    assert inp["audio"]["device"] == lv.STREAM_AUDIO and inp["transport"] == "tcp"
+    inp["url"] = make_video("netcam.mp4", sec=3)
+    sh.settings["video_inputs"] = [inp]
+    c = Cue("live", number="1", name="Cam IP", live_input=inp["id"], fade_in=0.0)
+    sh.cues = [c]
+    w._set_show(sh)
+    run(0.3)
+    mgr = w.ctrl.live_inputs
+    try:
+        w.ctrl.start_cue(c)
+        inst = w.ctrl.instances.get(c.id)
+        assert inst is not None and isinstance(inst.src, lv.NetworkSource)
+        assert wait_until(lambda: isinstance(inst.layer.image, FrameRef) and inst.src.stats.frames >= 10, 12), \
+            (inst.src.error, list(inst.src.log)[-5:])
+        assert inst.layer.image.width() == 320 and inst.src.size == (320, 240)
+        assert inst.voice is not None and isinstance(inst.voice, LiveVoice)
+        live = mgr.audio[inp["id"]][0]
+        assert getattr(live, "stream_audio", False) and inst.src.audio_sink is live
+        assert wait_until(lambda: float(np.abs(live.meter).max()) > 0.05, 5), live.meter   # sinusoide del file
+        st = lv.status_text(mgr, inp["id"])
+        assert tr("in onda {0}×{1}", 320, 240) in st, st
+        assert wait_until(lambda: 15 < inst.src.stats.fps < 40, 4), inst.src.stats.fps      # velocità reale
+        # audio dalla scheda invece che dal flusso: ffmpeg rifatto senza audio, la cue continua
+        old = inst.src
+        sh.settings["video_inputs"][0]["audio"] = dict(inp["audio"], device="")
+        w.ctrl.sync_live_inputs()
+        run(0.3)
+        assert mgr.source(inp["id"]) is not None and not getattr(mgr.audio[inp["id"]][0], "stream_audio", False)
+        assert mgr.source(inp["id"]).audio_sink is None and not mgr.source(inp["id"]).wants_audio()
+        assert mgr.source(inp["id"]) is old                     # stessa sorgente, ffmpeg rifatto
+        f0 = old.stats.frames
+        assert wait_until(lambda: old.stats.frames >= f0 + 5 and old.proc is not None, 10)
+        w.ctrl.stop_all(0)
+        assert wait_until(lambda: inp["id"] not in mgr.sources, 5)
+        # --- flusso che non risponde: errore con l'indirizzo senza password, si riprova da soli
+        bad = dict(inp, url="rtsp://admin:s3gr3ta@127.0.0.1:9/stream")
+        sh.settings["video_inputs"] = [bad]
+        w.ctrl.sync_live_inputs()
+        src = mgr.acquire(bad["id"], who="prova")
+        assert wait_until(lambda: tr("riprovo tra {0:.0f} s", src.RETRY).split("{")[0] in src.error
+                          or "riprovo" in src.error or "retry" in src.error.lower() or src.state == tr("interrotto"),
+                          10), (src.error, list(src.log)[-5:])
+        assert "s3gr3ta" not in src.error and "s3gr3ta" not in lv.status_text(mgr, bad["id"])
+        dg = [d for d in lv.diagnostics(mgr) if d["name"] == bad["name"]][0]
+        assert dg["url"] == "rtsp://admin:***@127.0.0.1:9/stream"
+        mgr.release(bad["id"], who="prova")
+        assert wait_until(lambda: bad["id"] not in mgr.sources, 5) and src.proc is None
+        # --- finestra Ingressi video: indirizzo e trasporto al posto del formato
+        from cuevivo.ui_live import VideoInputsDialog
+        dlg = VideoInputsDialog(sh.settings["video_inputs"], w.ctrl, w, select=bad["id"])
+        dlg.show()
+        run(0.3)
+
+        def row_shown(wdg):
+            f = dlg.form
+            for r in range(f.rowCount()):
+                it = f.itemAt(r, QFormLayout.FieldRole)
+                if it is not None and (it.widget() is wdg or (it.layout() is not None
+                                                              and it.layout().indexOf(wdg) >= 0)):
+                    return f.isRowVisible(r)
+            return None
+        assert row_shown(dlg.url) and row_shown(dlg.transport) and row_shown(dlg.fmt) is False
+        assert dlg.a_dev.findData(lv.STREAM_AUDIO) >= 0
+        assert "s3gr3ta" not in dlg.list.item(0).text() and "***" in dlg.list.item(0).text()
+        dlg.url.setText("srt://10.0.0.9:9000")
+        dlg._url_changed()
+        assert dlg.cur["url"] == "srt://10.0.0.9:9000" and row_shown(dlg.transport) is False
+        dlg.a_dev.setCurrentIndex(dlg.a_dev.findData(lv.STREAM_AUDIO))
+        assert dlg.cur["audio"]["device"] == lv.STREAM_AUDIO and not dlg.a_ch.isEnabled()
+        dlg.dev.setCurrentIndex(dlg.dev.findData(lv.TEST_ID))          # di nuovo una scheda: formato, niente flusso
+        run(0.2)
+        assert row_shown(dlg.fmt) and not row_shown(dlg.url) and dlg.a_dev.findData(lv.STREAM_AUDIO) < 0
+        assert dlg.cur["audio"]["device"] == "" and not dlg.cur["audio"]["on"]
+        dlg.reject()
+        run(0.3)
+    finally:
+        w.ctrl.stop_all(0)
+        mgr.close_all()
+        run(0.2)
+        w.show_data.dirty = False
+
+
 def make_pdf(name, n=4):
     """PDF di prova: n pagine A4 orizzontali, ognuna di un colore diverso con il suo numero."""
     from PySide6.QtCore import QMarginsF, QRectF
@@ -8775,6 +8884,8 @@ if __name__ == "__main__":
     check("Cambia preset: l'ispettore mostra effetti, volume e matrice in uso", lambda: t_preset_live_inspector(w))
     check("Cambia preset: gli effetti sfumano nella durata", lambda: t_preset_fx_fade(w))
     check("Menu contestuale fantasma sotto un menu appena scelto: scartato", lambda: t_context_ghost(w))
+    check("Ingresso video da flusso di rete (RTSP…): ffmpeg, audio del flusso, password nascosta, riprova",
+          lambda: t_live_network(w))
     check("Normalizza: LUFS delle cue, correzione relativa del volume, misuratore in tempo reale", lambda: t_normalize(w))
     check("durante il play: ispettore fermo sulla cue scelta, marker creati e spostati, «Ricomincia da qui»", lambda: t_markers_live(w))
     check("schermo 1366×768: la finestra non esce dallo schermo", lambda: t_small_screen(w))

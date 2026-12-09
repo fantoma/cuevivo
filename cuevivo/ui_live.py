@@ -1,5 +1,6 @@
-"""Periferiche › Ingressi video…: ingressi dal vivo dello show (scheda di acquisizione o webcam, formato, audio,
-ritardi per il lip sync), con anteprima, statistiche e misura della latenza in loop."""
+"""Periferiche › Ingressi video…: ingressi dal vivo dello show (scheda di acquisizione o webcam con il formato,
+flusso di rete con indirizzo e trasporto; audio, ritardi per il lip sync), con anteprima, statistiche e misura della
+latenza in loop."""
 import copy
 
 from PySide6.QtCore import Qt, QTimer
@@ -41,7 +42,7 @@ class LivePreview(QWidget):
 
 
 class VideoInputsDialog(QDialog):
-    def __init__(self, inputs, ctrl, parent=None):
+    def __init__(self, inputs, ctrl, parent=None, select=None):
         super().__init__(parent)
         self.setWindowTitle(tr("Ingressi video"))
         self.ctrl = ctrl
@@ -90,6 +91,30 @@ class VideoInputsDialog(QDialog):
                                "YUYV / NV12: non compresso (USB 3 per l'alta risoluzione), nessuna decodifica."))
         self.fmt.currentIndexChanged.connect(self._fmt_changed)
         f.addRow(tr("Formato"), self.fmt)
+        # flusso di rete: indirizzo e trasporto al posto del formato
+        ur = QHBoxLayout()
+        self.url = QLineEdit()
+        self.url.setPlaceholderText("rtsp://utente:password@192.168.1.64:554/stream1")
+        self.url.setToolTip(tr("Indirizzo del flusso: rtsp:// (telecamere IP, encoder, OBS, telefoni), srt://, "
+                               "rtmp://, udp://, http(s)://. Un file video sul disco va in loop a velocità reale: "
+                               "utile per le prove senza telecamera."))
+        self.url.editingFinished.connect(self._url_changed)
+        ur.addWidget(self.url, 1)
+        ub = QPushButton("…")
+        ub.setToolTip(tr("Scegli un file video (prova senza telecamera)"))
+        ub.clicked.connect(self._url_file)
+        ur.addWidget(ub)
+        f.addRow(tr("Indirizzo"), ur)
+        self.transport = QComboBox()
+        for label, key in ((tr("TCP (consigliato: niente immagini rovinate)"), "tcp"),
+                           (tr("UDP (latenza un po' più bassa, se la rete è pulita)"), "udp"),
+                           (tr("Automatico (UDP, poi TCP)"), "auto")):
+            self.transport.addItem(label, key)
+        self.transport.setToolTip(tr("Solo per RTSP: come arrivano i pacchetti del flusso."))
+        self.transport.currentIndexChanged.connect(
+            lambda _i: self._set("transport", self.transport.currentData() or "tcp"))
+        f.addRow(tr("Trasporto"), self.transport)
+        self.form = f
         rv.addLayout(f)
 
         ab = QGroupBox(tr("Audio dell'ingresso"))
@@ -98,7 +123,7 @@ class VideoInputsDialog(QDialog):
         self.a_on.toggled.connect(lambda on: self._set_audio("on", bool(on)))
         af.addRow(self.a_on)
         self.a_dev = QComboBox()
-        self.a_dev.currentIndexChanged.connect(lambda _i: self._set_audio("device", self.a_dev.currentData() or ""))
+        self.a_dev.currentIndexChanged.connect(self._a_dev_changed)
         af.addRow(tr("Scheda audio"), self.a_dev)
         chs = QHBoxLayout()
         self.a_ch = QDoubleSpinBox()
@@ -166,14 +191,15 @@ class VideoInputsDialog(QDialog):
         self.timer.start(500)
         self.resize(980, 640)
         self._fill_audio_devices()
-        self._fill_list(0)
+        row = next((k for k, it in enumerate(self.items) if select is not None and it.get("id") == select), 0)
+        self._fill_list(row)
 
     # ------------------------------------------------ elenco
     def _fill_list(self, row=0):
         self.list.blockSignals(True)
         self.list.clear()
         for it in self.items:
-            self.list.addItem(f"{it.get('name') or it.get('id')} — {it.get('device_name') or ''}")
+            self.list.addItem(self._item_text(it))
         self.list.blockSignals(False)
         if self.items:
             self.list.setCurrentRow(max(0, min(row, len(self.items) - 1)))
@@ -181,7 +207,7 @@ class VideoInputsDialog(QDialog):
             self._select(-1)
 
     def _add(self):
-        dev = next((d for d in self.devices if d["id"] != lv.TEST_ID), None) or self.devices[0]
+        dev = next((d for d in self.devices if d["id"] not in (lv.TEST_ID, lv.NET_ID)), None) or self.devices[0]
         self.items.append(lv.default_input(len(self.items) + 1, dev))
         self._apply()
         self._fill_list(len(self.items) - 1)
@@ -211,7 +237,7 @@ class VideoInputsDialog(QDialog):
         try:
             on = self.cur is not None
             for wdg in (self.name, self.dev, self.fmt, self.a_on, self.a_dev, self.a_ch, self.a_ch2, self.delay,
-                        self.disp, self.cal_btn):
+                        self.disp, self.cal_btn, self.url, self.transport):
                 wdg.setEnabled(on)
             if not on:
                 self.preview.src = None
@@ -219,14 +245,20 @@ class VideoInputsDialog(QDialog):
             c = self.cur
             self.name.setText(c.get("name") or "")
             self._fill_devices()
+            self.url.setText(c.get("url") or "")
+            i = self.transport.findData(c.get("transport") or "tcp")
+            self.transport.setCurrentIndex(max(0, i))
+            self._net_rows()
             a = c.get("audio") or {}
             self.a_on.setChecked(bool(a.get("on")))
+            self._stream_audio_ui()                 # «Audio del flusso» tra le scelte, prima di cercarla
             i = self.a_dev.findData(a.get("device") or "")
             if i < 0:
                 gone = (a.get("device") or "").split("|", 1)[-1]
                 self.a_dev.addItem(tr("{0} (non collegata)", gone), a.get("device"))
                 i = self.a_dev.count() - 1
             self.a_dev.setCurrentIndex(i)
+            self._stream_audio_ui()
             self.a_ch.setValue(float(a.get("ch") or 1))
             self.a_ch2.setValue(float(a.get("ch2") if a.get("ch2") is not None else 2))
             self.delay.setValue(float(c.get("audio_delay_ms") or 0))
@@ -288,10 +320,92 @@ class VideoInputsDialog(QDialog):
         d = self._device()
         if d is None:
             return
+        was_net = self.cur.get("device") == lv.NET_ID
         self.cur["device"], self.cur["device_name"] = d["id"], d["name"]
-        self._fill_formats()
-        self._fmt_changed(self.fmt.currentIndex())
-        self.list.currentItem().setText(f"{self.cur.get('name')} — {d['name']}")
+        net = d["id"] == lv.NET_ID
+        a = dict(self.cur.get("audio") or {})
+        if net and not was_net:
+            self.cur.setdefault("transport", "tcp")
+            if not self.cur.get("url"):
+                self.cur["url"] = "rtsp://"
+            self.cur.update(width=0, height=0, fps=0, pixel="")
+            a.update(on=True, device=lv.STREAM_AUDIO)            # di solito l'audio arriva con il flusso
+        elif was_net and not net and a.get("device") == lv.STREAM_AUDIO:
+            a.update(on=False, device="")
+        self.cur["audio"] = a
+        self._loading = True
+        try:
+            self.url.setText(self.cur.get("url") or "")
+            self._net_rows()
+            self._stream_audio_ui()
+            self.a_on.setChecked(bool(a.get("on")))
+        finally:
+            self._loading = False
+        if net:
+            self._apply()
+        else:
+            self._fill_formats()
+            self._fmt_changed(self.fmt.currentIndex())
+        self.list.currentItem().setText(self._item_text(self.cur))
+
+    def _item_text(self, it):
+        if it.get("device") == lv.NET_ID:
+            return f"{it.get('name') or it.get('id')} — {lv.redact_url(it.get('url')) or tr('flusso di rete')}"
+        return f"{it.get('name') or it.get('id')} — {it.get('device_name') or ''}"
+
+    def _net_rows(self):
+        """Righe del modulo secondo il tipo d'ingresso: formato per le schede, indirizzo per i flussi."""
+        net = self.cur is not None and self.cur.get("device") == lv.NET_ID
+        rtsp = net and lv.url_scheme(self.cur.get("url")) in ("rtsp", "rtsps")
+        for wdg, show in ((self.fmt, not net), (self.url, net), (self.transport, rtsp)):
+            self._row_visible(wdg, show)
+
+    def _row_visible(self, wdg, show):
+        f = self.form
+        for r in range(f.rowCount()):
+            fld = f.itemAt(r, QFormLayout.FieldRole)
+            if fld is None:
+                continue
+            if fld.widget() is wdg or (fld.layout() is not None and fld.layout().indexOf(wdg) >= 0):
+                f.setRowVisible(r, show)
+                return
+
+    def _stream_audio_ui(self):
+        """«Audio del flusso» tra le schede audio solo per i flussi di rete; con quello i canali non servono."""
+        net = self.cur is not None and self.cur.get("device") == lv.NET_ID
+        i = self.a_dev.findData(lv.STREAM_AUDIO)
+        if net and i < 0:
+            self.a_dev.insertItem(0, tr("Audio del flusso"), lv.STREAM_AUDIO)
+        elif not net and i >= 0:
+            self.a_dev.removeItem(i)
+        a = (self.cur or {}).get("audio") or {}
+        j = self.a_dev.findData(a.get("device") or "")
+        if j >= 0:
+            self.a_dev.setCurrentIndex(j)
+        stream = (a.get("device") or "") == lv.STREAM_AUDIO
+        for wdg in (self.a_ch, self.a_ch2):
+            wdg.setEnabled(self.cur is not None and not stream)
+        self.a_on.setText(tr("Usa l'audio (quello del flusso o di una scheda audio)") if net else
+                          tr("Usa l'audio (scheda audio della scheda di acquisizione o un'altra)"))
+
+    def _url_changed(self):
+        if self._loading or self.cur is None:
+            return
+        u = self.url.text().strip()
+        if u == (self.cur.get("url") or ""):
+            return
+        self.cur["url"] = u
+        self._net_rows()
+        self.list.currentItem().setText(self._item_text(self.cur))
+        self._apply()
+
+    def _url_file(self):
+        from PySide6.QtWidgets import QFileDialog
+        path, _ = QFileDialog.getOpenFileName(self, tr("File video per la prova"), "",
+                                              tr("Video") + " (*.mp4 *.mov *.mkv *.avi *.m4v *.webm *.ts)")
+        if path:
+            self.url.setText(path)
+            self._url_changed()
 
     def _fmt_changed(self, _i):
         if self._loading or self.cur is None:
@@ -313,8 +427,14 @@ class VideoInputsDialog(QDialog):
             return
         self.cur[key] = val
         if key == "name":
-            self.list.currentItem().setText(f"{val} — {self.cur.get('device_name') or ''}")
+            self.list.currentItem().setText(self._item_text(self.cur))
         self._apply()
+
+    def _a_dev_changed(self, _i):
+        self._set_audio("device", self.a_dev.currentData() or "")
+        stream = (self.a_dev.currentData() or "") == lv.STREAM_AUDIO
+        for wdg in (self.a_ch, self.a_ch2):
+            wdg.setEnabled(self.cur is not None and not stream)
 
     def _set_audio(self, key, val):
         if self._loading or self.cur is None:

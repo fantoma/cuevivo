@@ -1494,7 +1494,11 @@ class MediaTabsMixin:
         cb = QComboBox()
         specs = self.show_fn().settings.get("video_inputs") or []
         cb.addItem(tr("(nessuno)"), "")
+        from ..live_video import NET_ID, redact_url
         for s in specs:
+            if s.get("device") == NET_ID:                       # flusso di rete: l'indirizzo (senza password)
+                cb.addItem(f"{s.get('name') or s.get('id')} — {redact_url(s.get('url'))}", s.get("id"))
+                continue
             cb.addItem(f"{s.get('name') or s.get('id')} — {s.get('device_name') or ''} · "
                        f"{format_label({'w': s.get('width', 0), 'h': s.get('height', 0), 'fps': s.get('fps', 0), 'pixel': s.get('pixel')})}",
                        s.get("id"))

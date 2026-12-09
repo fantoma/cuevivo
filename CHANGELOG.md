@@ -53,3 +53,7 @@
 - **Right-click menus**: choosing an item with the right button (e.g. «Add marker here» on the waveform) no longer
   opens a ghost context menu on whatever lies under the menu — the cue list lost its selection, emptied the
   inspector and showed «New cue at the end».
+- **Network video inputs (RTSP, SRT, RTMP…)**: a Video input can be the stream of an IP camera, encoder, OBS or
+  phone app instead of a capture card. Read by ffmpeg with minimal buffering (about 80 ms end to end on a local
+  test stream, against almost a second with Qt's player), TCP / UDP transport, the stream's own audio into the
+  mixer, automatic reconnection, password hidden everywhere; a video file loops like a camera for testing.

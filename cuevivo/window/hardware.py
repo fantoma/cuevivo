@@ -134,7 +134,9 @@ class HardwareMixin:
         if specs:
             menu.addSeparator()
         for s in specs:
-            sub = menu.addMenu(f"{s.get('name') or s.get('id')} — {s.get('device_name') or s.get('device')}")
+            where = lv.redact_url(s.get("url")) if s.get("device") == lv.NET_ID else \
+                (s.get("device_name") or s.get("device"))
+            sub = menu.addMenu(f"{s.get('name') or s.get('id')} — {where}")
             grp = QActionGroup(sub)
             found = False
             for d in devs:
@@ -154,18 +156,34 @@ class HardwareMixin:
         menu.addSeparator()
         new = menu.addMenu(tr("Nuovo ingresso"))
         for d in devs:
-            act = new.addAction(d["name"])
-            act.triggered.connect(lambda _c=False, d=d: self.add_video_input(d))
+            act = new.addAction(d["name"] + ("…" if d["id"] == lv.NET_ID else ""))
+            act.triggered.connect(lambda _c=False, d=d: self._new_input_from_menu(d))
         return menu
+
+    def _new_input_from_menu(self, dev):
+        """Nuovo ingresso dal menu; per un flusso di rete si apre subito la finestra (manca l'indirizzo)."""
+        from ..live_video import NET_ID
+        spec = self.add_video_input(dev)
+        if dev["id"] == NET_ID:
+            self.video_inputs_dialog(select=spec["id"])
+        return spec
 
     def set_input_device(self, iid, dev):
         """Cambia la scheda di un ingresso (dal menu): formato con la stessa risoluzione se c'è."""
-        from ..live_video import best_format
+        from ..live_video import NET_ID, STREAM_AUDIO, best_format
         for s in self.show_data.settings.get("video_inputs") or []:
             if s.get("id") == iid:
-                f = best_format(dev, s)
-                s.update(device=dev["id"], device_name=dev["name"], width=f["w"], height=f["h"], fps=f["fps"],
-                         pixel=f.get("pixel", ""))
+                if dev["id"] == NET_ID:
+                    s.update(device=dev["id"], device_name=dev["name"], width=0, height=0, fps=0, pixel="")
+                    s.setdefault("transport", "tcp")
+                    s.setdefault("url", "rtsp://")
+                else:
+                    f = best_format(dev, s)
+                    s.update(device=dev["id"], device_name=dev["name"], width=f["w"], height=f["h"],
+                             fps=f["fps"], pixel=f.get("pixel", ""))
+                    a = s.get("audio") or {}
+                    if a.get("device") == STREAM_AUDIO:          # l'audio del flusso non c'è più
+                        s["audio"] = dict(a, on=False, device="")
                 self.show_data.dirty = True
                 self.ctrl.sync_live_inputs()
                 self.status(tr("Ingresso «{0}»: {1}", s.get("name"), dev["name"]))
@@ -184,10 +202,11 @@ class HardwareMixin:
         self.status(tr("Nuovo ingresso video «{0}»: {1}", spec["name"], dev["name"]))
         return spec
 
-    def video_inputs_dialog(self):
-        """Periferiche › Ingressi video…: schede di acquisizione e webcam dello show, lip sync, misura latenza."""
+    def video_inputs_dialog(self, select=None):
+        """Periferiche › Ingressi video…: schede di acquisizione, webcam e flussi di rete dello show, lip sync,
+        misura latenza. select: id dell'ingresso da mostrare."""
         from ..ui_live import VideoInputsDialog
-        d = VideoInputsDialog(self.show_data.settings.get("video_inputs", []), self.ctrl, self)
+        d = VideoInputsDialog(self.show_data.settings.get("video_inputs", []), self.ctrl, self, select=select)
         ok = d.exec()
         if ok:
             self.show_data.settings["video_inputs"] = d.result_inputs()
