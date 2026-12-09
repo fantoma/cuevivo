@@ -188,8 +188,14 @@ class WebMixin:
     def _web_clocks(self):
         """Orologi in corso (cue Orologio comandate da questa istanza, anche «solo slave») per la vista «Solo
         orologi» della pagina web: quello che si vede in uscita, lampeggio e colore d'avviso compresi."""
+        import time as _t
         from ..engine import ClockInstance
         out = []
+        ctrl = self.ctrl
+        # istante (orologio del computer, epoch) dell'ultimo passo del motore: i valori sono di quel momento,
+        # la pagina li fa avanzare da sola sull'ora stimata di questo computer (niente ritardo del polling)
+        t_tick = _t.time() - max(0.0, _t.monotonic() - float(getattr(ctrl, "_last", _t.monotonic())))
+        tz = int(_t.localtime().tm_gmtoff or 0)
         for inst in list(self.ctrl.instances.values()):
             if not isinstance(inst, ClockInstance) or inst.done or getattr(inst, "_closing", False):
                 continue
@@ -212,6 +218,14 @@ class WebMixin:
                 d.update(h=st.get("h", 0), m=st.get("m", 0), s=st.get("s", 0))
             else:
                 d["text"] = st.get("text", "")
+            # per il calcolo sulla pagina (sincrono con l'uscita): regole del contatore e valore a t
+            d.update(t=round(t_tick, 3), tz=tz, color0=c.clock_color or "#ffffff",
+                     warn_color=c.clock_warn_color or "#ff3030", recolor=bool(c.clock_warn_recolor),
+                     blink=bool(c.clock_warn_blink), end=c.clock_end or "hold")
+            if not inst.wall:
+                d.update(v=round(float(inst.value()), 3), run=not d["paused"],
+                         start=float(c.clock_cd_start or 0), warn=float(c.clock_cd_warn or 0),
+                         max=float(c.clock_tm_max or 0), part=float(c.clock_tm_partial or 0))
             out.append(d)
         return out
 

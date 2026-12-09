@@ -383,7 +383,12 @@ The **Clock** tab chooses the type and the look:
 - **Web interface**: the **◷ Clocks** tab (or the address with `?orologi`, e.g. `http://192.168.1.10:8080/?orologi`
   for a tablet that only shows clocks) switches to a full-screen view with just the running clocks of this
   instance — what is on the output, warning colour and blinking included, paused counters marked — sized to fit
-  the screen; “✕ Back to commands” leaves it, and the choice is remembered on that device.
+  the screen; “✕ Back to commands” leaves it, and the choice is remembered on that device. The page does not just show
+  what it last received: every answer carries the time of the computer running the show, the page estimates
+  the difference with its own clock from the fastest round trips (half of the round trip, as NTP does) and
+  counts the clocks by itself at every screen frame with the same rules as the output (warning, blinking, end),
+  so polling and network delays do not show — on a local network the page changes second within a few
+  milliseconds of the output.
 
 ## “MIDI out” cue
 

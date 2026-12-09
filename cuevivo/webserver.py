@@ -8,6 +8,7 @@ import hmac
 import json
 import socket
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from PySide6.QtCore import QObject, QTimer, Signal
@@ -91,6 +92,10 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", ctype)
         # la pagina di un master caduto può passare i comandi all'interfaccia web di un'istanza in ridondanza
         self.send_header("Access-Control-Allow-Origin", "*")
+        # ora di questo computer all'invio: la pagina stima lo scarto con il suo orologio (come NTP: metà del
+        # tempo di andata e ritorno) e mostra gli orologi sincroni con l'uscita
+        self.send_header("X-Cuevivo-Time", f"{time.time():.4f}")
+        self.send_header("Access-Control-Expose-Headers", "X-Cuevivo-Time")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
@@ -376,7 +381,10 @@ function tfetch(url,o,ms){const c=new AbortController();const t=setTimeout(()=>c
 async function api(path,body){
   const o={headers:{"X-Cuevivo-Pin":PIN}};
   if(body){o.method="POST";o.headers["Content-Type"]="application/json";o.body=JSON.stringify(body)}
+  const t0=performance.now();
   const r=await tfetch(BASE+path,o,2500);
+  const t1=performance.now(), srv=parseFloat(r.headers.get("X-Cuevivo-Time"));
+  if(path==="/api/state"&&isFinite(srv))clockSample(srv,t0,t1);
   if(r.status===401){$("pin").style.display="flex";throw new Error("pin")}
   if(!r.ok)throw new Error("http "+r.status);
   return r.json();
@@ -595,6 +603,37 @@ setInterval(()=>{ if(!st)return; renderChat(false);
 // ---------------------------------------------------------------- solo orologi
 // vista a tutto schermo con i soli orologi in corso (cue Orologio): pulsante ◷, oppure l'indirizzo con
 // «?orologi» (o «#orologi») per un tablet che mostra solo quelli
+// ora della regia stimata qui: scarto tra il suo orologio e quello del dispositivo, preso dalle risposte con il
+// tempo di andata e ritorno più corto (gli ultimi 20 campioni): la risposta è partita a metà strada
+let tOff=0, tSamples=[], tRtt=null;
+function clockSample(srv,t0,t1){
+  const rtt=(t1-t0)/1000, mid=(performance.timeOrigin+(t0+t1)/2)/1000;
+  tSamples.push({off:srv-mid,rtt}); if(tSamples.length>20)tSamples.shift();
+  const best=tSamples.reduce((a,b)=>b.rtt<a.rtt?b:a); tOff=best.off; tRtt=best.rtt;
+}
+const srvNow=()=>(performance.timeOrigin+performance.now())/1000+tOff;
+const pad2=n=>String(n).padStart(2,"0");
+function fmtHms(sec,hours){sec=Math.trunc(sec);const neg=sec<0;sec=Math.abs(sec);
+  const h=Math.floor(sec/3600),m=Math.floor(sec%3600/60),s=sec%60;
+  const t=(h||hours)?`${h}:${pad2(m)}:${pad2(s)}`:`${pad2(m)}:${pad2(s)}`;return neg?"−"+t:t}
+function clockNow(c){      // stesse regole di ClockInstance.state(), all'ora stimata della regia
+  const now=srvNow();
+  if(c.mode==="digital"||c.mode==="analog"){
+    if(c.tz==null)return c;
+    const d=new Date((now+c.tz)*1000), h=d.getUTCHours(), m=d.getUTCMinutes(), s=d.getUTCSeconds();
+    return c.mode==="analog"?{h,m,s:c.seconds?s:0,color:c.color0,visible:true}
+      :{text:`${pad2(h)}:${pad2(m)}`+(c.seconds?`:${pad2(s)}`:""),color:c.color0,visible:true}}
+  if(c.v==null)return c;
+  const cd=c.mode==="countdown", dt=c.run?Math.max(0,now-c.t):0, v=c.v+(cd?-dt:dt);
+  let ph, frac;
+  if(cd){ if(v<=0){ph="end";frac=(-v)%1} else {frac=Math.ceil(v)-v;ph=(c.warn>0&&v<=c.warn+1e-9)?"warn":"run"} }
+  else{ if(c.max>0&&v>=c.max){ph="end";frac=(v-c.max)%1} else {frac=v%1;ph=(c.part>0&&v>=c.part)?"warn":"run"} }
+  const hot=ph!=="run";
+  let val=v; if(ph==="end"&&c.end!=="over")val=cd?0:c.max;
+  let shown; if(cd)shown=val>0?Math.ceil(val-1e-6):val<0?-Math.floor(-val+1e-6):0; else shown=Math.floor(val+1e-6);
+  return {text:fmtHms(shown,cd?c.start>=3600:c.max>=3600),color:(hot&&c.recolor)?c.warn_color:c.color0,
+    visible:!(hot&&c.blink)||frac<0.5};
+}
 let clockMode=false;
 try{clockMode=localStorage.getItem("cuestage_clocks")==="1"}catch(e){}
 if(/[?&#](orologi|clocks)\b/.test(location.search+location.hash))clockMode=true;
@@ -602,22 +641,22 @@ function setClockMode(on){clockMode=on;try{localStorage.setItem("cuestage_clocks
   $("clocks").style.display=on?"flex":"none"; if(on){clKey="";renderClocks()}}
 $("clx").onclick=()=>setClockMode(false);
 let clKey="";
-function analogSvg(c){
-  const col=c.color, acc=c.accent, h=+c.h||0, m=+c.m||0, s=+c.s||0;
+function analogSvg(c,k){
+  const col=k.color||c.color, acc=c.accent, h=+k.h||0, m=+k.m||0, s=+k.s||0;
   const hand=(ang,len,w,color,back)=>{const a=ang*Math.PI/180, x=Math.sin(a), y=-Math.cos(a);
     return `<line x1="${-x*back}" y1="${-y*back}" x2="${x*len}" y2="${y*len}" stroke="${color}" stroke-width="${w}" stroke-linecap="round"/>`};
   let t="";
   for(let i=0;i<60;i++){const a=i*6*Math.PI/180, big=i%5===0, r0=big?84:90;
     t+=`<line x1="${r0*Math.sin(a)}" y1="${-r0*Math.cos(a)}" x2="${95*Math.sin(a)}" y2="${-95*Math.cos(a)}" stroke="${col}" stroke-width="${big?4:1.4}"/>`}
   return `<svg viewBox="-100 -100 200 200">${c.bg?`<circle r="97" fill="${c.bg}"/>`:""}
-    ${c.visible?`<circle r="97" fill="none" stroke="${col}" stroke-width="2.4"/>${t}
+    ${k.visible?`<circle r="97" fill="none" stroke="${col}" stroke-width="2.4"/>${t}
     ${hand(((h%12)+m/60)*30,50,9,col,12)}${hand((m+s/60)*6,78,6,col,12)}
     ${c.seconds?hand(s*6,86,2.4,acc,20)+`<circle r="5" fill="${acc}"/>`:`<circle r="6" fill="${col}"/>`}`:""}</svg>`;
 }
 function renderClocks(){
   if(!clockMode||!st)return;
-  const C=st.clocks||[];
-  const key=C.map(c=>[c.id,c.mode,c.text,c.color,c.visible,c.bg,c.h,c.m,c.s,c.paused].join("|")).join("~");
+  const C=st.clocks||[], K=C.map(clockNow);
+  const key=C.map((c,i)=>[c.id,c.mode,c.bg,c.paused,K[i].text,K[i].color,K[i].visible,K[i].h,K[i].m,K[i].s].join("|")).join("~");
   if(key===clKey)return; clKey=key;
   const g=$("clgrid");
   if(!C.length){g.style.gridTemplateColumns="1fr";g.innerHTML='<div id="clnone">Nessun orologio in corso</div>';return}
@@ -627,16 +666,18 @@ function renderClocks(){
   const cols=best, rows=Math.ceil(n/cols);
   g.style.gridTemplateColumns=`repeat(${cols},1fr)`; g.style.gridTemplateRows=`repeat(${rows},1fr)`;
   const cw=(W-20-10*(cols-1))/cols, ch=(H-10-10*(rows-1))/rows;
-  g.innerHTML=C.map(c=>{
+  g.innerHTML=C.map((c,i)=>{const k=K[i];
     const lab=`<small>${esc((c.number?c.number+" ":"")+c.name)}</small>${c.paused?'<span class="pz">❚❚ pausa</span>':""}`;
-    if(c.mode==="analog")return `<div class="clk">${lab}${analogSvg(c)}</div>`;
-    const len=Math.max(4,String(c.text||"").length);
+    if(c.mode==="analog")return `<div class="clk">${lab}${analogSvg(c,k)}</div>`;
+    const len=Math.max(4,String(k.text||"").length);
     const fs=Math.max(16,Math.min(ch*0.62, cw*1.75/len));
     return `<div class="clk" style="background:${c.bg||"transparent"}">${lab}
-      <div class="dg" style="font-size:${fs}px;color:${c.color};visibility:${c.visible?"visible":"hidden"}">${esc(c.text||"")}</div></div>`}).join("");
+      <div class="dg" style="font-size:${fs}px;color:${k.color};visibility:${k.visible?"visible":"hidden"}">${esc(k.text||"")}</div></div>`}).join("");
 }
 addEventListener("resize",()=>{clKey="";renderClocks()});
-setInterval(renderClocks,100);
+// il conto è fatto qui, a ogni fotogramma dello schermo: il cambio di secondo si vede al fotogramma giusto
+(function frame(){renderClocks();requestAnimationFrame(frame)})();
+setInterval(()=>{if(document.hidden)renderClocks()},250);
 setClockMode(clockMode);
 poll(); setInterval(poll,300);
 </script></body></html>

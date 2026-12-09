@@ -70,3 +70,6 @@
   and of waiting cues.
 - **Web interface: “◷ Clocks” view** (tab, or the address with `?orologi`): full screen with only the running
   clocks, as they are on the output.
+- **Web “◷ Clocks” in sync with the output**: the page estimates the time offset with the show computer (round
+  trip of the requests) and counts the clocks itself at every frame: a few milliseconds from the output on a
+  local network, instead of up to half a second behind.

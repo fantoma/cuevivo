@@ -7961,6 +7961,10 @@ def t_clock_cue(w):
         wc = w._web_state()["clocks"]
         assert [c["id"] for c in wc] == [tm.id] and wc[0]["text"] == "00:05" and wc[0]["mode"] == "timer"
         assert wc[0]["bg"].startswith("rgba(") and wc[0]["color"] == tm.clock_warn_color
+        # dati per il calcolo sulla pagina (sincrono con l'uscita): valore all'ultimo passo del motore e regole
+        import time as _tt
+        assert abs(wc[0]["v"] - 5.0) < 0.2 and abs(wc[0]["t"] - _tt.time()) < 1.0 and "run" in wc[0]
+        assert wc[0]["part"] == 1.0 and wc[0]["end"] == "hold" and "clockNow" in PAGE and "X-Cuevivo-Time" in PAGE
         ai2 = ctrl.start_cue(ana, cascade=False)
         wc = {c["id"]: c for c in w._web_state()["clocks"]}
         assert {"h", "m", "s"} <= set(wc[ana.id]) and "text" not in wc[ana.id]
@@ -8286,6 +8290,9 @@ def t_cluster_redundancy():
         with urllib.request.urlopen(rq, timeout=2) as r:
             assert r.status == 204 and r.headers["Access-Control-Allow-Origin"] == "*"
             assert "X-CueStage-Pin" in r.headers["Access-Control-Allow-Headers"]
+        with urllib.request.urlopen("http://127.0.0.1:18803/api/state", timeout=2) as r:   # ora della regia
+            assert abs(float(r.headers["X-Cuevivo-Time"]) - time.time()) < 2.0
+            assert "X-Cuevivo-Time" in r.headers["Access-Control-Expose-Headers"]
         a.web.stop()
         b.web.stop()
         a.show_data.cues[1].name = "Modificata"
