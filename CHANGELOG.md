@@ -73,3 +73,4 @@
 - **Web “◷ Clocks” in sync with the output**: the page estimates the time offset with the show computer (round
   trip of the requests) and counts the clocks itself at every frame: a few milliseconds from the output on a
   local network, instead of up to half a second behind.
+- **Clock cue**: in the inspector preview the clock is moved by dragging it and resized with its handles.

@@ -7989,6 +7989,33 @@ def t_clock_cue(w):
             run(0.1)
             keys = w.inspector._tab_keys
             assert "Orologio" in keys, keys
+        # --- anteprima dell'ispettore: orologio trascinato e ridimensionato con le maniglie
+        from PySide6.QtCore import QPoint
+        from PySide6.QtTest import QTest
+        cd.clock_area = [35.0, 40.0, 30.0, 20.0]
+        w.inspector.set_cue(cd)
+        w.inspector.tabs.setCurrentIndex(w.inspector._tab_keys.index("Orologio"))
+        run(0.2)
+        pv = w.inspector.clock_preview
+        pw, ph = pv.width(), pv.height()
+
+        def at(xp, yp):
+            return QPoint(int(round(pw * xp / 100)), int(round(ph * yp / 100)))
+        QTest.mousePress(pv, Qt.LeftButton, Qt.NoModifier, at(50, 50))       # dentro: sposta
+        QTest.mouseMove(pv, at(60, 30))
+        QTest.mouseRelease(pv, Qt.LeftButton, Qt.NoModifier, at(60, 30))
+        x, y, ww, hh = cd.clock_area
+        assert abs(x - 45) < 1.5 and abs(y - 20) < 1.5 and ww == 30.0 and hh == 20.0, cd.clock_area
+        assert w.show_data.dirty
+        QTest.mousePress(pv, Qt.LeftButton, Qt.NoModifier, at(x + ww, y + hh))   # maniglia in basso a destra
+        QTest.mouseMove(pv, at(95, 70))
+        QTest.mouseRelease(pv, Qt.LeftButton, Qt.NoModifier, at(95, 70))
+        assert abs(cd.clock_area[0] - x) < 0.01 and abs(cd.clock_area[2] - 50) < 1.5 \
+            and abs(cd.clock_area[3] - 50) < 1.5, cd.clock_area
+        QTest.mousePress(pv, Qt.LeftButton, Qt.NoModifier, at(x, y))              # angolo in alto a sinistra
+        QTest.mouseMove(pv, at(-20, -20))                                         # fuori: resta nell'uscita
+        QTest.mouseRelease(pv, Qt.LeftButton, Qt.NoModifier, at(-20, -20))
+        assert cd.clock_area[0] == 0.0 and cd.clock_area[1] == 0.0, cd.clock_area
         # --- colori delle righe: attive e pronta per partire
         ctrl.stop_all(0)
         run(0.2)

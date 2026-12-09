@@ -364,7 +364,8 @@ The text is drawn on the video output, above (or below, with the **layer**) the 
 ## “Clock” cue
 
 The **Clock** tab chooses the type and the look:
-- **Area** (x, y, width, height in % of the output, with quick positions): the clock fills it; **colour** of
+- **Area** (x, y, width, height in % of the output, with quick positions; or in the tab's preview: drag the clock
+  to move it and its handles to resize it, Shift keeps the proportions, the output follows live): the clock fills it; **colour** of
   the digits (and, for the analogue clock, of the hands and of the second hand), **background** (dial for the
   analogue clock) with its opacity — right-click: no background —, font and bold, fade in/out, layer.
 - **Digital clock** and **analogue clock** show the computer's time (seconds optional) and are not affected by

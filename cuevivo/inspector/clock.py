@@ -48,6 +48,118 @@ class HmsEdit(QWidget):
         self.zero.setVisible(bool(self.zero.text()) and self.value() <= 0)
 
 
+class AreaPreview(QWidget):
+    """Anteprima dell'uscita con l'area dell'orologio: si trascina per spostarla e si ridimensiona con le
+    maniglie (angoli e lati). on_change(area, finito): area [x, y, larghezza, altezza] in % dell'uscita."""
+    HANDLE = 7
+    MIN = 2.0           # dimensione minima dell'area (%)
+    CURSORS = {"tl": Qt.SizeFDiagCursor, "br": Qt.SizeFDiagCursor, "tr": Qt.SizeBDiagCursor,
+               "bl": Qt.SizeBDiagCursor, "t": Qt.SizeVerCursor, "b": Qt.SizeVerCursor,
+               "l": Qt.SizeHorCursor, "r": Qt.SizeHorCursor, "move": Qt.SizeAllCursor}
+
+    def __init__(self, area_fn, on_change, w=320, h=180, parent=None):
+        super().__init__(parent)
+        self.area_fn = area_fn
+        self.on_change = on_change
+        self.setFixedSize(int(w), int(h))
+        self.setMouseTracking(True)
+        self.setToolTip(tr("Trascina l'orologio per spostarlo, le maniglie per cambiarne la grandezza "
+                           "(Maiusc: mantiene le proporzioni)"))
+        self.pm = None
+        self.drag = None            # (parte, punto di partenza, area di partenza)
+
+    def set_pixmap(self, pm):
+        self.pm = pm
+        self.update()
+
+    def _rect(self, area=None):
+        from PySide6.QtCore import QRectF
+        x, y, w, h = (float(v) for v in (area or self.area_fn()))
+        W, H = self.width(), self.height()
+        return QRectF(W * x / 100, H * y / 100, W * w / 100, H * h / 100)
+
+    def _handles(self):
+        r = self._rect()
+        cx, cy = r.center().x(), r.center().y()
+        return {"tl": (r.left(), r.top()), "t": (cx, r.top()), "tr": (r.right(), r.top()),
+                "r": (r.right(), cy), "br": (r.right(), r.bottom()), "b": (cx, r.bottom()),
+                "bl": (r.left(), r.bottom()), "l": (r.left(), cy)}
+
+    def _hit(self, pos):
+        for k, (hx, hy) in self._handles().items():
+            if abs(pos.x() - hx) <= self.HANDLE and abs(pos.y() - hy) <= self.HANDLE:
+                return k
+        return "move" if self._rect().contains(pos) else None
+
+    def paintEvent(self, _e):
+        from PySide6.QtCore import QRectF
+        p = QPainter(self)
+        p.fillRect(self.rect(), QColor("#111"))
+        if self.pm is not None:
+            p.drawPixmap(self.rect(), self.pm)
+        r = self._rect()
+        p.setPen(QColor(80, 160, 255))
+        p.setBrush(Qt.NoBrush)
+        p.drawRect(r)
+        p.setPen(QColor(20, 40, 70))
+        p.setBrush(QColor(110, 180, 255))
+        s = self.HANDLE - 2
+        for hx, hy in self._handles().values():
+            p.drawRect(QRectF(hx - s, hy - s, 2 * s, 2 * s))
+        p.setPen(QColor(68, 68, 68))
+        p.setBrush(Qt.NoBrush)
+        p.drawRect(self.rect().adjusted(0, 0, -1, -1))
+        p.end()
+
+    def mousePressEvent(self, e):
+        part = self._hit(e.position()) if e.button() == Qt.LeftButton else None
+        if part:
+            self.drag = (part, e.position(), [float(v) for v in self.area_fn()])
+        e.accept()
+
+    def mouseMoveEvent(self, e):
+        if self.drag is None:
+            part = self._hit(e.position())
+            self.setCursor(self.CURSORS.get(part, Qt.ArrowCursor))
+            return
+        part, p0, a0 = self.drag
+        dx = (e.position().x() - p0.x()) * 100.0 / self.width()
+        dy = (e.position().y() - p0.y()) * 100.0 / self.height()
+        x, y, w, h = a0
+        if part == "move":
+            x = min(max(0.0, x + dx), 100.0 - w)
+            y = min(max(0.0, y + dy), 100.0 - h)
+        else:
+            x2, y2 = x + w, y + h
+            if "l" in part:
+                x = min(max(0.0, x + dx), x2 - self.MIN)
+            if "r" in part:
+                x2 = max(min(100.0, x2 + dx), x + self.MIN)
+            if part.startswith("t"):
+                y = min(max(0.0, y + dy), y2 - self.MIN)
+            if part.startswith("b"):
+                y2 = max(min(100.0, y2 + dy), y + self.MIN)
+            nw, nh = x2 - x, y2 - y
+            if e.modifiers() & Qt.ShiftModifier and len(part) == 2 and a0[2] > 0 and a0[3] > 0:
+                k = max(nw / a0[2], nh / a0[3])            # Maiusc: stesse proporzioni (angoli)
+                nw, nh = a0[2] * k, a0[3] * k
+                if "l" in part:
+                    x = x2 - nw
+                if part.startswith("t"):
+                    y = y2 - nh
+                x, y = max(0.0, x), max(0.0, y)
+                nw, nh = min(nw, 100.0 - x), min(nh, 100.0 - y)
+            w, h = nw, nh
+        self.on_change([round(x, 1), round(y, 1), round(w, 1), round(h, 1)], False)
+        self.update()
+
+    def mouseReleaseEvent(self, e):
+        if self.drag is not None:
+            self.drag = None
+            self.on_change([float(v) for v in self.area_fn()], True)
+        e.accept()
+
+
 class ClockTabMixin:
     def _tab_clock(self):
         from ..audio_engine import device_label, list_devices
@@ -213,9 +325,24 @@ class ClockTabMixin:
             fb.addRow(tr("Volume"), vrow)
             right.addWidget(g)
         # --- anteprima
-        prev = QLabel()
-        prev.setFixedSize(320, 180)
-        prev.setStyleSheet("background:#111;border:1px solid #444;")
+        W0, H0 = self.ctrl.comp.out_size
+
+        def area_dragged(area, done):
+            cue.clock_area = list(area)
+            for sp, v in zip(spins, area):
+                sp.blockSignals(True)
+                sp.setValue(v)
+                sp.blockSignals(False)
+            if done:
+                self._emit()                        # salvataggio, annulla, uscita aggiornata
+            else:
+                draw_preview()
+                inst = self.ctrl.instances.get(cue.id)
+                if inst is not None and hasattr(inst, "refresh") and not inst.done:
+                    inst.refresh()                  # l'uscita segue mentre si trascina
+        prev = AreaPreview(lambda: cue.clock_area, area_dragged, 384,
+                           max(108, min(384, int(384 * float(H0) / max(1.0, float(W0))))))
+        self.clock_preview = prev
         right.addWidget(prev)
         right.addStretch(1)
         outer.addLayout(right, 2)
@@ -235,17 +362,18 @@ class ClockTabMixin:
                 st = {"text": _t.strftime("%H:%M:%S" if cue.clock_seconds else "%H:%M")}
             else:
                 st = {"text": counter_text(cue, float(cue.clock_cd_start or 0) if mode == "countdown" else 0.0)}
-            img = render_clock(cue, st, int(W), int(H))
-            pm = QPixmap(320, 180)
+            # disegnato alla grandezza dell'anteprima (stesse proporzioni dell'uscita): leggero anche mentre
+            # si trascina
+            pw, ph = prev.width(), prev.height()
+            sc = pw / max(1.0, float(W))
+            img = render_clock(cue, st, max(16, int(W * sc)), max(16, int(H * sc)))
+            pm = QPixmap(pw, ph)
             pm.fill(QColor("#111"))
             pp = QPainter(pm)
             pp.setRenderHint(QPainter.SmoothPixmapTransform, True)
             pp.drawImage(pm.rect(), img)
-            x, y, ww, hh = (float(v) for v in cue.clock_area)
-            pp.setPen(QColor(80, 160, 255))
-            pp.drawRect(int(320 * x / 100), int(180 * y / 100), int(320 * ww / 100), int(180 * hh / 100))
             pp.end()
-            prev.setPixmap(pm)
+            prev.set_pixmap(pm)
 
         def redraw():
             draw_preview()
