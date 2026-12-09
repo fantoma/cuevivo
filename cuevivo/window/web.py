@@ -183,7 +183,37 @@ class WebMixin:
                 "go_target": sh.settings.get("go_target", "main"), "go_list": ctrl.go_list().id,
                 "playheads": {l.id: ctrl.playhead_of(l) for l in sh.lists},
                 "paused_all": bool(ctrl.paused_all), "active": act, "running_lists": sorted(running),
-                "proj": self._web_proj, **self._web_chat()}
+                "clocks": self._web_clocks(), "proj": self._web_proj, **self._web_chat()}
+
+    def _web_clocks(self):
+        """Orologi in corso (cue Orologio comandate da questa istanza, anche «solo slave») per la vista «Solo
+        orologi» della pagina web: quello che si vede in uscita, lampeggio e colore d'avviso compresi."""
+        from ..engine import ClockInstance
+        out = []
+        for inst in list(self.ctrl.instances.values()):
+            if not isinstance(inst, ClockInstance) or inst.done or getattr(inst, "_closing", False):
+                continue
+            c = inst.cue
+            try:
+                st = inst.state()
+            except Exception:  # noqa: BLE001 - un orologio rotto non ferma la pagina
+                continue
+            bg = ""
+            if c.clock_bg and float(c.clock_bg_opacity or 0) > 0:
+                from PySide6.QtGui import QColor
+                q = QColor(c.clock_bg)
+                bg = f"rgba({q.red()},{q.green()},{q.blue()},{max(0.0, min(1.0, float(c.clock_bg_opacity) / 100)):.2f})"
+            d = {"id": c.id, "name": c.name or TYPE_LABELS["clock"], "number": str(c.number or ""),
+                 "mode": c.clock_mode, "color": st.get("color") or c.clock_color or "#ffffff",
+                 "visible": bool(st.get("visible", True)), "bg": bg, "accent": c.clock_accent or "#ff3b30",
+                 "seconds": bool(c.clock_seconds), "paused": bool((inst.paused or self.ctrl.paused_all)
+                                                                  and not inst.wall)}
+            if c.clock_mode == "analog":
+                d.update(h=st.get("h", 0), m=st.get("m", 0), s=st.get("s", 0))
+            else:
+                d["text"] = st.get("text", "")
+            out.append(d)
+        return out
 
     def _web_chat(self):
         """Messaggi tra istanze anche per chi usa l'interfaccia web: ultimi messaggi e destinatari."""

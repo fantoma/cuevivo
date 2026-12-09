@@ -297,7 +297,7 @@ h3{font-size:13px;color:var(--dim);margin:16px 0 6px;text-transform:uppercase;le
 .cg .ax button{min-height:38px;width:38px;flex:none;padding:0;font-size:18px}
 .cg .ax input{width:0;flex:1;min-width:40px;min-height:38px;text-align:center;padding:0 2px}
 .warn{color:var(--warn);font-size:12px;margin-top:6px}
-#conn{position:fixed;bottom:8px;right:8px;font-size:12px;background:#7a1f1f;padding:4px 8px;border-radius:6px;display:none}
+#conn{position:fixed;z-index:10;bottom:8px;right:8px;font-size:12px;background:#7a1f1f;padding:4px 8px;border-radius:6px;display:none}
 #pin{position:fixed;inset:0;background:rgba(0,0,0,.8);display:none;align-items:center;justify-content:center;z-index:9}
 #pin div{background:var(--panel);padding:20px;border-radius:12px;display:flex;flex-direction:column;gap:10px}
 #pin input{font:inherit;font-size:22px;padding:8px;border-radius:8px;border:1px solid var(--line);background:#111;color:#fff;width:180px;text-align:center}
@@ -318,6 +318,17 @@ h3{font-size:13px;color:var(--dim);margin:16px 0 6px;text-transform:uppercase;le
 #chat select,#chat input{font:inherit;background:#111;color:#fff;border:1px solid var(--line);border-radius:8px;min-height:40px;padding:0 8px;min-width:0}
 #chat .row{display:flex;gap:6px}#chat .row input{flex:1}
 #chat .row button{background:var(--go)}
+#clocks{position:fixed;inset:0;z-index:6;background:#000;display:none;flex-direction:column}
+#clocks .bar2{display:flex;justify-content:flex-end;padding:6px}
+#clocks .bar2 button{background:rgba(255,255,255,.12);min-height:36px;font-size:13px}
+#clgrid{flex:1;display:grid;gap:10px;padding:0 10px 10px;min-height:0}
+.clk{position:relative;border-radius:18px;display:flex;flex-direction:column;align-items:center;justify-content:center;
+min-width:0;min-height:0;overflow:hidden}
+.clk small{position:absolute;top:8px;left:12px;color:#aaa;font-size:14px}
+.clk .dg{font-weight:800;font-variant-numeric:tabular-nums;line-height:1;white-space:nowrap}
+.clk svg{width:100%;height:100%;max-height:100%}
+.clk .pz{position:absolute;top:8px;right:12px;color:var(--warn);font-size:14px;font-weight:700}
+#clnone{color:#666;font-size:22px;text-align:center;margin:auto}
 </style></head><body>
 <div id="fo"><span id="fotxt"></span><button id="fook">OK</button></div>
 <header>
@@ -338,6 +349,7 @@ h3{font-size:13px;color:var(--dim);margin:16px 0 6px;text-transform:uppercase;le
  <div id="active"></div>
  <div id="bk"></div>
 </main>
+<div id="clocks"><div class="bar2"><button id="clx">✕ Torna ai comandi</button></div><div id="clgrid"></div></div>
 <div id="conn">connessione persa…</div>
 <div id="chat"><div class="box">
  <div class="hd"><b>💬 Messaggi</b><input id="cname" placeholder="Il tuo nome" style="width:130px"><button id="cclose">✕</button></div>
@@ -351,7 +363,7 @@ const $=id=>document.getElementById(id);
 let PIN=""; try{PIN=localStorage.getItem("cuestage_pin")||""}catch(e){}
 if(location.hash.startsWith("#pin=")){   // dal QR code delle impostazioni
   PIN=decodeURIComponent(location.hash.slice(5)); try{localStorage.setItem("cuestage_pin",PIN)}catch(e){}
-  history.replaceState(null,"",location.pathname);
+  history.replaceState(null,"",location.pathname+location.search);
 }
 let view=null, lists=null, rev=null, st=null;
 try{view=sessionStorage.getItem("cuestage_view")}catch(e){}
@@ -383,8 +395,10 @@ function renderTabs(){
   const L=lists.lists, go=st?st.go_list:null, run=new Set(st?st.running_lists:[]);
   $("tabs").innerHTML=L.map(l=>`<button class="tab ${l.id===view?"sel":""}" data-id="${l.id}">
    ${L.length>1?`<span class="dot" style="background:${l.color}"></span>`:""}${run.has(l.id)?"▶ ":""}${esc(l.name)}${l.id===go?' <span class="tag">GO</span>':""}</button>`).join("")
-   +((lists.projectors||[]).length?`<button class="tab ${view==="__proj"?"sel":""}" data-id="__proj">📽 Proiettori</button>`:"");
-  $("tabs").querySelectorAll(".tab").forEach(b=>b.onclick=()=>{view=b.dataset.id;try{sessionStorage.setItem("cuestage_view",view)}catch(e){};render()});
+   +((lists.projectors||[]).length?`<button class="tab ${view==="__proj"?"sel":""}" data-id="__proj">📽 Proiettori</button>`:"")
+   +`<button class="tab" id="clkb" title="Solo orologi: a tutto schermo soltanto gli orologi in corso">◷ Orologi${(st&&st.clocks&&st.clocks.length)?` <span class="tag">${st.clocks.length}</span>`:""}</button>`;
+  $("tabs").querySelectorAll(".tab").forEach(b=>b.onclick=()=>{if(b.id==="clkb"){setClockMode(true);return}
+    view=b.dataset.id;try{sessionStorage.setItem("cuestage_view",view)}catch(e){};render()});
 }
 function renderCues(){
   const isP=view==="__proj";
@@ -578,6 +592,52 @@ function renderChat(force){
 let lastN=null;
 setInterval(()=>{ if(!st)return; renderChat(false);
   if(lastN!==null&&st.chat_n>lastN&&!chatOpen&&navigator.vibrate)navigator.vibrate(200); lastN=st.chat_n },300);
+// ---------------------------------------------------------------- solo orologi
+// vista a tutto schermo con i soli orologi in corso (cue Orologio): pulsante ◷, oppure l'indirizzo con
+// «?orologi» (o «#orologi») per un tablet che mostra solo quelli
+let clockMode=false;
+try{clockMode=localStorage.getItem("cuestage_clocks")==="1"}catch(e){}
+if(/[?&#](orologi|clocks)\b/.test(location.search+location.hash))clockMode=true;
+function setClockMode(on){clockMode=on;try{localStorage.setItem("cuestage_clocks",on?"1":"0")}catch(e){}
+  $("clocks").style.display=on?"flex":"none"; if(on){clKey="";renderClocks()}}
+$("clx").onclick=()=>setClockMode(false);
+let clKey="";
+function analogSvg(c){
+  const col=c.color, acc=c.accent, h=+c.h||0, m=+c.m||0, s=+c.s||0;
+  const hand=(ang,len,w,color,back)=>{const a=ang*Math.PI/180, x=Math.sin(a), y=-Math.cos(a);
+    return `<line x1="${-x*back}" y1="${-y*back}" x2="${x*len}" y2="${y*len}" stroke="${color}" stroke-width="${w}" stroke-linecap="round"/>`};
+  let t="";
+  for(let i=0;i<60;i++){const a=i*6*Math.PI/180, big=i%5===0, r0=big?84:90;
+    t+=`<line x1="${r0*Math.sin(a)}" y1="${-r0*Math.cos(a)}" x2="${95*Math.sin(a)}" y2="${-95*Math.cos(a)}" stroke="${col}" stroke-width="${big?4:1.4}"/>`}
+  return `<svg viewBox="-100 -100 200 200">${c.bg?`<circle r="97" fill="${c.bg}"/>`:""}
+    ${c.visible?`<circle r="97" fill="none" stroke="${col}" stroke-width="2.4"/>${t}
+    ${hand(((h%12)+m/60)*30,50,9,col,12)}${hand((m+s/60)*6,78,6,col,12)}
+    ${c.seconds?hand(s*6,86,2.4,acc,20)+`<circle r="5" fill="${acc}"/>`:`<circle r="6" fill="${col}"/>`}`:""}</svg>`;
+}
+function renderClocks(){
+  if(!clockMode||!st)return;
+  const C=st.clocks||[];
+  const key=C.map(c=>[c.id,c.mode,c.text,c.color,c.visible,c.bg,c.h,c.m,c.s,c.paused].join("|")).join("~");
+  if(key===clKey)return; clKey=key;
+  const g=$("clgrid");
+  if(!C.length){g.style.gridTemplateColumns="1fr";g.innerHTML='<div id="clnone">Nessun orologio in corso</div>';return}
+  const W=innerWidth, H=innerHeight-48, n=C.length;
+  let best=1, bs=0;                                    // colonne che danno il riquadro più grande
+  for(let cols=1;cols<=n;cols++){const rows=Math.ceil(n/cols), s=Math.min(W/cols/2.2, H/rows); if(s>bs){bs=s;best=cols}}
+  const cols=best, rows=Math.ceil(n/cols);
+  g.style.gridTemplateColumns=`repeat(${cols},1fr)`; g.style.gridTemplateRows=`repeat(${rows},1fr)`;
+  const cw=(W-20-10*(cols-1))/cols, ch=(H-10-10*(rows-1))/rows;
+  g.innerHTML=C.map(c=>{
+    const lab=`<small>${esc((c.number?c.number+" ":"")+c.name)}</small>${c.paused?'<span class="pz">❚❚ pausa</span>':""}`;
+    if(c.mode==="analog")return `<div class="clk">${lab}${analogSvg(c)}</div>`;
+    const len=Math.max(4,String(c.text||"").length);
+    const fs=Math.max(16,Math.min(ch*0.62, cw*1.75/len));
+    return `<div class="clk" style="background:${c.bg||"transparent"}">${lab}
+      <div class="dg" style="font-size:${fs}px;color:${c.color};visibility:${c.visible?"visible":"hidden"}">${esc(c.text||"")}</div></div>`}).join("");
+}
+addEventListener("resize",()=>{clKey="";renderClocks()});
+setInterval(renderClocks,100);
+setClockMode(clockMode);
 poll(); setInterval(poll,300);
 </script></body></html>
 """

@@ -68,3 +68,5 @@
   It can be shown only on the connected slaves, like subtitles.
 - **Cue list colours** (Edit › Cue list colours…): row colours of active cues, of the cue ready to start (next GO)
   and of waiting cues.
+- **Web interface: “◷ Clocks” view** (tab, or the address with `?orologi`): full screen with only the running
+  clocks, as they are on the output.

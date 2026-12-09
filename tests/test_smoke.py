@@ -7955,6 +7955,16 @@ def t_clock_cue(w):
         assert ti.state()["text"] == "00:05" and ti.total() is None
         info = w._mirror_clocks_info()
         assert tm.id in info and abs(info[tm.id]["e"] - 5.0) < 0.2
+        # pagina web, vista «Solo orologi»: gli orologi in corso con quello che si vede in uscita
+        from cuevivo.webserver import PAGE
+        assert 'id="clkb"' in PAGE and "setClockMode(true)" in PAGE and 'id="clocks"' in PAGE and "orologi|clocks" in PAGE
+        wc = w._web_state()["clocks"]
+        assert [c["id"] for c in wc] == [tm.id] and wc[0]["text"] == "00:05" and wc[0]["mode"] == "timer"
+        assert wc[0]["bg"].startswith("rgba(") and wc[0]["color"] == tm.clock_warn_color
+        ai2 = ctrl.start_cue(ana, cascade=False)
+        wc = {c["id"]: c for c in w._web_state()["clocks"]}
+        assert {"h", "m", "s"} <= set(wc[ana.id]) and "text" not in wc[ana.id]
+        ctrl.stop_cue(ai2.cue.id)
         ctrl.stop_all(0)
         run(0.2)
         # --- slave normale: lo stesso orologio con il tempo del master, senza cue né beep

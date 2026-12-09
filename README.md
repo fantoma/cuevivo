@@ -380,6 +380,10 @@ The **Clock** tab chooses the type and the look:
   at their own volume (“Test” plays one).
 - **Do not send to the master screen**: as for subtitles, the clock appears only in the preview here and on the
   screen of the connected (non-redundancy) slaves, with the master's time; beeps and cues are done by the master.
+- **Web interface**: the **◷ Clocks** tab (or the address with `?orologi`, e.g. `http://192.168.1.10:8080/?orologi`
+  for a tablet that only shows clocks) switches to a full-screen view with just the running clocks of this
+  instance — what is on the output, warning colour and blinking included, paused counters marked — sized to fit
+  the screen; “✕ Back to commands” leaves it, and the choice is remembered on that device.
 
 ## “MIDI out” cue
 
