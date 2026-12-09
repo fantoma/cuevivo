@@ -34,8 +34,11 @@ PRESET_KINDS = {
                "opacity", "fit", "mask", "mask_space", "mask_invert", "op_curve"],
     # bus effetti (vedi buses.py): rack, matrice d'uscita, volume e mute
     "bus": ["fx", "matrix", "out_levels", "level_db", "mute", "trims", "input"],
+    # cue Orologio: tutti i suoi parametri (anche il tipo di orologio) — riempito sotto, dopo Cue.FIELDS
+    "clock": [],
 }
-PRESET_LABELS = {"audio": tr("Preset audio"), "visual": tr("Preset crop / posizione"), "bus": tr("Preset del bus")}
+PRESET_LABELS = {"audio": tr("Preset audio"), "visual": tr("Preset crop / posizione"), "bus": tr("Preset del bus"),
+                 "clock": tr("Preset orologio")}
 TRIGGERS = ["manual", "with_prev", "after_prev", "trigger"]
 TRIGGER_LABELS = {
     "manual": tr("Manuale (GO)"),
@@ -54,6 +57,7 @@ TRIGGER_SHORT = {"manual": "GO", "with_prev": tr("⇉ con prec."), "after_prev":
 # preset di una cue: tipi di valori salvati insieme in ogni preset (audio e/o video)
 PRESET_KINDS_FOR = {"audio": ("audio",), "video": ("audio", "visual"), "image": ("visual",), "pdf": ("visual",),
                     "live": ("audio", "visual"),
+                    "clock": ("clock",),
                     "group": ("visual",)}      # gruppo: correzione dell'immagine applicata a tutte le sue cue
 
 CONTROL_ACTIONS = ["start", "stop", "pause", "resume", "exit_loop", "stop_all", "playhead"]
@@ -386,6 +390,10 @@ class Cue:
         return c
 
     is_link = False
+
+
+# preset degli orologi: tutti i campi clock_*, il layer e la scheda audio dei beep
+PRESET_KINDS["clock"][:] = [k for k in Cue.FIELDS if k.startswith("clock_")] + ["layer", "audio_device"]
 
 
 def new_cue(ctype, **kw):

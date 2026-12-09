@@ -480,6 +480,8 @@ class MediaTabsMixin:
         def applied():
             self.refresh_fields()
             self._emit()
+            if self.cue is not None and self.cue.type == "clock":
+                QTimer.singleShot(0, self.rebuild)        # può cambiare il tipo: la scheda si rifà
             if self.timeline is not None:
                 self.timeline.update()
         bar.applied.connect(applied)
@@ -532,6 +534,10 @@ class MediaTabsMixin:
                 cue.preset_audio, cue.preset_visual = n, ""
                 self._emit()
                 return
+            if "clock" in kinds:                  # orologio: un solo tipo di preset, il nome va in preset_visual
+                cue.preset_audio, cue.preset_visual = "", n
+                self._emit()
+                return
             cue.preset_audio = n if has("audio") else ""
             cue.preset_visual = n if has("visual") else ""
             if n and not (cue.preset_audio or cue.preset_visual):
@@ -553,10 +559,17 @@ class MediaTabsMixin:
             f.addRow(ml)
         f.addRow(tr("Durata transizione"), self._dspin("fade_duration", 0, 3600, 0.1, 2))
         f.addRow(tr("Forma"), self._combo("fade_shape", FADE_SHAPES, FADE_SHAPE_LABELS))
-        hint = QLabel(tr("Porta gradualmente la cue target verso i suoi preset scelti: volume, matrice e volumi "
-                      "delle uscite (audio e video) e crop, spostamento, scala, prospettiva, opacità (video e "
-                      "immagini). La corsia cambiata smette di seguire i keyframe della cue. I valori cambiano "
-                      "solo per l'esecuzione in corso: la cue salvata non viene modificata."))
+        if target is not None and getattr(target, "type", "") == "clock":
+            hint = QLabel(tr("Porta l'orologio verso il preset scelto: posizione, grandezza, colori, opacità dello "
+                             "sfondo e tempi sfumano nella durata; il tipo di orologio, il carattere e le opzioni "
+                             "passano in dissolvenza dall'orologio di prima a quello nuovo. I valori cambiano "
+                             "solo per l'esecuzione in corso: la cue salvata non viene modificata."))
+        else:
+            hint = QLabel(tr("Porta gradualmente la cue target verso i suoi preset scelti: volume, matrice e "
+                             "volumi delle uscite (audio e video) e crop, spostamento, scala, prospettiva, opacità "
+                             "(video e immagini). La corsia cambiata smette di seguire i keyframe della cue. I "
+                             "valori cambiano solo per l'esecuzione in corso: la cue salvata non viene "
+                             "modificata."))
         hint.setWordWrap(True)
         hint.setStyleSheet("color:#888; font-size:10px;")
         f.addRow(hint)

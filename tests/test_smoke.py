@@ -7989,6 +7989,49 @@ def t_clock_cue(w):
             run(0.1)
             keys = w.inspector._tab_keys
             assert "Orologio" in keys, keys
+        # --- preset: tutti i parametri, richiamati con Cambia preset in dissolvenza (anche il tipo)
+        from cuevivo.model import PRESET_KINDS, PRESET_KINDS_FOR
+        assert PRESET_KINDS_FOR["clock"] == ("clock",) and "clock_mode" in PRESET_KINDS["clock"] \
+            and "clock_area" in PRESET_KINDS["clock"] and "layer" in PRESET_KINDS["clock"]
+        pc = Cue("clock", number="20", name="Preset", clock_mode="digital", clock_fade=0.0,
+                 clock_area=[10.0, 10.0, 20.0, 10.0], clock_color="#ffffff")
+        pc.preset_dict("clock")["base"] = pc.preset_values("clock")
+        pc.clock_mode, pc.clock_area, pc.clock_color, pc.clock_cd_start = "countdown", [50.0, 50.0, 40.0, 30.0], \
+            "#ff0000", 60.0
+        pc.preset_dict("clock")["grande"] = pc.preset_values("clock")
+        assert pc.apply_preset("clock", "base") and pc.clock_mode == "digital" and pc.clock_area == [10, 10, 20, 10]
+        chg = Cue("preset", number="21", name="Cambia", target="20", preset_visual="grande", fade_duration=1.0,
+                  fade_shape="linear")
+        sh.cues += [pc, chg]
+        w.model.beginResetModel()
+        w.model.endResetModel()
+        pi = ctrl.start_cue(pc, cascade=False)
+        ctrl.start_cue(chg, cascade=False)
+        assert pi.view.clock_mode == "countdown" and pi.cue.clock_mode == "digital"     # la cue salvata resta
+        assert pi.lay_a is not None and pi.lay_a.image is not None, "niente dissolvenza tra i due orologi"
+        pi.tick(ctrl.clock + 0.5, 0.0)
+        a = pi.view.clock_area
+        assert 25 < a[0] < 35 and 25 < a[1] < 35, a                                     # a metà strada
+        assert 0.4 < pi.pmorph.mix < 0.6 and abs(pi.lay.opacity + pi.lay_a.opacity - 1.0) < 0.05
+        assert pi.view.clock_color not in ("#ffffff", "#ff0000")                       # colore a metà
+        pi.tick(ctrl.clock + 1.1, 0.0)
+        assert pi.view.clock_area == [50.0, 50.0, 40.0, 30.0] and pi.view.clock_color == "#ff0000"
+        assert pi.pmorph is None and pi.lay_a is None and pi.state()["text"] == "01:00"
+        chg.preset_visual, chg.fade_duration = "base", 0.0                            # subito
+        ctrl.start_cue(chg, cascade=False)
+        assert pi.view.clock_mode == "digital" and pi.view.clock_area == [10.0, 10.0, 20.0, 10.0] \
+            and pi.lay_a is None
+        ctrl.stop_cue(pc.id)
+        w.inspector.set_cue(pc)
+        run(0.1)
+        bar = w.inspector.preset_bar
+        assert bar is not None and set(bar.presets()) == {"base", "grande"}
+        bar.combo.setCurrentText("grande")
+        bar.apply()
+        run(0.2)
+        assert pc.clock_mode == "countdown" and w.inspector.cue is pc
+        w.inspector.set_cue(chg)
+        run(0.1)
         # --- anteprima dell'ispettore: orologio trascinato e ridimensionato con le maniglie
         from PySide6.QtCore import QPoint
         from PySide6.QtTest import QTest

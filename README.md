@@ -379,6 +379,11 @@ The **Clock** tab chooses the type and the look:
 - **Events** (countdown and stopwatch): at the start, at the warning / split time and at zero / maximum time a
   **beep** and/or a **cue to start**. The beeps go to the sound card chosen in the tab (default: the project's)
   at their own volume (“Test” plays one).
+- **Presets** (bar next to the tabs, as for the other cues): a preset stores **all** the clock's settings —
+  type, area, colours, background, font, times, warning, end, events, beeps, layer. A **Change preset** cue
+  takes a running clock to one of them over its duration: area, colours, background opacity and times fade;
+  the clock type, font and options cross-fade from the previous clock to the new one (e.g. a digital clock that
+  turns into a countdown moving to a corner). Only that run changes; the saved cue does not.
 - **Do not send to the master screen**: as for subtitles, the clock appears only in the preview here and on the
   screen of the connected (non-redundancy) slaves, with the master's time; beeps and cues are done by the master.
 - **Web interface**: the **◷ Clocks** tab (or the address with `?orologi`, e.g. `http://192.168.1.10:8080/?orologi`

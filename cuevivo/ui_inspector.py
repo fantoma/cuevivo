@@ -397,6 +397,10 @@ class Inspector(MediaTabsMixin, TextTabMixin, ClockTabMixin, ControlTabsMixin, M
             add(self._tab_text(), tr("Testo"), key="Testo")
         if t == "clock":
             add(self._tab_clock(), tr("Orologio"), key="Orologio")
+            self.preset_bar = self._preset_bar()          # preset dell'orologio: tutti i suoi parametri
+            self._compact_preset_bar()
+            self.tabs.setCornerWidget(self.preset_bar, Qt.TopRightCorner)
+            self.preset_bar.show()
         if t == "midiout":
             add(self._tab_midiout(), tr("MIDI out"), key="MIDI out")
         if t == "group":

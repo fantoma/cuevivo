@@ -301,6 +301,12 @@ class SendsMorph:
 def start_preset(inst, target, vis_name, aud_name, dur, shape):
     """«Cambia preset»: porta un'istanza in esecuzione verso un preset della sua cue. La corsia
     interessata smette di seguire i keyframe e parte dal valore che ha in quel momento."""
+    if getattr(inst, "morph_to", None) is not None and target.type == "clock":
+        # orologio: il nome del preset arriva in vis_name (o in aud_name per le cue scritte a mano)
+        p = target.preset_dict("clock").get(vis_name or aud_name)
+        if p is not None:
+            inst.morph_to(p, dur, shape)
+        return
     if isinstance(inst, GroupInstance):
         # gruppo: correzione dell'immagine del gruppo (anche l'opacità, che sfuma con gli altri valori)
         if vis_name and getattr(inst, "view", None) is not None:
@@ -1940,6 +1946,16 @@ class PresetInstance(Instance):
             return
         dur = max(0.0, float(c.fade_duration or 0))
         # i preset sono quelli della cue target
+        if target.type == "clock":                          # orologio: un solo tipo di preset
+            name = c.preset_visual or c.preset_audio
+            if not target.preset_dict("clock").get(name):
+                ctrl.message.emit(tr("La cue '{0}' non ha il preset «{1}»", target.label(), name))
+                self.finish()
+                return
+            start_preset(inst, target, name, "", dur, c.fade_shape)
+            if dur <= 0:
+                self.finish()
+            return
         pa = target.preset_dict("audio").get(c.preset_audio) if c.preset_audio else None
         pv = target.preset_dict("visual").get(c.preset_visual) if c.preset_visual else None
         if c.preset_audio and pa is None:
@@ -2721,6 +2737,87 @@ class TextInstance(Instance):
         self.layers = []
 
 
+def _hex_rgb(c):
+    c = str(c or "").lstrip("#")
+    if len(c) == 6:
+        try:
+            return tuple(int(c[i:i + 2], 16) for i in (0, 2, 4))
+        except ValueError:
+            return None
+    return None
+
+
+class ClockMorph:
+    """Cambia preset di un orologio: numeri, liste di numeri (area) e colori sfumano nella durata; gli altri
+    valori (tipo, carattere, opzioni, cue degli eventi) cambiano subito per le regole e in dissolvenza per
+    l'immagine: «old» è la vista con i valori di prima, da mostrare sotto quella nuova che entra (mix 0 → 1)."""
+
+    def __init__(self, view, preset, dur, shape, now):
+        import copy as _copy
+        self.view = view
+        self.t0 = now
+        self.dur = max(0.0, float(dur or 0))
+        self.shape = "linear" if shape == "db" else (shape or "scurve")
+        self.num, self.col = {}, {}
+        disc = {}
+        for k, v in preset.items():
+            cur = getattr(view, k, None)
+            if cur == v:
+                continue
+            if _is_num(cur) and _is_num(v):
+                self.num[k] = (float(cur), float(v))
+            elif isinstance(cur, list) and isinstance(v, list) and len(cur) == len(v) \
+                    and all(_is_num(x) for x in cur + v):
+                self.num[k] = ([float(x) for x in cur], [float(x) for x in v])
+            elif _hex_rgb(cur) and _hex_rgb(v):
+                self.col[k] = (_hex_rgb(cur), _hex_rgb(v), v)
+            else:
+                disc[k] = (_copy.deepcopy(cur), _copy.deepcopy(v))
+        self.old = None
+        if disc and self.dur > 0:
+            self.old = CueView(view._cue)                 # l'orologio di prima, per la dissolvenza
+            for k, ov in view._ov.items():
+                self.old.override(k, ov)
+            for k, (a, _b) in disc.items():
+                self.old.override(k, a)
+        for k, (_a, b) in disc.items():
+            view.override(k, b)
+        self.mix = 0.0 if self.old is not None else 1.0
+        self.moving = True
+        self.done = False
+        self._apply(0.0 if self.dur > 0 else 1.0)
+        if self.dur <= 0:
+            self.done = True
+
+    def _apply(self, t):
+        from .media import fade_shape
+        f = float(fade_shape(t, self.shape))
+        for k, (a, b) in self.num.items():
+            if isinstance(a, list):
+                self.view.override(k, [x + (y - x) * f for x, y in zip(a, b)])
+            else:
+                self.view.override(k, a + (b - a) * f)
+        for k, (a, b, final) in self.col.items():
+            self.view.override(k, final if f >= 1.0 else
+                               "#%02x%02x%02x" % tuple(int(round(x + (y - x) * f)) for x, y in zip(a, b)))
+        if self.old is not None:
+            # l'orologio di prima segue gli stessi numeri e colori (si muovono insieme) e sfuma via
+            for k in list(self.num) + list(self.col):
+                self.old.override(k, getattr(self.view, k))
+            self.mix = f
+        self.moving = bool(self.num or self.col or self.old is not None) and t < 1.0
+
+    def step(self, now):
+        if self.done:
+            return
+        t = (now - self.t0) / self.dur if self.dur > 0 else 1.0
+        self._apply(min(1.0, max(0.0, t)))
+        if t >= 1.0:
+            self.done = True
+            self.old = None
+            self.mix = 1.0
+
+
 class ClockInstance(Instance):
     """Cue Orologio. Digitale e analogico mostrano l'ora del computer (la pausa non le ferma); conto alla
     rovescia e cronometro contano il tempo della cue (la pausa li ferma). Dall'avviso — secondi dallo zero nel
@@ -2732,7 +2829,10 @@ class ClockInstance(Instance):
 
     def start(self, silent=False):
         ctrl = self.ctrl
-        c = self.cue
+        self.view = CueView(self.cue)   # valori di questa esecuzione: quelli della cue, o di un preset richiamato
+        self.pmorph = None              # Cambia preset in corso (ClockMorph)
+        self.lay_a = None               # orologio di prima durante il cambio di tipo / stile (dissolvenza)
+        c = self.view
         self._mirror = bool(getattr(ctrl, "_mirroring", False))
         self._remote = None             # slave: (tempo sul master, orologio locale, sta contando)
         self._fired = set()
@@ -2755,20 +2855,20 @@ class ClockInstance(Instance):
 
     @property
     def wall(self):
-        return self.cue.clock_mode in ("digital", "analog")
+        return self.view.clock_mode in ("digital", "analog")
 
     # --- tempo
-    def value(self):
+    def value(self, view=None):
         """Conto alla rovescia: secondi rimasti; cronometro: secondi passati."""
-        c = self.cue
+        c = self.view if view is None else view
         e = self.elapsed
         if c.clock_mode == "countdown":
             return float(c.clock_cd_start or 0) - e
         return e
 
-    def _phase(self):
+    def _phase(self, view=None):
         """(fase, frazione del secondo per il lampeggio, secondo intero): fase «run», «warn» o «end»."""
-        c = self.cue
+        c = self.view if view is None else view
         e = self.elapsed
         if c.clock_mode == "countdown":
             rem = float(c.clock_cd_start or 0) - e
@@ -2789,7 +2889,7 @@ class ClockInstance(Instance):
         self._fired.add(name)
         if self._mirror or self.blind:
             return
-        c = self.cue
+        c = self.view
         if getattr(c, f"clock_beep_{name}", False):
             self.beep(1500.0 if name == "end" else 1000.0, 0.6 if name == "end" else 0.2)
         ref = getattr(c, f"clock_cue_{name}", "") or ""
@@ -2803,24 +2903,25 @@ class ClockInstance(Instance):
     def beep(self, freq=1000.0, dur=0.15):
         from .live_video import beep as tone
         ctrl = self.ctrl
-        lvl = float(self.cue.clock_beep_db or 0)
+        lvl = float(self.view.clock_beep_db or 0)
         if lvl <= -60 or ctrl.audio is None:
             return
         v = Voice(tone(freq, dur), 0.0, 0.0, False, 0.0, 0.0, 0, db_to_lin(lvl), None, 0.0, 0.0)
         v.src_id = self.cue.id
         key = f"{self.key}#beep{len(self._beeps)}#{int(ctrl.clock * 1000)}"
         try:
-            ctrl.audio.play(key, v, self.cue.audio_device or None)
+            ctrl.audio.play(key, v, self.view.audio_device or None)
             self._beeps.append(key)
         except Exception as e:  # noqa: BLE001 - scheda assente: l'orologio va avanti lo stesso
             ctrl.message.emit(tr("Orologio «{0}»: beep non riprodotto ({1})", self.cue.label(), e))
 
     # --- disegno
-    def state(self):
-        """Cosa mostrare adesso (e la firma per ridisegnare solo quando cambia)."""
+    def state(self, view=None):
+        """Cosa mostrare adesso (e la firma per ridisegnare solo quando cambia). view: i valori da usare
+        (di serie quelli di questa esecuzione; durante un cambio di preset anche quelli di prima)."""
         from .clock_render import counter_text
-        c = self.cue
-        if self.wall:
+        c = self.view if view is None else view
+        if c.clock_mode in ("digital", "analog"):
             t = time.localtime()
             if c.clock_mode == "analog":
                 st = {"h": t.tm_hour, "m": t.tm_min, "s": t.tm_sec if c.clock_seconds else 0}
@@ -2828,17 +2929,17 @@ class ClockInstance(Instance):
                 st = {"text": time.strftime("%H:%M:%S" if c.clock_seconds else "%H:%M", t)}
             st.update(color=c.clock_color, visible=True)
             return st
-        ph, frac, _n = self._phase()
+        ph, frac, _n = self._phase(c)
         hot = ph in ("warn", "end")
         color = c.clock_warn_color if (hot and c.clock_warn_recolor) else c.clock_color
         visible = not (hot and c.clock_warn_blink) or frac < 0.5
-        val = self.value()
+        val = self.value(c)
         if ph == "end" and c.clock_end != "over":         # fermo sullo zero / sul tempo massimo
             val = 0.0 if c.clock_mode == "countdown" else float(c.clock_tm_max or 0)
         return {"text": counter_text(c, val), "color": color, "visible": visible}
 
     def _update(self):
-        c = self.cue
+        c = self.view
         if not self.wall and not self._ended:
             ph, _frac, n = self._phase()
             has_warn = float((c.clock_cd_warn if c.clock_mode == "countdown" else c.clock_tm_partial) or 0) > 0
@@ -2853,20 +2954,34 @@ class ClockInstance(Instance):
                 self._event("end")
                 if c.clock_end == "stop" and not self._mirror:
                     self.stop(max(0.0, float(c.clock_fade or 0)))
+        from .clock_render import render_clock
+        W, H = self.ctrl.comp.out_size
+        pm = self.pmorph
+        old_view = pm.old if (pm is not None and pm.old is not None) else None
         st = self.state()
-        sig = tuple(sorted(st.items()))
+        st_a = self.state(old_view) if old_view is not None else None
+        geo = tuple((k, str(getattr(c, k))) for k in ("clock_area", "clock_color", "clock_bg", "clock_bg_opacity",
+                                                       "clock_accent", "clock_warn_color", "clock_font",
+                                                       "clock_bold", "clock_mode"))
+        sig = (tuple(sorted(st.items())), geo, tuple(sorted(st_a.items())) if st_a else None)
         if sig != self._sig:
-            from .clock_render import render_clock
             self._sig = sig
-            W, H = self.ctrl.comp.out_size
             self.lay.image = render_clock(c, st, int(W), int(H))
+            if old_view is not None:
+                if self.lay_a is None:
+                    self.lay_a = self.ctrl.comp.add(self.lkey + "#a", int(c.layer), "stretch", cue=None)
+                    self.lay_a.preview_only = bool(c.clock_no_master)
+                self.lay_a.image = render_clock(old_view, st_a, int(W), int(H))
             self.ctrl.comp.changed()
+        if old_view is None and self.lay_a is not None:
+            self.ctrl.comp.remove(self.lkey + "#a", self.lay_a)
+            self.lay_a = None
 
     def refresh(self):
         """Modificata nell'ispettore mentre va: si ridisegna (anche colori, area, layer, schermo master)."""
         self._sig = None
-        self.lay.preview_only = bool(self.cue.clock_no_master)
-        self.lay.z = int(self.cue.layer)
+        self.lay.preview_only = bool(self.view.clock_no_master)
+        self.lay.z = int(self.view.layer)
         if not self.wall and self._ended and self._phase()[0] != "end":
             self._ended = False                 # tempo di fine allungato: si torna a contare
             self._fired.discard("end")
@@ -2882,7 +2997,18 @@ class ClockInstance(Instance):
             self.elapsed = e + ((self.ctrl.clock - at) if go else 0.0)
         elif not self.paused:
             self.elapsed += dt
-        self.lay.opacity = self.env.get(now) * self.trim_op
+        pm = self.pmorph
+        if pm is not None:
+            pm.step(now)
+            self._sig = None if pm.moving else self._sig
+            if pm.done:
+                self.pmorph = None
+                self._sig = None
+        op = self.env.get(now) * self.trim_op
+        f = pm.mix if pm is not None else 1.0
+        self.lay.opacity = op * f
+        if self.lay_a is not None:
+            self.lay_a.opacity = op * (1.0 - f)
         if self._closing and self.env.get(now) <= 0.001:
             self.finish()
             return
@@ -2911,7 +3037,7 @@ class ClockInstance(Instance):
             self.finish()
 
     def total(self):
-        c = self.cue
+        c = self.view
         if c.clock_mode == "countdown":
             return float(c.clock_cd_start or 0) or None
         if c.clock_mode == "timer":
@@ -2927,7 +3053,24 @@ class ClockInstance(Instance):
             return time.strftime("%H:%M:%S")
         return self.state()["text"]
 
+    def morph_to(self, preset, dur, shape):
+        """Cambia preset: i numeri (area, opacità dello sfondo, volume dei beep, tempi) e i colori sfumano,
+        il resto (tipo di orologio, carattere, opzioni) cambia con una dissolvenza tra l'orologio di prima e
+        quello nuovo; le regole del conto (avviso, fine, eventi) sono subito quelle del preset."""
+        was_end = self._ended
+        self.pmorph = ClockMorph(self.view, preset, dur, shape, self.ctrl.clock)
+        self._sig = None
+        self.lay.z = int(self.view.layer)
+        self.lay.preview_only = bool(self.view.clock_no_master)
+        if not self.wall and was_end and self._phase()[0] != "end":
+            self._ended = False                         # nuovo tempo: si torna a contare
+            self._fired.discard("end")
+        self._update()
+
     def cleanup(self):
+        if self.lay_a is not None:
+            self.ctrl.comp.remove(self.lkey + "#a", self.lay_a)
+            self.lay_a = None
         self.ctrl.comp.remove(self.lkey, self.lay)
         for k in self._beeps:
             try:

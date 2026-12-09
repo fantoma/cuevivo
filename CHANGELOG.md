@@ -74,3 +74,5 @@
   trip of the requests) and counts the clocks itself at every frame: a few milliseconds from the output on a
   local network, instead of up to half a second behind.
 - **Clock cue**: in the inspector preview the clock is moved by dragging it and resized with its handles.
+- **Clock presets**: all the clock's settings (type included), recalled by Change preset with fades — numbers and
+  colours fade, type, font and options cross-fade.

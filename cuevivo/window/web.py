@@ -199,7 +199,7 @@ class WebMixin:
         for inst in list(self.ctrl.instances.values()):
             if not isinstance(inst, ClockInstance) or inst.done or getattr(inst, "_closing", False):
                 continue
-            c = inst.cue
+            c = getattr(inst, "view", inst.cue)     # con un preset richiamato: i valori in uso
             try:
                 st = inst.state()
             except Exception:  # noqa: BLE001 - un orologio rotto non ferma la pagina
