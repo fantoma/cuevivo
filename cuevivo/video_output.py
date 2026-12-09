@@ -571,8 +571,12 @@ def bring_to_front(win):
         win.raise_()
     except RuntimeError:
         return None
+    # chiamate native solo con la piattaforma vera: con «offscreen» (test) winId() non è una finestra del
+    # sistema e passarla a Cocoa fa cadere il programma
+    from PySide6.QtGui import QGuiApplication
+    plat = QGuiApplication.platformName()
     try:
-        if sys.platform.startswith("win"):
+        if sys.platform.startswith("win") and plat == "windows":
             import ctypes
             hwnd = int(win.winId())
             u = ctypes.windll.user32
@@ -580,7 +584,7 @@ def bring_to_front(win):
             u.SetWindowPos(hwnd, -1, 0, 0, 0, 0, flags)    # HWND_TOPMOST: sopra tutto…
             u.SetWindowPos(hwnd, -2, 0, 0, 0, 0, flags)    # …poi HWND_NOTOPMOST: resta davanti ma non «sempre sopra»
             return "win32"
-        if sys.platform == "darwin":
+        if sys.platform == "darwin" and plat == "cocoa":
             import ctypes
             import ctypes.util
             objc = ctypes.cdll.LoadLibrary(ctypes.util.find_library("objc"))
