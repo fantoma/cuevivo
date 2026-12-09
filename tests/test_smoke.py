@@ -7152,8 +7152,11 @@ def t_mixer_repository(w):
         broken = x32_11.replace(b'VERSION = "1.1"', b'VERSION = "1.2"') + b"\nraise RuntimeError('rotto')\n"
         ib = repo.parse_index({"items": [item("behringer_x32.py", ["behringer_x32", "midas_m32"], broken, "1.2")]})[
             "items"][0]
+        import contextlib
+        import io
         try:
-            repo.install(ib, broken, regs, repo.Local(ib, regs))
+            with contextlib.redirect_stderr(io.StringIO()):     # traccia voluta: non è un errore del test
+                repo.install(ib, broken, regs, repo.Local(ib, regs))
             raise AssertionError("plugin che non si carica accettato")
         except repo.RepoError as e:
             assert "rotto" in str(e), e
@@ -7595,8 +7598,16 @@ def t_preset_live_inspector(w):
         run(0.5)
         live_txt = tr("Volume in riproduzione: {0:+.1f} dB", -12.0)
         assert wait_until(lambda: any(live_txt in l.text() for l in ins.findChildren(QLabel)), 3)
-        sl = ins.findChild(QSlider, "matrix_fader")
-        assert sl is not None and sl.value() == -60 and not sl.isEnabled()  # incrocio più alto del preset
+        def fader():        # quello attuale (la scheda si ricostruisce: un widget vecchio può essere ancora lì)
+            from shiboken6 import isValid
+            fs = [f for f in ins.findChildren(QSlider, "matrix_fader") if isValid(f) and f.isVisibleTo(ins)]
+            return fs[-1] if fs else None
+
+        def fader_is(v, enabled):
+            f = fader()
+            return f is not None and f.value() == v and f.isEnabled() == enabled
+        assert wait_until(lambda: fader_is(-60, False), 3), \
+            [(f.value(), f.isEnabled()) for f in ins.findChildren(QSlider, "matrix_fader")]  # incrocio più alto
         # scheda Tempi e loop: la timeline disegna volume e curva del preset in uso (sola visualizzazione)
         ins.tabs.setCurrentIndex(ins._tab_keys.index("Tempi e loop"))
         run(0.4)
@@ -7618,7 +7629,8 @@ def t_preset_live_inspector(w):
         assert wait_until(lambda: c.id not in w.ctrl.instances, 3)
         assert tl._live() is None
         assert wait_until(lambda: not any(live_txt in l.text() for l in ins.findChildren(QLabel)), 3)
-        assert wait_until(lambda: sl.isEnabled() and sl.value() == 0, 3), sl.value()
+        assert wait_until(lambda: fader_is(0, True), 3), \
+            [(f.value(), f.isEnabled()) for f in ins.findChildren(QSlider, "matrix_fader")]
         ins.tabs.setCurrentIndex(ins._tab_keys.index("Effetti"))
         run(0.4)
         rack = ins.findChildren(RackEditor)[0]
