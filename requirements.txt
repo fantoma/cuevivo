@@ -6,3 +6,4 @@ python-osc>=1.8
 mido>=1.3
 Pillow>=9.0           # ingressi video MJPEG: decodifica senza fermare il thread audio
 python-rtmidi>=1.5
+certifi              # certificati per il sito e GitHub (i Python di macOS non vedono quelli del sistema)

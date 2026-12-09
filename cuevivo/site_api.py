@@ -25,12 +25,8 @@ class SiteError(Exception):
 
 
 def _ctx():
-    import ssl
-    try:
-        import certifi                       # i Python di python.org su macOS non hanno i certificati di sistema
-        return ssl.create_default_context(cafile=certifi.where())
-    except Exception:
-        return ssl.create_default_context()
+    from .update_check import ssl_context      # certifi, poi i certificati del sistema (macOS compreso)
+    return ssl_context()
 
 
 def base_fields():

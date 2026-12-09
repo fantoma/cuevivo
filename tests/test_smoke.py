@@ -7836,6 +7836,33 @@ def t_live_network(w):
         w.show_data.dirty = False
 
 
+def t_ssl_context():
+    """Connessioni HTTPS (sito, aggiornamenti, GitHub): certificati anche senza certifi e con un Python che non
+    vede quelli del sistema (macOS: «unable to get local issuer certificate»), verifica sempre accesa."""
+    import builtins
+    import ssl
+    from cuevivo import repository, site_api, update_check
+    for ctx in (update_check.ssl_context(), site_api._ctx(), repository._ssl_ctx()):
+        assert ctx.verify_mode == ssl.CERT_REQUIRED and ctx.check_hostname
+        assert ctx.cert_store_stats()["x509_ca"] > 0
+    real_imp, real_ctx = builtins.__import__, ssl.create_default_context
+
+    def no_certifi(name, *a, **k):
+        if name == "certifi":
+            raise ImportError(name)
+        return real_imp(name, *a, **k)
+    files = [p for p in update_check._CA_FILES if os.path.isfile(p)]
+    try:
+        builtins.__import__ = no_certifi
+        ssl.create_default_context = lambda *a, **k: ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)   # vuoto
+        ctx = update_check.ssl_context()
+        assert ctx.verify_mode == ssl.CERT_REQUIRED
+        if files:                                           # un file di sistema noto c'è: usato
+            assert ctx.cert_store_stats()["x509_ca"] > 0
+    finally:
+        builtins.__import__, ssl.create_default_context = real_imp, real_ctx
+
+
 def make_pdf(name, n=4):
     """PDF di prova: n pagine A4 orizzontali, ognuna di un colore diverso con il suo numero."""
     from PySide6.QtCore import QMarginsF, QRectF
@@ -8886,6 +8913,7 @@ if __name__ == "__main__":
     check("Menu contestuale fantasma sotto un menu appena scelto: scartato", lambda: t_context_ghost(w))
     check("Ingresso video da flusso di rete (RTSP…): ffmpeg, audio del flusso, password nascosta, riprova",
           lambda: t_live_network(w))
+    check("HTTPS: certificati anche dove Python non vede quelli del sistema (macOS)", t_ssl_context)
     check("Normalizza: LUFS delle cue, correzione relativa del volume, misuratore in tempo reale", lambda: t_normalize(w))
     check("durante il play: ispettore fermo sulla cue scelta, marker creati e spostati, «Ricomincia da qui»", lambda: t_markers_live(w))
     check("schermo 1366×768: la finestra non esce dallo schermo", lambda: t_small_screen(w))

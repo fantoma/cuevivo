@@ -57,3 +57,7 @@
   phone app instead of a capture card. Read by ffmpeg with minimal buffering (about 80 ms end to end on a local
   test stream, against almost a second with Qt's player), TCP / UDP transport, the stream's own audio into the
   mixer, automatic reconnection, password hidden everywhere; a video file loops like a camera for testing.
+- **macOS: «certificate verify failed: unable to get local issuer certificate»** when sending Diagnostics (and
+  for update checks, messages and plugins from the site): Python on macOS does not see the system certificates.
+  `certifi` is now a requirement and is bundled in the packages, and without it the system certificate file is
+  used; verification always stays on.

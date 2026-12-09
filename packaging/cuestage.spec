@@ -35,13 +35,20 @@ for path in glob.glob(os.path.join(PKG, "**", "*"), recursive=True):
 
 # ---- moduli importati dai plugin (PyInstaller non li vede perché si caricano da file)
 hidden = set(collect_submodules("cuevivo")) | {"mido.backends.rtmidi", "rtmidi", "PySide6.QtQml", "PySide6.QtQuick",
-                                                  "PySide6.QtQuickWidgets", "PySide6.QtPdf"}
+                                                  "PySide6.QtQuickWidgets", "PySide6.QtPdf", "certifi"}
 for path in glob.glob(os.path.join(PKG, "mixer_plugins", "*.py")) + glob.glob(os.path.join(PKG, "plugins", "*.py")):
     for node in ast.walk(ast.parse(open(path, encoding="utf-8").read())):
         if isinstance(node, ast.Import):
             hidden.update(a.name for a in node.names)
         elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
             hidden.add(node.module)
+
+# ---- certificati per le connessioni HTTPS (sito, aggiornamenti, GitHub): su macOS servono, il sistema non li dà
+try:
+    import certifi
+    datas.append((certifi.where(), "certifi"))
+except ImportError:
+    print("ATTENZIONE: certifi non installato: su macOS le connessioni HTTPS falliranno")
 
 # ---- ffmpeg e ffprobe
 binaries = []

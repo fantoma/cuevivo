@@ -11,6 +11,7 @@ messaggi dell'autore non ancora letti (inbox.php, vedi site_api e ui_site_messag
 in coda; inbox=1 dice al sito che questa versione legge i messaggi da sola.
 """
 import json
+import os
 import re
 import threading
 
@@ -131,15 +132,46 @@ def user_agent():
     return f"{APP_NAME}/{__version__} ({os_family().capitalize()}; {os_version()}; {arch()})"
 
 
+# certificati delle autorità per le connessioni al sito (e a GitHub): un file con dentro le CA, in ordine
+_CA_FILES = ("/etc/ssl/cert.pem",                       # macOS (sempre presente), Alpine, BSD
+             "/etc/ssl/certs/ca-certificates.crt",      # Debian, Ubuntu
+             "/etc/pki/tls/certs/ca-bundle.crt",        # Fedora, RHEL
+             "/etc/ssl/ca-bundle.pem")                  # openSUSE
+
+
+def ssl_context():
+    """Contesto SSL che verifica i certificati anche dove Python non trova quelli del sistema: il Python di
+    python.org e i pacchetti PyInstaller su macOS non leggono il portachiavi («unable to get local issuer
+    certificate»). Prima certifi (incluso nei pacchetti), poi quelli del sistema; il file di un sistema noto se
+    il contesto predefinito è vuoto. La verifica non si spegne mai."""
+    import ssl
+    try:
+        import certifi
+        ca = certifi.where()
+        if ca and os.path.isfile(ca):
+            return ssl.create_default_context(cafile=ca)
+    except Exception:  # noqa: BLE001 - certifi assente o rotto: si va avanti
+        pass
+    ctx = ssl.create_default_context()
+    try:
+        empty = not ctx.cert_store_stats().get("x509_ca") and not ctx.get_ca_certs()
+    except Exception:  # noqa: BLE001
+        empty = False
+    if empty:
+        for path in _CA_FILES:
+            if os.path.isfile(path):
+                try:
+                    ctx.load_verify_locations(cafile=path)
+                    break
+                except Exception:  # noqa: BLE001 - file illeggibile: il prossimo
+                    continue
+    return ctx
+
+
 def fetch(url=VERSION_URL, timeout=TIMEOUT):
     """Versione pubblicata (None se non si riesce a leggerla). Bloccante: va usata in un thread."""
-    import ssl
     import urllib.request
-    try:
-        import certifi                       # i Python di python.org su macOS non hanno i certificati di sistema
-        ctx = ssl.create_default_context(cafile=certifi.where())
-    except Exception:
-        ctx = ssl.create_default_context()
+    ctx = ssl_context()
     try:
         req = urllib.request.Request(request_url(url), headers={"User-Agent": user_agent()})
     except Exception:

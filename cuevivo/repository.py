@@ -172,12 +172,8 @@ def _save_cache(c):
 
 
 def _ssl_ctx():
-    import ssl
-    try:
-        import certifi
-        return ssl.create_default_context(cafile=certifi.where())
-    except Exception:
-        return ssl.create_default_context()
+    from .update_check import ssl_context
+    return ssl_context()
 
 
 def _headers():
