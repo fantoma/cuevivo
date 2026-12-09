@@ -6978,7 +6978,6 @@ def t_live_video(w):
         return 16
     src = mgr.acquire(inp["id"])
     src.level_fn = level
-    from PySide6.QtCore import QTimer
     feed = QTimer()
 
     def pump():
