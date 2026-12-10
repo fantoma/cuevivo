@@ -971,6 +971,12 @@ class MainWindow(HardwareMixin, ClusterMixin, PlaybackMixin, EditingMixin, Group
                 self.osc.start(int(s.get("osc_in_port", 53000)))
             else:
                 self.osc.stop()
+        if first or old is None or (old.get("osc_text_enabled"), old.get("osc_text_port")) != (
+                s.get("osc_text_enabled"), s.get("osc_text_port")):
+            if s.get("osc_text_enabled", True):
+                self.osc.start_text(int(s.get("osc_text_port", 53535)))
+            else:
+                self.osc.stop_text()
         if first or old is None or (old.get("web_enabled"), old.get("web_port"), old.get("web_pin")) != (
                 s.get("web_enabled"), s.get("web_port"), s.get("web_pin")):
             if s.get("web_enabled"):
@@ -1422,6 +1428,7 @@ class MainWindow(HardwareMixin, ClusterMixin, PlaybackMixin, EditingMixin, Group
         self.ctrl.video_decks.clear()
         self.audio.stop()
         self.osc.stop()
+        self.osc.stop_text()
         self.midi.close()
         self.projectors.shutdown()
         self.mixers.shutdown()

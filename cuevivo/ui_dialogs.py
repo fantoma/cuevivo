@@ -157,6 +157,22 @@ class SettingsDialog(QDialog):
         self.osc_port.setRange(1, 65535)
         self.osc_port.setValue(int(self.s.get("osc_in_port", 53000)))
         fo.addRow(tr("Porta UDP"), self.osc_port)
+        trow = QHBoxLayout()
+        self.osc_text_on = QCheckBox(tr("Comandi in testo semplice su UDP"))
+        self.osc_text_on.setChecked(bool(self.s.get("osc_text_enabled", True)))
+        self.osc_text_on.setToolTip(tr("Come QLab: ogni pacchetto UDP è un comando scritto come testo, senza "
+                                       "codifica OSC, per esempio «/go» o «/cue/1/start» o «/master -6» "
+                                       "(prova: echo -n /go | nc -u -w1 IP 53535)"))
+        trow.addWidget(self.osc_text_on)
+        self.osc_text_port = QSpinBox()
+        self.osc_text_port.setRange(1, 65535)
+        self.osc_text_port.setValue(int(self.s.get("osc_text_port", 53535)))
+        trow.addWidget(QLabel(tr("porta")))
+        trow.addWidget(self.osc_text_port)
+        trow.addStretch(1)
+        self.osc_text_port.setEnabled(self.osc_text_on.isChecked())
+        self.osc_text_on.toggled.connect(self.osc_text_port.setEnabled)
+        fo.addRow(trow)
         pages[1].addWidget(go)
 
         gd = QGroupBox(tr("Dispositivi OSC in uscita (profili: console luci, software…)"))
@@ -795,6 +811,8 @@ class SettingsDialog(QDialog):
         s["stop_fade"] = self.stopfade.value()
         s["osc_in_enabled"] = self.osc_on.isChecked()
         s["osc_in_port"] = self.osc_port.value()
+        s["osc_text_enabled"] = self.osc_text_on.isChecked()
+        s["osc_text_port"] = self.osc_text_port.value()
         s["osc_devices"] = self.osc_devs
         s["web_enabled"] = self.web_on.isChecked()
         s["web_port"] = self.web_port.value()

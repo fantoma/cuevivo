@@ -8113,6 +8113,37 @@ def t_web_quiet():
     assert "Traceback" not in err.getvalue(), err.getvalue()[-500:]
 
 
+def t_osc_text():
+    """OSC in testo semplice via UDP (come la porta 53535 di QLab): «/go», argomenti separati da spazi con i
+    tipi riconosciuti, più comandi uno per riga; i pacchetti OSC binari arrivati lì si ignorano."""
+    import socket
+    from cuevivo.remote import OscServer, parse_text_command
+    assert parse_text_command("/go") == [("/go", [])]
+    assert parse_text_command("  /cue/1/sliderLevel 0 -6.5\n") == [("/cue/1/sliderLevel", [0, -6.5])]
+    assert parse_text_command('/cue/A/name "due parole" true') == [("/cue/A/name", ["due parole", True])]
+    assert parse_text_command("/stop\r\n/go\nnon-comando") == [("/stop", []), ("/go", [])]
+    srv = OscServer()
+    got = []
+    srv.message.connect(lambda a, args: got.append((a, args)))
+    probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    probe.bind(("127.0.0.1", 0))
+    port = probe.getsockname()[1]
+    probe.close()
+    assert srv.start_text(port) and srv.text_port == port
+    try:
+        tx = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        tx.sendto(b"/go", ("127.0.0.1", port))
+        tx.sendto(b"/cue/3/start\n/master -6", ("127.0.0.1", port))
+        tx.sendto(b"/go\x00\x00\x00\x00,\x00\x00\x00", ("127.0.0.1", port))     # OSC binario: ignorato
+        tx.close()
+        assert wait_until(lambda: len(got) >= 3, 3), got
+        run(0.3)
+        assert got == [("/go", []), ("/cue/3/start", []), ("/master", [-6])], got
+    finally:
+        srv.stop_text()
+    assert srv.text_sock is None
+
+
 def make_pdf(name, n=4):
     """PDF di prova: n pagine A4 orizzontali, ognuna di un colore diverso con il suo numero."""
     from PySide6.QtCore import QMarginsF, QRectF
@@ -9170,6 +9201,7 @@ if __name__ == "__main__":
     check("Cue Orologio: digitale, analogico, conto alla rovescia, cronometro, eventi, solo slave; colori delle liste",
           lambda: t_clock_cue(w))
     check("Pagina web: connessioni chiuse dal telefono senza tracce nel terminale", t_web_quiet)
+    check("OSC in testo semplice su UDP (come QLab 53535)", t_osc_text)
     check("Normalizza: LUFS delle cue, correzione relativa del volume, misuratore in tempo reale", lambda: t_normalize(w))
     check("durante il play: ispettore fermo sulla cue scelta, marker creati e spostati, «Ricomincia da qui»", lambda: t_markers_live(w))
     check("schermo 1366×768: la finestra non esce dallo schermo", lambda: t_small_screen(w))

@@ -550,6 +550,8 @@ DEFAULT_SETTINGS = {
     "cluster_enabled": False, "cluster_port": 53900, "cluster_name": "", "cluster_slave_edit": False,
     "osc_in_enabled": True,
     "osc_in_port": 53000,
+    # comandi OSC in testo semplice via UDP (come QLab): «/go», «/cue/1/start», un pacchetto = un comando
+    "osc_text_enabled": True, "osc_text_port": 53535,
     "osc_devices": [],          # [{id, name, profile, host, port}] dispositivi OSC da profilo
     "midi_in_port": "",
     "midi_map": {

@@ -1722,6 +1722,16 @@ OSC input on UDP **53000** (configurable): `/go`, `/stop`, `/panic`, `/pause`, `
 (on the GO list), `/playhead/<n>`, `/list/<name>`, `/list/<name>/go`, `/cue/<n>/start|stop|pause|resume`,
 `/cue/<n>/level <dB> [sec]`, plus a custom address for each cue. Full list in *Help → Commands*.
 
+**Plain-text commands over UDP** (as QLab's port 53535), on UDP **53535** (configurable, on by default, in the
+OSC settings): every UDP packet is one command written as text, without OSC encoding — the address and the
+arguments separated by spaces, numbers, `true`/`false` and text (also in quotes) recognised; several commands
+in one packet, one per line. Handy from scripts, show-control boxes and devices that can only send a string:
+
+```
+echo -n "/go" | nc -u -w1 192.168.1.10 53535
+echo -n "/cue/3/level -6.5 2" | nc -u -w1 192.168.1.10 53535
+```
+
 **Programs that send OSC to Cuevivo** (e.g. Script Follower) can introduce themselves with
 `/cuestage/client/hello` (or `/cuevivo/client/hello`): the master remembers them and passes them to its secondary instances, and when a
 secondary is **promoted** it sends each of them `/cuestage/master` with its own address, so they move their

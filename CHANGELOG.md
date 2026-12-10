@@ -78,3 +78,5 @@
   colours fade, type, font and options cross-fade.
 - **Web interface**: a phone or tablet that drops the connection (standby, network change, closed tab) no longer
   prints «Connection reset by peer» tracebacks in the terminal.
+- **Plain-text OSC over UDP** (as QLab's port 53535): on UDP 53535 (configurable) every packet is a command
+  written as text — `/go`, `/cue/1/start`, `/cue/3/level -6.5 2` — without OSC encoding.

@@ -79,6 +79,20 @@ def osc_send_args(host, port, address, args):
     cl.send_message(address, list(args))
 
 
+def parse_text_command(text):
+    """Comando OSC in testo semplice (come la porta 53535 di QLab): «/cue/1/start», «/cue/1/level 0 -6.5»,
+    «/name "due parole"». Indirizzo e argomenti separati da spazi; numeri, true/false e testi (anche tra
+    virgolette) come in parse_osc_args. Più comandi nello stesso pacchetto: uno per riga. [(indirizzo, args)]"""
+    out = []
+    for line in str(text or "").replace("\r", "\n").split("\n"):
+        line = line.strip().strip("\x00").strip()
+        if not line or not line.startswith("/"):
+            continue
+        addr, _sp, rest = line.partition(" ")
+        out.append((addr, parse_osc_args(rest)))
+    return out
+
+
 class OscServer(QObject):
     message = Signal(str, list)
     client = Signal(str, str, list)     # mittente, indirizzo, argomenti: /cuestage/client/… (programmi collegati)
@@ -89,6 +103,53 @@ class OscServer(QObject):
         self.server = None
         self.thread = None
         self.port = None
+        self.text_sock = None
+        self.text_port = None
+        self._text_stop = None
+
+    # ---- comandi in testo semplice via UDP (come QLab, porta 53535): niente codifica OSC binaria
+    def start_text(self, port):
+        """Ascolta comandi OSC scritti come testo (es. «echo -n /go | nc -u -w1 IP 53535»): un pacchetto UDP =
+        un comando (o più, uno per riga). Vanno dove vanno i messaggi OSC normali."""
+        import socket
+        self.stop_text()
+        sk = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            sk.bind(("0.0.0.0", int(port)))
+        except OSError as e:
+            sk.close()
+            self.status.emit(tr("OSC testo: porta {0} non disponibile ({1})", port, e))
+            return False
+        sk.settimeout(0.5)
+        stop = threading.Event()
+        self.text_sock, self.text_port, self._text_stop = sk, int(port), stop
+        threading.Thread(target=self._text_loop, args=(sk, stop), name="osc-text", daemon=True).start()
+        self.status.emit(tr("OSC in testo semplice in ascolto su UDP {0}", port))
+        return True
+
+    def _text_loop(self, sk, stop):
+        while not stop.is_set():
+            try:
+                data, addr = sk.recvfrom(65535)
+            except OSError:
+                if stop.is_set():
+                    break
+                continue
+            if data[:1] == b"/" and b"\x00" in data[:64] and b"," in data:
+                continue                        # pacchetto OSC binario sulla porta sbagliata: non è testo
+            for address, args in parse_text_command(data.decode("utf-8", "replace")):
+                self._handle(addr, address, *args)
+
+    def stop_text(self):
+        if self._text_stop is not None:
+            self._text_stop.set()
+        if self.text_sock is not None:
+            try:
+                self.text_sock.close()
+            except OSError:
+                pass
+        self.text_sock = self._text_stop = None
+        self.text_port = None
 
     def start(self, port):
         self.stop()
