@@ -8085,6 +8085,34 @@ def t_clock_cue(w):
         w.show_data.dirty = False
 
 
+def t_web_quiet():
+    """Pagina web: un telefono che chiude di colpo la connessione (standby, cambio di rete) non riempie il
+    terminale di tracce «Connessione interrotta dal corrispondente»."""
+    import contextlib
+    import io
+    import socket
+    import struct
+    import threading
+    from cuevivo.webserver import _Handler, _QuietServer
+    srv = _QuietServer(("127.0.0.1", 0), _Handler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    err = io.StringIO()
+    try:
+        with contextlib.redirect_stderr(err):
+            for _ in range(3):
+                sk = socket.socket()
+                sk.connect(srv.server_address)
+                sk.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+                sk.send(b"GET /api/st")
+                time.sleep(0.05)
+                sk.close()                                  # chiusura brusca (RST)
+            time.sleep(0.4)
+    finally:
+        srv.shutdown()
+        srv.server_close()
+    assert "Traceback" not in err.getvalue(), err.getvalue()[-500:]
+
+
 def make_pdf(name, n=4):
     """PDF di prova: n pagine A4 orizzontali, ognuna di un colore diverso con il suo numero."""
     from PySide6.QtCore import QMarginsF, QRectF
@@ -9141,6 +9169,7 @@ if __name__ == "__main__":
     check("HTTPS: certificati anche dove Python non vede quelli del sistema (macOS)", t_ssl_context)
     check("Cue Orologio: digitale, analogico, conto alla rovescia, cronometro, eventi, solo slave; colori delle liste",
           lambda: t_clock_cue(w))
+    check("Pagina web: connessioni chiuse dal telefono senza tracce nel terminale", t_web_quiet)
     check("Normalizza: LUFS delle cue, correzione relativa del volume, misuratore in tempo reale", lambda: t_normalize(w))
     check("durante il play: ispettore fermo sulla cue scelta, marker creati e spostati, «Ricomincia da qui»", lambda: t_markers_live(w))
     check("schermo 1366×768: la finestra non esce dallo schermo", lambda: t_small_screen(w))

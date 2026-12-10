@@ -162,6 +162,20 @@ class _Handler(BaseHTTPRequestHandler):
         self._send(200, '{"ok":true}')
 
 
+class _QuietServer(ThreadingHTTPServer):
+    """Server della pagina web che non stampa le connessioni chiuse dall'altra parte: un telefono che va in
+    standby, cambia rete o chiude la scheda interrompe la connessione tenuta aperta («Connessione interrotta
+    dal corrispondente»). Non è un errore: gli altri errori si stampano come prima."""
+    daemon_threads = True
+
+    def handle_error(self, request, client_address):
+        import sys
+        exc = sys.exc_info()[1]
+        if isinstance(exc, (ConnectionResetError, ConnectionAbortedError, BrokenPipeError, TimeoutError)):
+            return
+        super().handle_error(request, client_address)
+
+
 class WebServer(QObject):
     command = Signal(dict)       # emesso dal thread HTTP, ricevuto nel thread di Qt
     status = Signal(str)
@@ -185,7 +199,7 @@ class WebServer(QObject):
         self.stop()
         self.pin = str(pin or "")
         try:
-            self.server = ThreadingHTTPServer(("0.0.0.0", int(port)), _Handler)
+            self.server = _QuietServer(("0.0.0.0", int(port)), _Handler)
         except OSError as e:
             self.server = None
             self.status.emit(tr("Web: porta {0} non disponibile ({1})", port, e))

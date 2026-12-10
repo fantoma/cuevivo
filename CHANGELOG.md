@@ -76,3 +76,5 @@
 - **Clock cue**: in the inspector preview the clock is moved by dragging it and resized with its handles.
 - **Clock presets**: all the clock's settings (type included), recalled by Change preset with fades — numbers and
   colours fade, type, font and options cross-fade.
+- **Web interface**: a phone or tablet that drops the connection (standby, network change, closed tab) no longer
+  prints «Connection reset by peer» tracebacks in the terminal.
