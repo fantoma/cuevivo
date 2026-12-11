@@ -8144,6 +8144,104 @@ def t_osc_text():
     assert srv.text_sock is None
 
 
+def t_media_diag(w):
+    """Diagnostica dei file: in esecuzione (formato, codec, disco, decodifica, fps ricevuti, sincronia) e in
+    memoria, senza nomi né percorsi; sincronia che recupera i piccoli scarti con la velocità e smette di
+    saltare se i salti non bastano; anteprima che converte i video al più 12 volte al secondo; miniature in
+    sottofondo con l'avanzamento."""
+    from PySide6.QtGui import QImage, QPainter
+    from cuevivo import diag_media as dm
+    from cuevivo.engine import VideoInstance
+    from cuevivo.i18n import tr
+    from cuevivo.media import SR, THUMB_PROGRESS, make_thumbs, probe
+    from cuevivo.video_output import CONVERSIONS, FrameRef, Layer, draw_layer
+    path = make_video("diagclip.mp4", sec=6)
+    info = probe(path)
+    assert info["v_codec"] == "h264" and abs(info["fps"] - 25) < 0.01 and info["v_pix_fmt"] == "yuv420p"
+    assert info["a_codec"] == "aac" and info["a_rate"] == 48000 and info["container"]
+    st = dm.storage_info(path)
+    assert isinstance(st, dict) and "kind" in st and TMP not in dm.storage_label(st)
+    assert "H264" in dm.video_summary(info) and "25 fps" in dm.video_summary(info)
+    assert dm.hw_decode_hint({"has_video": True, "v_codec": "prores", "v_pix_fmt": "yuv422p10le",
+                              "width": 3840, "height": 2160, "fps": 50})
+    assert isinstance(dm.cpu_name(), str) and isinstance(dm.power_status(), str)
+    # --- miniature: priorità bassa, avanzamento
+    seen = []
+    res = make_thumbs(path, info["duration"], exact=True, progress=lambda p, e, f: seen.append(f))
+    assert res is not None and seen and max(seen) > 0.5 and path not in THUMB_PROGRESS
+    from cuevivo.inspector.media import ThumbPie
+    pie = ThumbPie()
+    pie.set_state((True, 0.4))
+    assert pie.isVisibleTo(pie.parentWidget() or pie) or not pie.isHidden()
+    assert "40" in pie.toolTip()
+    pie.set_state(None)
+    assert pie.isHidden()
+    # --- video in onda: diagnostica senza nomi né percorsi
+    sh = Show()
+    sh.settings["output_fullscreen"] = False
+    c = Cue("video", number="77", name="NomeSegreto", file=path, preload=False)
+    sh.cues = [c]
+    w._set_show(sh)
+    run(0.3)
+    try:
+        inst = w.ctrl.start_cue(c, cascade=False)
+        assert isinstance(inst, VideoInstance)
+        assert wait_until(lambda: inst.frames > 5 and inst.synced, 8)
+        from cuevivo.ui_diag import DiagnosticsDialog
+        d = DiagnosticsDialog(w)
+        d.refresh()
+        run(1.3)
+        d.refresh()
+        txt = d.text()
+        for sec in (tr("File in esecuzione"), tr("File in memoria"), tr("Decodifica"), tr("Disco"),
+                    tr("Sincronia video / audio"), tr("Fotogrammi ricevuti")):
+            assert sec in txt, sec
+        assert "NomeSegreto" not in txt and "diagclip" not in txt and TMP not in txt
+        assert tr("{0} · cue {1}", tr("Video"), "77") in txt
+        d.close()
+        # --- sincronia: scarto piccolo → velocità; grande → salto; salti inutili → si smette
+        v = inst.voice
+        lat = w.ctrl.audio.latency(v.out_key)
+
+        def drift(dd):
+            vpos = inst.player.position() / 1000.0
+            v.pos = int((vpos - dd + lat) * SR)
+        inst.sync_cool = 0.0
+        inst.sync_seeks, inst.sync_seek_times, inst.sync_hold, inst.sync_giveups = 0, [], 0.0, 0
+        now = w.ctrl.clock + 1.0
+        drift(0.5)
+        inst._sync(now)
+        assert inst.sync_seeks == 0 and inst.sync_rate < 1.0, (inst.sync_seeks, inst.sync_rate)
+        drift(-0.5)
+        inst._sync(now)
+        assert inst.sync_rate > 1.0
+        drift(0.0)
+        inst._sync(now)
+        assert inst.sync_rate == 1.0
+        for k in range(4):
+            now += 1.0
+            inst.sync_cool = 0.0
+            drift(3.0)
+            inst._sync(now)
+        assert inst.sync_seeks == 3 and inst.sync_giveups == 1 and inst.sync_hold > now
+        # --- anteprima: un video si converte al più 12 volte al secondo (l'uscita no)
+        frame = inst.deck.image.frame
+        lay = Layer("prova#diag", 0, 0, "fit", None)
+        img = QImage(320, 180, QImage.Format_ARGB32_Premultiplied)
+        p = QPainter(img)
+        n0 = CONVERSIONS.total
+        draw_layer(p, lay, FrameRef(frame), 320, 180, (1920, 1080), preview=True)
+        draw_layer(p, lay, FrameRef(frame), 320, 180, (1920, 1080), preview=True)
+        assert CONVERSIONS.total == n0 + 1, CONVERSIONS.total - n0
+        draw_layer(p, lay, FrameRef(frame), 320, 180, (1920, 1080), preview=False)       # uscita: sempre
+        assert CONVERSIONS.total == n0 + 2
+        p.end()
+    finally:
+        w.ctrl.stop_all(0)
+        run(0.3)
+        w.show_data.dirty = False
+
+
 def make_pdf(name, n=4):
     """PDF di prova: n pagine A4 orizzontali, ognuna di un colore diverso con il suo numero."""
     from PySide6.QtCore import QMarginsF, QRectF
@@ -9202,6 +9300,8 @@ if __name__ == "__main__":
           lambda: t_clock_cue(w))
     check("Pagina web: connessioni chiuse dal telefono senza tracce nel terminale", t_web_quiet)
     check("OSC in testo semplice su UDP (come QLab 53535)", t_osc_text)
+    check("Diagnostica dei file in esecuzione e in memoria; sincronia con la velocità; anteprime e miniature leggere",
+          lambda: t_media_diag(w))
     check("Normalizza: LUFS delle cue, correzione relativa del volume, misuratore in tempo reale", lambda: t_normalize(w))
     check("durante il play: ispettore fermo sulla cue scelta, marker creati e spostati, «Ricomincia da qui»", lambda: t_markers_live(w))
     check("schermo 1366×768: la finestra non esce dallo schermo", lambda: t_small_screen(w))

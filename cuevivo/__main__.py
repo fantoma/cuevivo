@@ -50,6 +50,11 @@ def main():
 
     QApplication.setAttribute(Qt.AA_ShareOpenGLContexts)
     app = _App(sys.argv)
+    try:
+        from .diag_media import install_qt_log
+        install_qt_log()                  # messaggi di Qt Multimedia (decoder hardware) per la diagnostica
+    except Exception:  # noqa: BLE001
+        pass
     app.setApplicationName(APP_NAME)
     app.setWindowIcon(QIcon(os.path.join(os.path.dirname(os.path.abspath(__file__)), "icon.png")))
     app.setDesktopFileName(APP_SLUG)

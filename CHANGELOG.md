@@ -80,3 +80,10 @@
   prints «Connection reset by peer» tracebacks in the terminal.
 - **Plain-text OSC over UDP** (as QLab's port 53535): on UDP 53535 (configurable) every packet is a command
   written as text — `/go`, `/cue/1/start`, `/cue/3/level -6.5 2` — without OSC encoding.
+- **Diagnostics: files playing and in memory** — container, codec, resolution, frame rate, bitrate, pixel format,
+  disk type (SSD, hard disk, USB, network), hardware or software decoding, frames received, video/audio sync;
+  decoded audio, preloaded videos, thumbnails; processor model, power and power plan; Qt decoder messages.
+  No file names or paths.
+- **Smoother video on slow computers**: small video/audio offsets are recovered with the playback speed instead of
+  jumps, repeated useless jumps are stopped; previews convert video at most 12 times a second; video thumbnails
+  are made at the lowest priority with one thread, with a progress circle after “File duration”.

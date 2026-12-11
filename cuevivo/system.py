@@ -38,6 +38,22 @@ def subprocess_flags():
     return {}
 
 
+def background_flags():
+    """Come subprocess_flags, ma per lavori di sfondo (miniature dei video): priorità minima del processo, così
+    il sistema dà sempre la precedenza allo show (decodifica dei video, audio, interfaccia)."""
+    if IS_WIN:
+        return {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+                | getattr(subprocess, "IDLE_PRIORITY_CLASS", 0x00000040)}
+    import os
+
+    def _nice():
+        try:
+            os.nice(19)
+        except OSError:
+            pass
+    return {"preexec_fn": _nice}
+
+
 def portable_rel(rel):
     """Percorso relativo da scrivere nello show o mandare in rete: sempre con «/»."""
     return rel.replace("\\", "/") if rel else rel

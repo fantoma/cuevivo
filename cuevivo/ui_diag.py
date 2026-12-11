@@ -242,7 +242,14 @@ class DiagnosticsDialog(QDialog):
         head(tr("Programma e sistema"))
         for label, val in self._about():
             row(label, val)
+        from .diag_media import cpu_name, power_status
+        pw = power_status()
+        if pw:
+            row(tr("Alimentazione"), pw)
         head(tr("Processore"))
+        cn = cpu_name()
+        if cn:
+            row(tr("Modello"), cn)
         row(APP_NAME, tr("{0:.0f} % di un core ({1:.0f} % del totale, {2} core)",
                                self._cpu * 100, self._cpu * 100 / ncpu, ncpu), _color(self._cpu / ncpu))
         if self._sys is not None:
@@ -395,6 +402,46 @@ class DiagnosticsDialog(QDialog):
         dk = getattr(mw.ctrl, "video_decks", None)
         if dk is not None:
             row(tr("Video precaricati"), str(len(getattr(dk, "decks", {}) or {})))
+        from .video_output import CONVERSIONS
+        cv = CONVERSIONS.snapshot()
+        if cv["per_s"] > 0:
+            # fotogrammi video convertiti in immagini nella GUI (anteprime, motore classico): ognuno costa
+            row(tr("Conversioni di fotogrammi nella GUI"),
+                tr("{0:.1f} al secondo · media {1:.1f} ms · massimo {2:.1f} ms", cv["per_s"], cv["avg_ms"],
+                   cv["max_ms"]), _color(cv["per_s"] * cv["avg_ms"] / 500.0))
+        # file in esecuzione e in memoria: caratteristiche tecniche e disco, mai nomi né percorsi
+        import html as _html
+        sp = "&nbsp;&nbsp;&nbsp;&nbsp;" if html else "    "
+
+        def esc(t):
+            return _html.escape(t) if html else t
+        md = getattr(self, "_media", None)
+        if md is None:
+            from .diag_media import MediaDiag
+            md = self._media = MediaDiag()
+        try:
+            running = md.running(mw)
+        except Exception as e:  # noqa: BLE001 - la diagnostica non deve fermarsi
+            running = [(tr("errore"), [(tr("Analisi"), str(e), None)])]
+        from .diag_media import hw_decoder_lines
+        hl = hw_decoder_lines()
+        if hl:
+            row(tr("Decoder video (messaggi di Qt)"), esc(" · ".join(
+                time.strftime("%H:%M:%S", time.localtime(t)) + " " + txt for t, txt in hl[-3:])))
+        head(tr("File in esecuzione"))
+        if not running:
+            lines.append(sp + tr("nessuno"))
+        for title, rws in running:
+            lines.append(("&nbsp;&nbsp;• " if html else "  - ") + esc(title))
+            for label, val, lev in rws:
+                row(sp + esc(label.strip()), esc(val), None if lev is None else _color(lev))
+        head(tr("File in memoria"))
+        try:
+            for label, val, lev in md.memory(mw):
+                pre = sp if label.startswith("    ") else ""
+                row(pre + esc(label.strip()), esc(val), None if lev is None else _color(lev))
+        except Exception as e:  # noqa: BLE001
+            row(tr("Analisi"), esc(str(e)))
         return "<br>".join(lines) if html else "\n".join(lines)
 
     def refresh(self):

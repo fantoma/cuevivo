@@ -43,6 +43,7 @@ class Inspector(MediaTabsMixin, TextTabMixin, ClockTabMixin, ControlTabsMixin, M
         self.bound = []
         self.timeline = None
         self.info_label = None
+        self.thumb_pie = None
         self.src_label = self.out_label = None
         self.crop_panel = None
         self.mask_panel = None
@@ -72,6 +73,7 @@ class Inspector(MediaTabsMixin, TextTabMixin, ClockTabMixin, ControlTabsMixin, M
         self.tabs.currentChanged.connect(self._tab_chosen)
         self.loader.peaksReady.connect(self._media_ready)
         self.loader.thumbsReady.connect(self._media_ready)
+        self.loader.thumbsProgress.connect(self._thumb_progress)
         self.loader.infoReady.connect(self._media_ready)
         self.ph_timer = QTimer(self)
         self.ph_timer.timeout.connect(self._update_playhead)
@@ -323,6 +325,7 @@ class Inspector(MediaTabsMixin, TextTabMixin, ClockTabMixin, ControlTabsMixin, M
         self.bound = []
         self.timeline = None
         self.info_label = None
+        self.thumb_pie = None
         self.file_edit = None
         self.file_state = None
         self.src_label = self.out_label = None

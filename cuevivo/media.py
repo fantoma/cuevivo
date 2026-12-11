@@ -39,16 +39,51 @@ def probe(path):
         if p.returncode != 0 or not out:
             LAST_PROBE_ERROR = tr("ffprobe uscita {0}: {1}", p.returncode, p.stderr.decode(errors='replace').strip()[:300])
         data = json.loads(out or b"{}")
-        info["duration"] = float(data.get("format", {}).get("duration") or 0.0)
+        fmt = data.get("format", {}) or {}
+        info["duration"] = float(fmt.get("duration") or 0.0)
+        # dettagli per la diagnostica (contenitore, codec, bitrate, formato dei pixel…)
+        info["container"] = str(fmt.get("format_long_name") or fmt.get("format_name") or "")
+        try:
+            info["bitrate"] = int(fmt.get("bit_rate") or 0)
+            info["size"] = int(fmt.get("size") or 0)
+        except (TypeError, ValueError):
+            info["bitrate"], info["size"] = 0, 0
         for st in data.get("streams", []):
             if st.get("codec_type") == "audio" and not info["has_audio"]:
                 info["has_audio"] = True
                 info["channels"] = int(st.get("channels") or 0)
                 info["layout"] = st.get("channel_layout") or ""
+                info["a_codec"] = str(st.get("codec_name") or "")
+                try:
+                    info["a_rate"] = int(st.get("sample_rate") or 0)
+                except (TypeError, ValueError):
+                    info["a_rate"] = 0
+                try:
+                    info["a_bits"] = int(st.get("bits_per_raw_sample") or st.get("bits_per_sample") or 0)
+                except (TypeError, ValueError):
+                    info["a_bits"] = 0
             elif st.get("codec_type") == "video" and st.get("disposition", {}).get("attached_pic", 0) == 0:
                 info["has_video"] = True
                 info["width"] = st.get("width", 0)
                 info["height"] = st.get("height", 0)
+                info["v_codec"] = str(st.get("codec_name") or "")
+                info["v_profile"] = str(st.get("profile") or "")
+                info["v_pix_fmt"] = str(st.get("pix_fmt") or "")
+                info["v_transfer"] = str(st.get("color_transfer") or "")
+                info["v_field"] = str(st.get("field_order") or "")
+                try:
+                    info["v_bitrate"] = int(st.get("bit_rate") or 0)
+                except (TypeError, ValueError):
+                    info["v_bitrate"] = 0
+                for key in ("avg_frame_rate", "r_frame_rate"):
+                    try:
+                        num, _sl, den = str(st.get(key) or "0/1").partition("/")
+                        fps = float(num) / float(den or 1)
+                    except (ValueError, ZeroDivisionError):
+                        fps = 0.0
+                    if 0 < fps < 500:
+                        info["fps"] = fps
+                        break
                 # video girato (telefono in verticale): rotazione nei metadati → dimensioni come si vede
                 rot = 0
                 for sd in st.get("side_data_list") or ():
@@ -386,7 +421,10 @@ def cached_thumbs(path, duration):
     return None
 
 
-def make_thumbs(path, duration, exact=True):
+THUMB_PROGRESS = {}     # percorso -> (esatte, frazione 0…1) delle miniature in preparazione
+
+
+def make_thumbs(path, duration, exact=True, progress=None):
     """Miniature del video: n immagini alte THUMB_H in una griglia di THUMB_COLS colonne; la i-esima è il
     fotogramma al tempo i·durata/n. exact=False usa solo i fotogrammi chiave (molto più veloce, ma su video
     con fotogrammi chiave radi le miniature sono in anticipo); exact=True decodifica tutto il video.
@@ -407,13 +445,46 @@ def make_thumbs(path, duration, exact=True):
     rows = int(math.ceil(n / THUMB_COLS))
     vf = f"fps={n}/{float(duration):.3f}:round=near,scale=-2:{THUMB_H},tile={THUMB_COLS}x{rows}"
     extra = [] if exact else ["-skip_frame", "nokey"]
+    # in sottofondo: priorità minima e un solo thread di decodifica, perché sui computer con pochi core la
+    # decodifica di tutto il video non tolga tempo al video in onda; l'avanzamento arriva da -progress
+    from .system import background_flags
+    data = b""
     try:
-        p = subprocess.run([FFMPEG, "-v", "error", "-nostdin", *extra, "-i", path, "-an", "-vf", vf,
-                            "-frames:v", "1", "-f", "image2pipe", "-vcodec", "png", "-"],
-                           capture_output=True, check=False, timeout=1800, **subprocess_flags())
-        data = p.stdout or b""
-    except (OSError, subprocess.SubprocessError):
-        data = b""
+        # showinfo (prima di tile) scrive il tempo di ogni miniatura presa: da lì l'avanzamento
+        vf_p = vf.replace(",tile=", ",showinfo,tile=", 1)
+        p = subprocess.Popen([FFMPEG, "-hide_banner", "-v", "info", "-nostats", "-nostdin", "-threads", "1",
+                              *extra, "-i", path, "-an", "-vf", vf_p, "-frames:v", "1", "-f", "image2pipe",
+                              "-vcodec", "png", "-"],
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, **background_flags())
+    except (OSError, ValueError):
+        p = None
+    if p is not None:
+        def _progress():
+            for raw in iter(p.stderr.readline, b""):
+                line = raw.decode("utf-8", "replace")
+                k = line.find("pts_time:")
+                if k >= 0:
+                    try:
+                        t = float(line[k + 9:].split()[0])
+                    except (ValueError, IndexError):
+                        continue
+                    frac = max(0.0, min(1.0, t / float(duration)))
+                    THUMB_PROGRESS[path] = (exact, frac)
+                    if progress is not None:
+                        progress(path, exact, frac)
+        import threading as _th
+        tp = _th.Thread(target=_progress, daemon=True)
+        THUMB_PROGRESS[path] = (exact, 0.0)
+        tp.start()
+        try:
+            data = p.stdout.read()
+            p.wait(timeout=60)
+        except (OSError, subprocess.SubprocessError):
+            p.kill()
+            data = b""
+        tp.join(2.0)
+        THUMB_PROGRESS.pop(path, None)
+    data = data or b""
     if not data:
         return None
     if cache:
@@ -519,6 +590,7 @@ class MediaLoader(QObject):
     audioReady = Signal(str)
     frameReady = Signal(str, float, bytes)
     thumbsReady = Signal(str)
+    thumbsProgress = Signal(str)        # avanzamento delle miniature (THUMB_PROGRESS), al più ogni 2 %
     error = Signal(str, str)
 
     def __init__(self):
@@ -569,14 +641,21 @@ class MediaLoader(QObject):
         if not info.get("has_video"):
             self.thumbs[path] = None
             return
+        last = [-1.0]
+
+        def prog(p, _exact, frac):
+            if frac - last[0] >= 0.02 or frac >= 1.0:
+                last[0] = frac
+                self.thumbsProgress.emit(p)
         res = cached_thumbs(path, dur)
         if res is None:
-            res = make_thumbs(path, dur, exact=False)
+            res = make_thumbs(path, dur, exact=False, progress=prog)
         if res is not None:
             self.thumbs[path] = res
             self.thumbsReady.emit(path)
         if res is None or not res[3]:
-            exact = make_thumbs(path, dur, exact=True)
+            last[0] = -1.0
+            exact = make_thumbs(path, dur, exact=True, progress=prog)
             if exact is not None or res is None:
                 self.thumbs[path] = exact
                 self.thumbsReady.emit(path)

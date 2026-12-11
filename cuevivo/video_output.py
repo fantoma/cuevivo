@@ -1,4 +1,5 @@
 """Uscita video: composizione dei layer e correzione geometrica a 4 angoli (corner pin)."""
+import time
 from .i18n import tr
 from PySide6.QtCore import QPointF, QRect, QRectF, Qt, Signal, QTimer
 from PySide6.QtGui import QBrush, QColor, QFont, QImage, QPainter, QPen, QPolygonF, QTransform
@@ -55,8 +56,45 @@ class FrameRef:
             # ingresso dal vivo con l'uscita su GPU: per anteprime e pannelli basta l'ultima immagine convertita
             # nel thread dell'ingresso (al più 100 ms prima), invece di convertire qui nella GUI
             alt = getattr(self.src, "last_img", None) if self.src is not None else None
-            self._img = alt if alt is not None else self.frame.toImage()
+            if alt is not None:
+                self._img = alt
+            else:
+                t0 = time.perf_counter()
+                self._img = self.frame.toImage()
+                CONVERSIONS.note(time.perf_counter() - t0)
         return self._img
+
+
+class _ConvStats:
+    """Conversioni dei fotogrammi video in QImage fatte nella GUI (YUV → RGB, e copia dalla scheda video se il
+    fotogramma è decodificato in hardware): quante al secondo e quanto costano. Per la diagnostica."""
+    WINDOW = 3.0
+
+    def __init__(self):
+        import collections
+        self.events = collections.deque()
+        self.total = 0
+
+    def note(self, dt):
+        now = time.monotonic()
+        self.events.append((now, dt))
+        self.total += 1
+        while self.events and now - self.events[0][0] > self.WINDOW:
+            self.events.popleft()
+
+    def snapshot(self):
+        now = time.monotonic()
+        ev = [(t, d) for t, d in self.events if now - t <= self.WINDOW]
+        if not ev:
+            return {"per_s": 0.0, "avg_ms": 0.0, "max_ms": 0.0, "total": self.total}
+        ds = [d for _t, d in ev]
+        return {"per_s": len(ev) / self.WINDOW, "avg_ms": sum(ds) / len(ds) * 1000, "max_ms": max(ds) * 1000,
+                "total": self.total}
+
+
+CONVERSIONS = _ConvStats()
+PREVIEW_VIDEO_FPS = 12.0      # anteprime (non l'uscita): un video si converte al più 12 volte al secondo
+_PREVIEW_CACHE = {}           # chiave del layer -> (istante, QImage) per le anteprime
 
 
 def as_qimage(img):
@@ -388,12 +426,29 @@ def draw_layer(p, lay, img, W, H, out_size, preview=False):
         thumb = getattr(img.src, "thumb", None)
         if thumb is not None and thumb.isNull():
             thumb = None
-    if thumb is not None:
+    if thumb is None and preview and isinstance(img, FrameRef) and img.src is None and img._img is None:
+        # video nell'anteprima (non l'uscita): convertire ogni fotogramma Full HD nella GUI costa (con la
+        # decodifica in hardware anche la copia dalla scheda video); per guardarlo bastano 12 al secondo
+        now = time.monotonic()
+        hit = _PREVIEW_CACHE.get(lay.key)
+        if hit is not None and now - hit[0] < 1.0 / PREVIEW_VIDEO_FPS and hit[1].width() == img.width() \
+                and hit[1].height() == img.height():
+            thumb = hit[1]
+        else:
+            q = img.qimage()
+            if q is not None and not q.isNull():
+                _PREVIEW_CACHE[lay.key] = (now, q)
+                if len(_PREVIEW_CACHE) > 32:
+                    _PREVIEW_CACHE.pop(next(iter(_PREVIEW_CACHE)))
+        if thumb is not None:
+            src, dst = layer_geometry(lay, img, W, H, out_size)
+            img = thumb
+    if thumb is not None and img is not thumb:
         src, dst = layer_geometry(lay, img, W, H, out_size)          # geometria del fotogramma intero
         kx, ky = thumb.width() / img.width(), thumb.height() / img.height()
         src = QRectF(src.x() * kx, src.y() * ky, src.width() * kx, src.height() * ky)
         img = thumb
-    else:
+    elif thumb is None:
         img = as_qimage(img)
         if img is None or img.isNull():
             return

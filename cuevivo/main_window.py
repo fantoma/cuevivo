@@ -191,6 +191,11 @@ class MainWindow(HardwareMixin, ClusterMixin, PlaybackMixin, EditingMixin, Group
         except OSError:
             pass
         self.osc = OscServer()
+        try:
+            from .diag_media import install_qt_log
+            install_qt_log()                  # (una volta sola) messaggi di Qt Multimedia per la diagnostica
+        except Exception:  # noqa: BLE001
+            pass
         self.midi = MidiInput()
         from .midi_feedback import MidiFeedback
         self.midi_fb = MidiFeedback(self)          # ritorno dei valori verso i controller (anelli, fader, LED)

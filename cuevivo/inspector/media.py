@@ -680,7 +680,13 @@ class MediaTabsMixin:
         v = QVBoxLayout(w)
         self.info_label = QLabel()
         self.info_label.setStyleSheet("color:#999;")
-        v.addWidget(self.info_label)
+        ih = QHBoxLayout()
+        ih.setContentsMargins(0, 0, 0, 0)
+        ih.addWidget(self.info_label)
+        self.thumb_pie = ThumbPie()                 # miniature dei video in preparazione: quanto manca
+        ih.addWidget(self.thumb_pie)
+        ih.addStretch(1)
+        v.addLayout(ih)
         self.timeline = TimelineEditor()
         self.timeline.setFixedHeight(114)
         self.timeline.changed.connect(self._timeline_changed)
@@ -1852,6 +1858,7 @@ class MediaTabsMixin:
         self.timeline.set_cue(self.cue, dur, peaks)
         if info and info.get("has_video") and self.cue.type == "video":
             self.timeline.set_thumbs(self.loader.get_thumbs(path))
+        self._thumb_progress()
         if self.info_label is not None:
             if not path:
                 self.info_label.setText(tr("Nessun file: usa «Sfoglia…» o trascina un file nella lista"))
@@ -1862,6 +1869,20 @@ class MediaTabsMixin:
                 self.info_label.setText(tr("Durata file {0}{1}{2}", fmt_time(dur), extra, '' if info['has_audio'] else tr(' · senza audio')))
             else:
                 self.info_label.setText(tr("Analisi del file…"))
+
+    def _thumb_progress(self, path=None):
+        """Cerchietto dopo «Durata file»: avanzamento delle miniature del video (rapide, poi esatte)."""
+        pie = getattr(self, "thumb_pie", None)
+        cue = self.cue
+        if pie is None or cue is None or cue.type != "video" or (path is not None and path != cue.file):
+            return
+        from ..media import THUMB_PROGRESS
+        try:
+            st = THUMB_PROGRESS.get(cue.file)
+            queued = ("thumbs", cue.file) in self.loader.pending and cue.file not in self.loader.thumbs
+            pie.set_state(st, queued)
+        except RuntimeError:
+            self.thumb_pie = None
 
     def _media_ready(self, path):
         if self.cue is not None and self.cue.file == path and getattr(self, "_waiting_src", False) \
@@ -2037,3 +2058,41 @@ class _PdfThumbSink(QObject):
         except RuntimeError:
             return
         self.done[i] = True
+
+
+class ThumbPie(QWidget):
+    """Cerchietto (a orologio) che si riempie mentre si preparano le miniature del video nella timeline: prima
+    quelle rapide (fotogrammi chiave), poi quelle esatte. Nascosto quando non c'è niente da fare."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setFixedSize(16, 16)
+        self.frac, self.exact, self.queued = 0.0, False, False
+        self.hide()
+
+    def set_state(self, st, queued=False):
+        if st is None and not queued:
+            self.hide()
+            return
+        self.exact, self.frac = (bool(st[0]), float(st[1])) if st is not None else (False, 0.0)
+        self.queued = st is None
+        what = tr("esatte") if self.exact else tr("rapide")
+        self.setToolTip(tr("Miniature in coda") if self.queued else
+                        tr("Miniature {0}: {1:.0f} %", what, self.frac * 100))
+        self.show()
+        self.update()
+
+    def paintEvent(self, _e):
+        from PySide6.QtGui import QColor, QPainter, QPen
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        r = self.rect().adjusted(2, 2, -2, -2)
+        col = QColor(90, 170, 255) if self.exact else QColor(240, 190, 80)
+        p.setPen(QPen(QColor(150, 150, 150), 1.2))
+        p.setBrush(Qt.NoBrush)
+        p.drawEllipse(r)
+        if self.frac > 0:
+            p.setPen(Qt.NoPen)
+            p.setBrush(col)
+            p.drawPie(r, 90 * 16, -int(round(360 * 16 * min(1.0, self.frac))))
+        p.end()

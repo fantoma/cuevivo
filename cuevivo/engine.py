@@ -1124,7 +1124,10 @@ class VideoInstance(RoutedVoice, KeyframeMixin, Instance):
     """Video. Con l'audio nel motore Cuevivo (predefinito) l'audio del file passa dal mixer (scheda e
     matrice della cue) e fa da orologio: l'immagine lo segue e viene riallineata se si scosta."""
     layer = None
-    SYNC_TOL = 0.15      # scarto massimo video/audio prima di riallineare (s)
+    SYNC_TOL = 0.15      # scarto video/audio tollerato (s): oltre, il video accelera o rallenta un poco
+    SEEK_TOL = 1.0       # scarto oltre il quale il video salta al punto dell'audio (s)
+    SEEK_BURST = 3       # salti in SEEK_WINDOW s che non bastano: il decoder non sta al passo, si smette
+    SEEK_WINDOW = 10.0
 
     def start(self, silent=False):
         c = self.cue
@@ -1139,6 +1142,13 @@ class VideoInstance(RoutedVoice, KeyframeMixin, Instance):
         self.voice = None
         self.synced = False
         self.sync_cool = 0.0
+        # statistiche della sincronizzazione video → audio (diagnostica) e stato della correzione
+        self.sync_seeks = 0               # salti per riallineare
+        self.sync_seek_times = []         # istanti degli ultimi salti
+        self.sync_drift = 0.0             # ultimo scarto video − audio (s)
+        self.sync_rate = 1.0              # velocità del lettore per recuperare piccoli scarti
+        self.sync_hold = 0.0              # fino a quando non si salta più (salti inutili)
+        self.sync_giveups = 0
         self.wraps = 0
         self.audio_ended = False
         if c.video_audio != "system" and info.get("has_audio"):
@@ -1191,6 +1201,8 @@ class VideoInstance(RoutedVoice, KeyframeMixin, Instance):
 
     # ---------------------------------------------------- deck (lettore + sink)
     def _use_deck(self, deck):
+        if getattr(self, "sync_rate", 1.0) != 1.0:
+            self.sync_rate = 1.0              # lettore nuovo: parte a velocità normale
         self.deck = deck
         deck.owner = self
         self.player = deck.player
@@ -1368,8 +1380,43 @@ class VideoInstance(RoutedVoice, KeyframeMixin, Instance):
             return
         # tempo dell'audio che si sta sentendo ora (il mixer è avanti della latenza della scheda)
         a_t = v.pos / SR - self.ctrl.audio.latency(v.out_key)
-        if abs(vpos - a_t) > self.SYNC_TOL and not (self.ended and vpos < a_t):
+        d = vpos - a_t
+        self.sync_drift = d
+        if self.ended and vpos < a_t:
+            return
+        if abs(d) > self.SEEK_TOL and now >= self.sync_hold:
+            # scarto grande: salto al punto dell'audio. Se i salti si ripetono senza risolvere (decodifica più
+            # lenta del video), saltare peggiora soltanto: per un po' si lascia correre, solo con la velocità
+            recent = [t for t in self.sync_seek_times if now - t < self.SEEK_WINDOW]
+            if len(recent) >= self.SEEK_BURST:
+                self.sync_hold = now + self.SEEK_WINDOW
+                self.sync_giveups += 1
+                if self.sync_giveups == 1:
+                    self.ctrl.message.emit(tr("Video «{0}»: la decodifica non sta al passo, l'immagine resta "
+                                              "indietro rispetto all'audio (vedi Aiuto › Diagnostica)",
+                                              self.cue.label()))
+                return
+            self._set_sync_rate(1.0)
+            self.sync_seeks += 1
+            self.sync_seek_times = recent + [now]
             self._seek_video(a_t + 0.03)
+            return
+        if abs(d) > self.SYNC_TOL:
+            # scarto piccolo: niente salti (si vedrebbero), il video va un poco più veloce o più lento
+            # finché non torna in pari (al più ±8 %, non si nota)
+            self._set_sync_rate(1.0 - max(-0.08, min(0.08, d * 0.25)))
+        elif abs(d) < self.SYNC_TOL * 0.5:
+            self._set_sync_rate(1.0)
+
+    def _set_sync_rate(self, rate):
+        rate = round(float(rate), 2)
+        if abs(rate - self.sync_rate) < 0.005:
+            return
+        self.sync_rate = rate
+        try:
+            self.player.setPlaybackRate(rate)
+        except RuntimeError:
+            pass
 
     def tick(self, now, dt):
         if self.done:

@@ -1044,6 +1044,28 @@ code sent with the version check). **Send to the author…** sends the summary t
 the text that will be sent is shown and can be edited before sending (remove file names or anything else you do
 not want to share); the site replies with the number of the message, or with its error.
 
+The State tab also analyses the **files** — never their names or paths, only the cue number and the technical
+data:
+- **System**: processor model and **power** (mains or battery, Windows power plan).
+- **Files playing**, for every running audio, video, image or PDF cue: container, duration, size and bitrate;
+  the **disk** it is read from (internal SSD, internal hard disk, USB stick or disk, SD card, network, with the
+  file system); for videos resolution, frame rate, codec and profile, pixel format, bitrate, HDR, interlacing,
+  rotation; the audio format; **decoding** (frames on the graphics card = hardware decoding, or in normal
+  memory), warnings for formats that are heavy or rarely decoded in hardware (ProRes, 4:2:2, 10-bit, AV1, more
+  than Full HD or 30 fps…), the **frames received** per second against those of the file, and the **video /
+  audio sync** (offset, jumps, playback speed).
+- **Files in memory**: decoded audio (how many files, from which disk, MB in memory and from the disk cache),
+  preloaded videos (ready, hardware decoding) and video thumbnails (ready, in progress with percentage).
+- **Frame conversions in the GUI** (previews, classic engine) per second with their cost, and the latest
+  messages of the video decoder from Qt (hardware decoder found or not).
+
+Video sync: with the audio in Cuevivo's engine the audio is the clock. Small offsets are recovered by playing the
+picture up to 8 % faster or slower (not noticeable) instead of jumping; only offsets over a second make the
+picture jump, and if repeated jumps do not help (decoding slower than the video) Cuevivo stops jumping for a while
+and says so, instead of making it worse. Previews convert a video at most 12 times a second (the output is not
+affected), and video thumbnails are made at the lowest priority with one thread: the circle after “File
+duration” in the Times and loop tab shows their progress (quick thumbnails in yellow, then exact ones in blue).
+
 **Real-time audio.** The thread that computes the audio blocks raises its own priority at the first block, and the
 **Audio thread** row of each card says what it got: on Linux *real time (SCHED_FIFO)* if the user may use it,
 otherwise *high priority (nice)* or *normal*; on Windows MMCSS “Pro Audio”; on macOS the CoreAudio thread is already
