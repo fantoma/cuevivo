@@ -115,6 +115,7 @@
   "codec {0}: decodificato dal processore": "kodek {0}: dekodira ga procesor",
   "croma {0}: di solito niente decodifica hardware": "barvnost {0}: običajno brez strojnega dekodiranja",
   "{0} bit: le grafiche più vecchie non lo decodificano in hardware": "{0}-bitno: starejše grafike ga ne dekodirajo strojno",
+  "H.264 {0}: spesso decodificato dal processore (meglio Main o High)": "H.264 {0}: pogosto dekodira procesor (bolje Main ali High)",
   "AV1: decodifica hardware solo sulle grafiche recenti": "AV1: strojno dekodiranje samo na novejših grafikah",
   "più di Full HD": "več kot Full HD",
   "più di 30 fps in Full HD": "več kot 30 fps v Full HD",

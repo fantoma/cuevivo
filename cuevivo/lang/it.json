@@ -115,6 +115,7 @@
   "codec {0}: decodificato dal processore": "codec {0}: decodificato dal processore",
   "croma {0}: di solito niente decodifica hardware": "croma {0}: di solito niente decodifica hardware",
   "{0} bit: le grafiche più vecchie non lo decodificano in hardware": "{0} bit: le grafiche più vecchie non lo decodificano in hardware",
+  "H.264 {0}: spesso decodificato dal processore (meglio Main o High)": "H.264 {0}: spesso decodificato dal processore (meglio Main o High)",
   "AV1: decodifica hardware solo sulle grafiche recenti": "AV1: decodifica hardware solo sulle grafiche recenti",
   "più di Full HD": "più di Full HD",
   "più di 30 fps in Full HD": "più di 30 fps in Full HD",

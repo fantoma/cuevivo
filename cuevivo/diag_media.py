@@ -317,6 +317,12 @@ def hw_decode_hint(info):
     if "10" in pix or "12" in pix:
         notes.append(tr("{0} bit: le grafiche più vecchie non lo decodificano in hardware",
                         "12" if "12" in pix else "10"))
+    prof = (info.get("v_profile") or "").lower()
+    if codec == "h264" and prof in ("baseline", "extended"):
+        # VAAPI (Linux) e alcuni driver accettano solo il «Constrained Baseline»: per questi profili si va in
+        # software. Ricodificare in Main o High risolve
+        notes.append(tr("H.264 {0}: spesso decodificato dal processore (meglio Main o High)",
+                        info.get("v_profile")))
     if codec == "av1":
         notes.append(tr("AV1: decodifica hardware solo sulle grafiche recenti"))
     if w * h > 1920 * 1080 * 1.2:
@@ -598,8 +604,9 @@ class MediaDiag:
                 info = ld.info.get(d.path)
                 vs = video_summary(info)
                 if vs:
-                    rows.append(("    " + tr("precaricato"), vs + " · " + storage_label(storage_info(d.path)),
-                                 0.6 if hw_decode_hint(info) else None))
+                    hint = hw_decode_hint(info)
+                    rows.append(("    " + tr("precaricato"), vs + " · " + storage_label(storage_info(d.path))
+                                 + (" · ⚠ " + hint if hint else ""), 0.6 if hint else None))
         thumbs = sum(1 for v in ld.thumbs.values() if v)
         busy = [(ex, f) for ex, f in list(THUMB_PROGRESS.values())]
         txt = tr("{0} video con le miniature pronte", thumbs)

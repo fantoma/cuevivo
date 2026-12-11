@@ -88,3 +88,4 @@
   jumps, repeated useless jumps are stopped; previews convert video at most 12 times a second; video thumbnails
   are made at the lowest priority with one thread, with a progress circle after “File duration”.
 - Diagnostics window: more compact, fits in 720 px of height including the buttons — slightly smaller font, related values (version/Python/Qt, CPU load/memory, buffer/voices, file/disk, video/audio, decoding/received frames…) on one line, and the status text scrolls if there is more than fits.
+- Diagnostics: warning for H.264 Baseline/Extended videos (VAAPI and some drivers only accelerate Constrained Baseline, so they are decoded by the processor); the warnings now also appear on the preloaded videos line.

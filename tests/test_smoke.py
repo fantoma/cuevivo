@@ -8164,6 +8164,11 @@ def t_media_diag(w):
     assert "H264" in dm.video_summary(info) and "25 fps" in dm.video_summary(info)
     assert dm.hw_decode_hint({"has_video": True, "v_codec": "prores", "v_pix_fmt": "yuv422p10le",
                               "width": 3840, "height": 2160, "fps": 50})
+    assert "Baseline" in dm.hw_decode_hint({"has_video": True, "v_codec": "h264", "v_profile": "Baseline",
+                                            "v_pix_fmt": "yuv420p", "width": 1024, "height": 576})
+    assert dm.hw_decode_hint({"has_video": True, "v_codec": "h264", "v_profile": "Constrained Baseline",
+                              "v_pix_fmt": "yuv420p", "width": 1024, "height": 576}) == ""
+    assert dm.hw_decode_hint(info) == "", dm.hw_decode_hint(info)
     assert isinstance(dm.cpu_name(), str) and isinstance(dm.power_status(), str)
     # --- miniature: priorità bassa, avanzamento
     seen = []
