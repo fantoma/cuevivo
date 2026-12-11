@@ -11,6 +11,13 @@ from PySide6.QtMultimedia import QMediaPlayer, QVideoSink
 MAX_DECKS = 8           # video tenuti pronti al massimo (ognuno occupa un decoder e un po' di memoria)
 
 
+
+try:
+    from PySide6.QtMultimedia import QVideoFrame as _QVF
+    _RHI_HANDLE = _QVF.HandleType.RhiTextureHandle
+except Exception:  # noqa: BLE001
+    _RHI_HANDLE = None
+
 class VideoDeck(QObject):
     """Un QMediaPlayer con il suo QVideoSink, «armato» al tempo t (in pausa sul fotogramma di t)."""
 
@@ -23,6 +30,7 @@ class VideoDeck(QObject):
         self.ready = False        # il fotogramma di t è arrivato
         self.image = None         # ultimo fotogramma (QImage)
         self.frames = 0
+        self.hw_frames = 0        # di cui arrivati come texture della scheda video (diagnostica)
         self.owner = None         # VideoInstance che lo usa: riceve fotogrammi e stati
         self.error = ""
         self.player = QMediaPlayer()
@@ -58,6 +66,11 @@ class VideoDeck(QObject):
             return
         self.image = img
         self.frames += 1
+        try:
+            if frame.handleType() == _RHI_HANDLE:
+                self.hw_frames += 1
+        except Exception:  # noqa: BLE001 - solo statistica
+            pass
         if self.arming and self.loaded and not self.ready:
             ft = frame.startTime()
             if ft < 0 or ft / 1e6 >= self.t - 0.25:

@@ -529,27 +529,39 @@ class MediaDiag:
         deck = getattr(inst, "deck", None)
         img = getattr(deck, "image", None)
         frame = getattr(img, "frame", None)
+        # fotogrammi ricevuti dal lettore e quanti sulla scheda video, misurati su almeno 1 s: un fotogramma solo
+        # (l'ultimo) può essere l'eccezione, la quota su tutti quelli arrivati no
+        n = int(getattr(deck, "frames", 0) or 0)
+        nh = int(getattr(deck, "hw_frames", 0) or 0)
+        anchor = self._frames.get(inst.key)
+        fps = hwq = None
+        if anchor is None or anchor[2] != id(deck) or inst.paused or inst.ctrl.paused_all:
+            self._frames[inst.key] = (now, n, id(deck), None, nh, None)
+        else:
+            fps, hwq = anchor[3], anchor[5]
+            if now - anchor[0] >= 1.0:
+                fps = (n - anchor[1]) / (now - anchor[0])
+                hwq = (nh - anchor[4]) / (n - anchor[1]) if n > anchor[1] else None
+                self._frames[inst.key] = (now, n, id(deck), fps, nh, hwq)
         if frame is not None:
-            fk = frame_kind(frame)
             pf = pixel_format_name(frame)
-            txt = {"hw": tr("fotogrammi sulla scheda video (decodifica hardware)"),
-                   "cpu": tr("fotogrammi in memoria normale (decodifica software, o hardware con copia)")
-                   }.get(fk, tr("non determinato"))
-            rows.append((tr("Decodifica"), txt + (f" · {pf}" if pf else ""), None if fk == "hw" else 0.6))
+            if hwq is None:
+                fk = frame_kind(frame)
+                hwq = 1.0 if fk == "hw" else 0.0 if fk == "cpu" else None
+            if hwq is None:
+                txt, lev = tr("non determinato"), 0.6
+            elif hwq >= 0.995:
+                txt, lev = tr("fotogrammi sulla scheda video (decodifica hardware)"), None
+            elif hwq <= 0.005:
+                txt, lev = tr("fotogrammi in memoria normale (decodifica software, o hardware con copia)"), 0.6
+            else:
+                txt = tr("decodifica hardware · {0:.0f} % dei fotogrammi copiati in memoria normale",
+                         (1.0 - hwq) * 100)
+                lev = 0.3 if hwq >= 0.9 else 0.6
+            rows.append((tr("Decodifica"), txt + (f" · {pf}" if pf else ""), lev))
         hint = hw_decode_hint(info)
         if hint:
             rows.append((tr("Attenzione"), hint, 0.6))
-        # fotogrammi ricevuti dal lettore: fps reali rispetto a quelli del file, misurati su almeno 1 s
-        n = int(getattr(deck, "frames", 0) or 0)
-        anchor = self._frames.get(inst.key)
-        fps = None
-        if anchor is None or anchor[2] != id(deck) or inst.paused or inst.ctrl.paused_all:
-            self._frames[inst.key] = (now, n, id(deck), None)
-        else:
-            fps = anchor[3]
-            if now - anchor[0] >= 1.0:
-                fps = (n - anchor[1]) / (now - anchor[0])
-                self._frames[inst.key] = (now, n, id(deck), fps)
         if fps is not None:
             want = float((info or {}).get("fps") or 0) * float(getattr(inst, "sync_rate", 1.0) or 1.0)
             frac = (1.0 - fps / want) * 3 if want > 0 else None
@@ -596,8 +608,7 @@ class MediaDiag:
         decks = list((getattr(dk, "decks", {}) or {}).values()) if dk is not None else []
         if decks:
             ready = sum(1 for d in decks if d.ready)
-            hw = sum(1 for d in decks if getattr(d.image, "frame", None) is not None
-                     and frame_kind(d.image.frame) == "hw")
+            hw = sum(1 for d in decks if getattr(d, "frames", 0) and getattr(d, "hw_frames", 0) * 2 >= d.frames)
             rows.append((tr("Video precaricati"), tr("{0} ({1} pronti, {2} con decodifica hardware)",
                                                     len(decks), ready, hw), None))
             for d in decks:

@@ -8203,6 +8203,15 @@ def t_media_diag(w):
             assert sec in txt, sec
         assert "NomeSegreto" not in txt and "diagclip" not in txt and TMP not in txt
         assert tr("{0} · cue {1}", tr("Video"), "77") in txt
+        # decodifica: quota dei fotogrammi sulla scheda video su almeno 1 s, non l'ultimo fotogramma da solo
+        md, dk = d._media, inst.deck
+        f = dk.frames
+        dk.hw_frames = 1000
+        md._frames[inst.key] = (time.monotonic() - 1.5, f - 30, id(dk), None, 1000 - 27, None)
+        dec = {r[0]: r[1] for r in md.running(w)[0][1]}[tr("Decodifica")]
+        assert "%" in dec and tr("decodifica hardware") in dec, dec
+        dk.hw_frames = 0
+        md._frames[inst.key] = (time.monotonic() - 1.2, dk.frames - 25, id(dk), None, 0, None)
         # finestra compatta: entro 720 px d'altezza (pulsanti e barra del titolo compresi); con un video in onda
         # le informazioni ci stanno senza scorrere, e le coppie legate fra loro sono su una riga sola
         d.show()
