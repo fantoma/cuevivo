@@ -8198,6 +8198,20 @@ def t_media_diag(w):
             assert sec in txt, sec
         assert "NomeSegreto" not in txt and "diagclip" not in txt and TMP not in txt
         assert tr("{0} · cue {1}", tr("Video"), "77") in txt
+        # finestra compatta: entro 720 px d'altezza (pulsanti e barra del titolo compresi); con un video in onda
+        # le informazioni ci stanno senza scorrere, e le coppie legate fra loro sono su una riga sola
+        d.show()
+        run(0.3)
+        d.refresh()
+        assert d.frameGeometry().height() <= 720 and d.height() <= 690, d.frameGeometry()
+        need = d.info.heightForWidth(d.info_scroll.viewport().width())
+        assert need <= d.info_scroll.viewport().height(), (need, d.info_scroll.viewport().height())
+        plain = d._summary(html=False).splitlines()
+        assert any(tr("File") + ":" in ln and tr("Disco") + ":" in ln for ln in plain), plain
+        assert any(tr("Decodifica") + ":" in ln and tr("Fotogrammi ricevuti") + ":" in ln for ln in plain), plain
+        assert any(tr("Buffer") + ":" in ln and tr("Voci attive") + ":" in ln for ln in plain), plain
+        if os.environ.get("CUEVIVO_DIAG_SHOT"):
+            d.grab().save(os.environ["CUEVIVO_DIAG_SHOT"])
         d.close()
         # --- sincronia: scarto piccolo → velocità; grande → salto; salti inutili → si smette
         v = inst.voice

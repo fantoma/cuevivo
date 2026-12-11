@@ -5,9 +5,9 @@ import sys
 import time
 
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
-from PySide6.QtGui import QGuiApplication
-from PySide6.QtWidgets import (QDialog, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QProgressBar, QPushButton,
-                               QTabWidget, QVBoxLayout, QWidget)
+from PySide6.QtGui import QFont, QGuiApplication
+from PySide6.QtWidgets import (QDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QProgressBar,
+                               QPushButton, QScrollArea, QTabWidget, QVBoxLayout, QWidget)
 
 from .i18n import tr
 from .appinfo import APP_NAME, settings as _app_settings
@@ -37,26 +37,61 @@ def _color(frac):
     return "#e05050" if frac >= 0.8 else "#e0b040" if frac >= 0.5 else "#50c070"
 
 
+# righe dei file che stanno bene insieme su una riga sola (per etichetta, nella lingua in uso)
+_ROW_PAIRS = (("File", "Disco"), ("Video", "Audio"), ("Decodifica", "Fotogrammi ricevuti"),
+              ("Sincronia video / audio", "Precaricato"), ("Video precaricati", "Miniature dei video"))
+
+
+def _group_rows(rows):
+    """[(etichetta, valore, livello)] → gruppi: le coppie di _ROW_PAIRS consecutive vanno sulla stessa riga."""
+    pairs = {(tr(a), tr(b)) for a, b in _ROW_PAIRS}
+    out = []
+    for r in rows:
+        if out and len(out[-1]) == 1 and (out[-1][0][0].strip(), r[0].strip()) in pairs:
+            out[-1].append(r)
+        else:
+            out.append([r])
+    return out
+
+
 class DiagnosticsDialog(QDialog):
     def __init__(self, mw):
         super().__init__(mw)
         self.mw = mw
         self.setWindowTitle(tr("Diagnostica"))
-        self.resize(780, 680)
+        self.resize(900, 680)                 # sta in 720 px di altezza con la barra del titolo
         outer = QVBoxLayout(self)
+        outer.setContentsMargins(8, 8, 8, 8)
+        outer.setSpacing(6)
         self.tabs = QTabWidget()
         outer.addWidget(self.tabs)
         page = QWidget()
         self.tabs.addTab(page, tr("Stato"))
         self.tabs.addTab(self._perf_page(), tr("Prestazioni"))
         v = QVBoxLayout(page)
+        v.setContentsMargins(6, 6, 6, 6)
+        v.setSpacing(4)
+        small = QFont(self.font())
+        small.setPointSizeF(max(7.0, small.pointSizeF() * 0.88))
         self.info = QLabel()
         self.info.setTextFormat(Qt.RichText)
         self.info.setWordWrap(True)
-        v.addWidget(self.info)
-        v.addWidget(QLabel(tr("Errori e messaggi del motore audio e video (più recenti in basso):")))
+        self.info.setFont(small)
+        self.info.setAlignment(Qt.AlignTop | Qt.AlignLeft)
+        self.info.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        # se le informazioni sono tante (molti file o ingressi) scorrono: la finestra non si allunga
+        self.info_scroll = QScrollArea()
+        self.info_scroll.setWidgetResizable(True)
+        self.info_scroll.setFrameShape(QFrame.NoFrame)
+        self.info_scroll.setWidget(self.info)
+        v.addWidget(self.info_scroll, 4)
+        lab = QLabel(tr("Errori e messaggi del motore audio e video (più recenti in basso):"))
+        lab.setFont(small)
+        v.addWidget(lab)
         self.log = QPlainTextEdit()
         self.log.setReadOnly(True)
+        self.log.setFont(small)
+        self.log.setMinimumHeight(70)
         v.addWidget(self.log, 1)
         h = QHBoxLayout()
         for text, fn in ((tr("Azzera i massimi"), self.reset), (tr("Azzera XRUN"), self.reset_xrun),
@@ -235,56 +270,59 @@ class DiagnosticsDialog(QDialog):
         def head(t):
             lines.append(f"<b>{t}</b>" if html else f"== {t}")
 
-        def row(label, val, color=None):
+        def part(label, val, color=None):
             if html and color:
                 val = f"<span style='color:{color};font-weight:bold'>{val}</span>"
-            lines.append(f"{label}: {val}")
+            return f"{label}: {val}" if label else str(val)
+
+        def row(label, val, color=None):
+            lines.append(part(label, val, color))
+
+        def line(*parts, indent=""):
+            """Più informazioni legate fra loro su una sola riga: (etichetta, valore[, colore]); None si salta."""
+            ps = [part(*p) for p in parts if p]
+            if ps:
+                lines.append(indent + " · ".join(ps))
+        sp = "&nbsp;&nbsp;&nbsp;&nbsp;" if html else "    "
         head(tr("Programma e sistema"))
-        for label, val in self._about():
-            row(label, val)
+        ab = dict(self._about())
+        from . import __version__
+        line((APP_NAME, __version__), ("Python", ab.get("Python", "")), ("Qt", ab.get("Qt", "")),
+             (tr("Codice dell'installazione"), ab.get(tr("Codice dell'installazione"), "")))
         from .diag_media import cpu_name, power_status
         pw = power_status()
-        if pw:
-            row(tr("Alimentazione"), pw)
-        head(tr("Processore"))
+        line((tr("Sistema operativo"), ab.get(tr("Sistema operativo"), "")), (tr("Alimentazione"), pw) if pw else None)
         cn = cpu_name()
-        if cn:
-            row(tr("Modello"), cn)
-        row(APP_NAME, tr("{0:.0f} % di un core ({1:.0f} % del totale, {2} core)",
-                               self._cpu * 100, self._cpu * 100 / ncpu, ncpu), _color(self._cpu / ncpu))
-        if self._sys is not None:
-            row(tr("Sistema"), f"{self._sys * 100:.0f} %", _color(self._sys))
+        mem = _memory_mb()
+        head(tr("Processore") + (f": {cn}" if cn else ""))
+        la = None
         if hasattr(os, "getloadavg"):
             try:
                 la = os.getloadavg()
-                row(tr("Carico medio (1/5/15 min)"), f"{la[0]:.2f} / {la[1]:.2f} / {la[2]:.2f}")
             except OSError:
-                pass
-        mem = _memory_mb()
-        if mem:
-            row(tr("Memoria (picco)"), f"{mem:.0f} MB")
+                la = None
+        line((APP_NAME, tr("{0:.0f} % di un core ({1:.0f} % del totale, {2} core)",
+                           self._cpu * 100, self._cpu * 100 / ncpu, ncpu), _color(self._cpu / ncpu)),
+             (tr("Sistema"), f"{self._sys * 100:.0f} %", _color(self._sys)) if self._sys is not None else None,
+             (tr("Carico medio (1/5/15 min)"), f"{la[0]:.2f} / {la[1]:.2f} / {la[2]:.2f}") if la else None,
+             (tr("Memoria (picco)"), f"{mem:.0f} MB") if mem else None)
         head(tr("Audio"))
-        row(tr("Buffer"), BUFFER_LABELS.get(eng.buffer, eng.buffer))
-        row(tr("Voci attive"), str(len(eng.voices)))
-        if eng.buses:
-            busy = sum(1 for b in eng.buses.values() if b.silent <= b.IDLE)
-            row(tr("Bus effetti"), tr("{0} ({1} in elaborazione)", len(eng.buses), busy))
+        busy = sum(1 for b in eng.buses.values() if b.silent <= b.IDLE) if eng.buses else 0
+        line((tr("Buffer"), BUFFER_LABELS.get(eng.buffer, eng.buffer)), (tr("Voci attive"), str(len(eng.voices))),
+             (tr("Bus effetti"), tr("{0} ({1} in elaborazione)", len(eng.buses), busy)) if eng.buses else None)
         for d in eng.diagnostics():
             kind = tr(" (senza scheda: simulata)") if d["null"] else ""
-            lines.append(("&nbsp;&nbsp;• " if html else "  - ") + f"{d['name']}{kind} — {d['channels']} " + tr("canali"))
-            row("&nbsp;&nbsp;&nbsp;&nbsp;" + tr("Blocco") if html else "    " + tr("Blocco"),
-                tr("{0} campioni = {1:.1f} ms · latenza della scheda {2:.0f} ms", d["frames"], d["block_ms"],
-                   d["latency_ms"]))
-            row("&nbsp;&nbsp;&nbsp;&nbsp;" + tr("Calcolo del blocco") if html else "    " + tr("Calcolo del blocco"),
-                tr("medio {0:.2f} ms ({1:.0f} %) · massimo {2:.2f} ms ({3:.0f} %)", d["avg_ms"], d["load"] * 100,
-                   d["max_ms"], d["peak_load"] * 100), _color(d["peak_load"]))
-            row("&nbsp;&nbsp;&nbsp;&nbsp;" + tr("Buchi audio (underrun)") if html else "    " + tr("Buchi audio (underrun)"),
-                str(d["underruns"]), "#e05050" if d["underruns"] else None)
-            if not d["null"]:
-                pr = d.get("prio")
-                row("&nbsp;&nbsp;&nbsp;&nbsp;" + tr("Thread audio") if html else "    " + tr("Thread audio"),
-                    tr("in attesa del primo blocco") if pr is None else pr[1],
-                    None if pr is None else ("#50c070" if pr[0] else "#e0b040"))
+            lines.append(("&nbsp;&nbsp;• " if html else "  - ") + f"{d['name']}{kind} — {d['channels']} " + tr("canali")
+                         + " · " + part(tr("Blocco"), tr("{0} campioni = {1:.1f} ms · latenza della scheda {2:.0f} ms",
+                                                        d["frames"], d["block_ms"], d["latency_ms"])))
+            pr = d.get("prio")
+            line((tr("Calcolo del blocco"), tr("medio {0:.2f} ms ({1:.0f} %) · massimo {2:.2f} ms ({3:.0f} %)",
+                                              d["avg_ms"], d["load"] * 100, d["max_ms"], d["peak_load"] * 100),
+                  _color(d["peak_load"])),
+                 (tr("Buchi audio (underrun)"), str(d["underruns"]), "#e05050" if d["underruns"] else None),
+                 None if d["null"] else (tr("Thread audio"), tr("in attesa del primo blocco") if pr is None else pr[1],
+                                         None if pr is None else ("#50c070" if pr[0] else "#e0b040")),
+                 indent=sp)
         from .rt import gc_stats
         g = gc_stats()
         # una pausa più lunga della latenza della scheda (l'audio già pronto) può causare un buco
@@ -332,13 +370,20 @@ class DiagnosticsDialog(QDialog):
                 hz = float(scr.refreshRate()) if scr is not None else 0.0
             except RuntimeError:
                 hz = 0.0
-            row(tr("Finestra di uscita"), tr("{0}×{1}, {2}", out.width(), out.height(), mode)
-                + (" · " + tr("{0:g} fps nominali (frequenza dello schermo)", round(hz, 2)) if hz > 0 else ""),
-                _color(0.6) if small else None)
             ms_max = st.get("max", 0.0) * 1000
-            row(tr("Disegno"), tr("{0:.0f} fotogrammi/s · medio {1:.1f} ms · massimo {2:.1f} ms", st.get("fps", 0.0),
-                                  st.get("avg", 0.0) * 1000, ms_max), _color(ms_max / 40.0))
-        row(tr("Livelli visibili"), str(len(mw.comp.layers)))
+            line((tr("Finestra di uscita"), tr("{0}×{1}, {2}", out.width(), out.height(), mode)
+                  + (" · " + tr("{0:g} Hz", round(hz, 2)) if hz > 0 else ""), _color(0.6) if small else None),
+                 (tr("Disegno"), tr("{0:.0f} fotogrammi/s · medio {1:.1f} ms · massimo {2:.1f} ms", st.get("fps", 0.0),
+                                    st.get("avg", 0.0) * 1000, ms_max), _color(ms_max / 40.0)))
+        dk = getattr(mw.ctrl, "video_decks", None)
+        from .video_output import CONVERSIONS
+        cv = CONVERSIONS.snapshot()
+        # fotogrammi video convertiti in immagini nella GUI (anteprime, motore classico): ognuno costa
+        line((tr("Livelli visibili"), str(len(mw.comp.layers))),
+             (tr("Video precaricati"), str(len(getattr(dk, "decks", {}) or {}))) if dk is not None else None,
+             (tr("Conversioni di fotogrammi nella GUI"),
+              tr("{0:.1f} al secondo · media {1:.1f} ms · massimo {2:.1f} ms", cv["per_s"], cv["avg_ms"],
+                 cv["max_ms"]), _color(cv["per_s"] * cv["avg_ms"] / 500.0)) if cv["per_s"] > 0 else None)
         mgr = getattr(mw.ctrl, "__dict__", {}).get("_live_inputs")
         if mgr is not None and mgr.specs:
             from .live_video import diagnostics as live_diag
@@ -399,19 +444,8 @@ class DiagnosticsDialog(QDialog):
                            d["audio_queue_ms"], d["audio_in_ms"], d["audio_delay_ms"]))
                 if d.get("audio_error"):
                     row(sp + tr("Audio"), d["audio_error"], "#e05050")
-        dk = getattr(mw.ctrl, "video_decks", None)
-        if dk is not None:
-            row(tr("Video precaricati"), str(len(getattr(dk, "decks", {}) or {})))
-        from .video_output import CONVERSIONS
-        cv = CONVERSIONS.snapshot()
-        if cv["per_s"] > 0:
-            # fotogrammi video convertiti in immagini nella GUI (anteprime, motore classico): ognuno costa
-            row(tr("Conversioni di fotogrammi nella GUI"),
-                tr("{0:.1f} al secondo · media {1:.1f} ms · massimo {2:.1f} ms", cv["per_s"], cv["avg_ms"],
-                   cv["max_ms"]), _color(cv["per_s"] * cv["avg_ms"] / 500.0))
         # file in esecuzione e in memoria: caratteristiche tecniche e disco, mai nomi né percorsi
         import html as _html
-        sp = "&nbsp;&nbsp;&nbsp;&nbsp;" if html else "    "
 
         def esc(t):
             return _html.escape(t) if html else t
@@ -433,13 +467,15 @@ class DiagnosticsDialog(QDialog):
             lines.append(sp + tr("nessuno"))
         for title, rws in running:
             lines.append(("&nbsp;&nbsp;• " if html else "  - ") + esc(title))
-            for label, val, lev in rws:
-                row(sp + esc(label.strip()), esc(val), None if lev is None else _color(lev))
+            for grp in _group_rows(rws):
+                line(*[(esc(label.strip()), esc(val), None if lev is None else _color(lev)) for label, val, lev in grp],
+                     indent=sp)
         head(tr("File in memoria"))
         try:
-            for label, val, lev in md.memory(mw):
-                pre = sp if label.startswith("    ") else ""
-                row(pre + esc(label.strip()), esc(val), None if lev is None else _color(lev))
+            for grp in _group_rows(md.memory(mw)):
+                pre = sp if grp[0][0].startswith("    ") else ""
+                line(*[(esc(label.strip()), esc(val), None if lev is None else _color(lev)) for label, val, lev in grp],
+                     indent=pre)
         except Exception as e:  # noqa: BLE001
             row(tr("Analisi"), esc(str(e)))
         return "<br>".join(lines) if html else "\n".join(lines)
