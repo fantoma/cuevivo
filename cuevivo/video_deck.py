@@ -64,13 +64,17 @@ class VideoDeck(QObject):
         img = FrameRef(frame)
         if img.isNull():
             return
+        # diagnostica: un fotogramma risulta «texture della scheda video» solo dopo che l'uscita su GPU l'ha
+        # disegnato (appena arrivato è sempre senza texture, hardware o no): si guarda il precedente
+        prev = self.image
+        if prev is not None:
+            try:
+                if prev.frame.handleType() == _RHI_HANDLE:
+                    self.hw_frames += 1
+            except Exception:  # noqa: BLE001 - solo statistica
+                pass
         self.image = img
         self.frames += 1
-        try:
-            if frame.handleType() == _RHI_HANDLE:
-                self.hw_frames += 1
-        except Exception:  # noqa: BLE001 - solo statistica
-            pass
         if self.arming and self.loaded and not self.ready:
             ft = frame.startTime()
             if ft < 0 or ft / 1e6 >= self.t - 0.25:

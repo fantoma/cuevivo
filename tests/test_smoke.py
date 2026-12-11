@@ -8212,6 +8212,22 @@ def t_media_diag(w):
         assert "%" in dec and tr("decodifica hardware") in dec, dec
         dk.hw_frames = 0
         md._frames[inst.key] = (time.monotonic() - 1.2, dk.frames - 25, id(dk), None, 0, None)
+        # il lettore guarda il fotogramma precedente (già disegnato), non quello appena arrivato: qui senza GPU
+        # si fa finta che «senza texture» sia la texture, e ogni fotogramma tranne il primo conta
+        import cuevivo.video_deck as vdm
+        from PySide6.QtMultimedia import QVideoFrame
+        import types
+        fake = types.SimpleNamespace(image=None, frames=0, hw_frames=0, owner=None, arming=False)
+        old = vdm._RHI_HANDLE
+        vdm._RHI_HANDLE = QVideoFrame.HandleType.NoHandle
+        try:
+            qi = QImage(64, 36, QImage.Format_RGB32)
+            qi.fill(0)
+            for _ in range(5):
+                vdm.VideoDeck._frame(fake, QVideoFrame(qi))
+        finally:
+            vdm._RHI_HANDLE = old
+        assert (fake.frames, fake.hw_frames) == (5, 4), (fake.frames, fake.hw_frames)
         # finestra compatta: entro 720 px d'altezza (pulsanti e barra del titolo compresi); con un video in onda
         # le informazioni ci stanno senza scorrere, e le coppie legate fra loro sono su una riga sola
         d.show()

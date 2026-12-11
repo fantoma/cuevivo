@@ -89,4 +89,4 @@
   are made at the lowest priority with one thread, with a progress circle after “File duration”.
 - Diagnostics window: more compact, fits in 720 px of height including the buttons — slightly smaller font, related values (version/Python/Qt, CPU load/memory, buffer/voices, file/disk, video/audio, decoding/received frames…) on one line, and the status text scrolls if there is more than fits.
 - Diagnostics: warning for H.264 Baseline/Extended videos (VAAPI and some drivers only accelerate Constrained Baseline, so they are decoded by the processor); the warnings now also appear on the preloaded videos line.
-- Diagnostics: the decoding line counts every frame received in the last second (share on the graphics card vs copied to normal memory) instead of looking at the last frame only, so it no longer flickers when a single frame arrives copied.
+- Diagnostics: the decoding line counts every frame of the last second (share drawn from a graphics-card texture vs from normal memory), checking each frame once the output has drawn it, instead of looking at the last frame only, so it no longer flickers.

@@ -545,14 +545,11 @@ class MediaDiag:
                 self._frames[inst.key] = (now, n, id(deck), fps, nh, hwq)
         if frame is not None:
             pf = pixel_format_name(frame)
-            if hwq is None:
-                fk = frame_kind(frame)
-                hwq = 1.0 if fk == "hw" else 0.0 if fk == "cpu" else None
-            if hwq is None:
-                txt, lev = tr("non determinato"), 0.6
-            elif hwq >= 0.995:
+            if hwq is None:              # primo secondo (o in pausa): la quota non è ancora misurata
+                txt, lev = tr("misura in corso…"), None
+            elif hwq >= 0.97:
                 txt, lev = tr("fotogrammi sulla scheda video (decodifica hardware)"), None
-            elif hwq <= 0.005:
+            elif hwq <= 0.03:
                 txt, lev = tr("fotogrammi in memoria normale (decodifica software, o hardware con copia)"), 0.6
             else:
                 txt = tr("decodifica hardware · {0:.0f} % dei fotogrammi copiati in memoria normale",
