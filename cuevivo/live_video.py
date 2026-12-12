@@ -758,6 +758,12 @@ class NetworkSource(CameraSource):
         size_ev = threading.Event()
 
         def errs():
+            try:
+                _errs()
+            except (ValueError, OSError):
+                pass               # flusso chiuso mentre si leggeva (stop): niente da segnalare
+
+        def _errs():
             out_sec = False
             for raw in iter(p.stderr.readline, b""):
                 line = raw.decode("utf-8", "replace").rstrip()
