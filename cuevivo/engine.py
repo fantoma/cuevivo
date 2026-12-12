@@ -151,6 +151,10 @@ class Instance:
 
     def finish(self):
         if not self.done:
+            try:                     # posizione alla fine (chi la memorizza, come le cue di testo, la ritrova)
+                self.end_pos = float(self.position())
+            except Exception:  # noqa: BLE001
+                self.end_pos = None
             self.done = True
             self.cleanup()
             self.ctrl._finished(self)
@@ -2581,6 +2585,9 @@ class TextInstance(Instance):
                 self._rec_last = (float(tg.position()), self.ctrl.clock)
             except Exception:
                 pass
+        end = getattr(tg, "end_pos", None) if tg.done else None
+        if end is not None:
+            return end                   # il file agganciato è finito prima: la sua posizione all'ultimo istante
         if self._rec_last is None:
             return 0.0
         pos, at = self._rec_last
