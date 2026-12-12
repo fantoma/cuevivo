@@ -8,11 +8,17 @@ export CUEVIVO_APPIMAGE_DIR="$HERE"
 export PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1
 unset PYTHONHOME PYTHONPATH
 
-# librerie di riserva, usate solo se il sistema non le ha (libjack del sistema = PipeWire/JACK dell'utente)
+# librerie di riserva (usr/lib/fallback/<nome della libreria>/), usate solo se il sistema non le ha:
+# libjack del sistema = PipeWire/JACK dell'utente; le librerie X11 del plugin xcb di Qt sui sistemi minimi
 LDP="$HERE/usr/lib"
-for pair in "libjack.so.0:jack" "libxcb-cursor.so.0:xcb"; do
-    lib="${pair%%:*}"; dir="${pair##*:}"
-    /sbin/ldconfig -p 2>/dev/null | grep -q "$lib" || LDP="$LDP:$HERE/usr/lib/fallback/$dir"
+LDC="$( (/sbin/ldconfig -p || ldconfig -p) 2>/dev/null)"
+for d in "$HERE"/usr/lib/fallback/*/; do
+    [ -d "$d" ] || continue
+    lib="$(basename "$d")"
+    case "$LDC" in
+        *"	$lib (libc6,x86-64"*) ;;            # c'è nel sistema (a 64 bit)
+        *) LDP="$LDP:${d%/}" ;;
+    esac
 done
 export LD_LIBRARY_PATH="$LDP${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 

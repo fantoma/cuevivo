@@ -93,3 +93,4 @@
 - Network video input: no more "I/O operation on closed file" traces in the terminal when an ffmpeg stream is stopped.
 - Text cue «Remember the times»: when the linked video stops first (Stop all), the last phrase ends at the video's real final position instead of an estimate from the previous tick.
 - Quitting: Cuevivo exits right after saving instead of letting Python tear down the Qt objects one by one, which sometimes crashed the already-closed process (seen on macOS: "Pure virtual function called"). The test suite exits the same way.
+- AppImage: carries fallback copies of the X11 libraries that Qt's xcb plugin needs (libxcb-icccm, -image, -keysyms, -render-util, -util, -xkb, libxkbcommon(-x11)…), used only when the system lacks them. On minimal systems (e.g. the appimage.github.io catalog test) Cuevivo used to quit at once with "Could not load the Qt platform plugin xcb".

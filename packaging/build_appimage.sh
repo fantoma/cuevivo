@@ -57,7 +57,7 @@ ln -sf ../ffmpeg/bin/ffmpeg "$APPDIR/usr/bin/ffmpeg"
 ln -sf ../ffmpeg/bin/ffprobe "$APPDIR/usr/bin/ffprobe"
 
 # ---------------------------------------------------------------- pacchetti Debian/Ubuntu (estratti, non installati)
-say "PortAudio, amixer, xcb-cursor"
+say "PortAudio, amixer, librerie X11 di riserva"
 DEBS="$BUILD/debs"; mkdir -p "$DEBS" && rm -rf "$DEBS"/*
 # pacchetti di Ubuntu 22.04: richiedono glibc 2.34 come Qt, quindi non alzano i requisiti minimi
 UBU=http://archive.ubuntu.com/ubuntu/pool
@@ -65,16 +65,44 @@ for u in universe/p/portaudio19/libportaudio2_19.6.0-1.1_amd64.deb \
          main/j/jackd2/libjack-jackd2-0_1.9.20~dfsg-1_amd64.deb \
          main/d/db5.3/libdb5.3_5.3.28+dfsg1-0.8ubuntu3_amd64.deb \
          main/a/alsa-utils/alsa-utils_1.2.6-1ubuntu1_amd64.deb \
-         universe/x/xcb-util-cursor/libxcb-cursor0_0.1.1-4ubuntu1_amd64.deb; do
+         universe/x/xcb-util-cursor/libxcb-cursor0_0.1.1-4ubuntu1_amd64.deb \
+         main/x/xcb-util-wm/libxcb-icccm4_0.4.1-1.1build2_amd64.deb \
+         main/x/xcb-util-image/libxcb-image0_0.4.0-2_amd64.deb \
+         main/x/xcb-util-keysyms/libxcb-keysyms1_0.4.0-1build3_amd64.deb \
+         main/x/xcb-util-renderutil/libxcb-render-util0_0.3.9-1build3_amd64.deb \
+         main/x/xcb-util/libxcb-util1_0.4.0-1build2_amd64.deb \
+         main/libx/libxkbcommon/libxkbcommon-x11-0_1.4.0-1_amd64.deb \
+         main/libx/libxkbcommon/libxkbcommon0_1.4.0-1_amd64.deb \
+         main/libx/libxcb/libxcb-xkb1_1.14-3ubuntu3_amd64.deb \
+         main/libx/libxcb/libxcb-randr0_1.14-3ubuntu3_amd64.deb \
+         main/libx/libxcb/libxcb-render0_1.14-3ubuntu3_amd64.deb \
+         main/libx/libxcb/libxcb-shape0_1.14-3ubuntu3_amd64.deb \
+         main/libx/libxcb/libxcb-shm0_1.14-3ubuntu3_amd64.deb \
+         main/libx/libxcb/libxcb-sync1_1.14-3ubuntu3_amd64.deb \
+         main/libx/libxcb/libxcb-xfixes0_1.14-3ubuntu3_amd64.deb \
+         main/libx/libxcb/libxcb-glx0_1.14-3ubuntu3_amd64.deb; do
     fetch "$UBU/$u" "$(basename "$u")"
     dpkg-deb -x "$CACHE/$(basename "$u")" "$DEBS"
 done
 LIBS="$DEBS/usr/lib/x86_64-linux-gnu"
 cp -a "$LIBS"/libportaudio.so.2* "$APPDIR/usr/lib/"
-# usate solo se il sistema non le ha (vedi AppRun): libjack di sistema = PipeWire/JACK dell'utente
-mkdir -p "$APPDIR/usr/lib/fallback/jack" "$APPDIR/usr/lib/fallback/xcb" "$APPDIR/usr/fallback-bin"
-cp -a "$LIBS"/libjack.so.0* "$LIBS"/libdb-5.3.so "$APPDIR/usr/lib/fallback/jack/"
-cp -a "$LIBS"/libxcb-cursor.so.0* "$APPDIR/usr/lib/fallback/xcb/"
+# Librerie di riserva, usate solo se il sistema non le ha (vedi AppRun): una cartella per libreria, col
+# suo nome, così una versione di sistema (anche più recente) ha sempre la precedenza.
+# libjack di sistema = PipeWire/JACK dell'utente. Le X11 sono quelle che il plugin xcb di Qt carica e che
+# non sono garantite (fuori dalla excludelist delle AppImage): senza, Qt si ferma prima di aprire finestre
+# (succede su sistemi minimi, es. il test del catalogo appimage.github.io)
+fb() {  # fb SONAME: la libreria (e i suoi collegamenti) nella sua cartella
+    mkdir -p "$APPDIR/usr/lib/fallback/$1"
+    cp -a "$LIBS/$1"* "$APPDIR/usr/lib/fallback/$1/"
+}
+mkdir -p "$APPDIR/usr/fallback-bin"
+fb libjack.so.0
+cp -a "$LIBS"/libdb-5.3.so "$APPDIR/usr/lib/fallback/libjack.so.0/"
+for so in libxcb-cursor.so.0 libxcb-icccm.so.4 libxcb-image.so.0 libxcb-keysyms.so.1 libxcb-render-util.so.0 \
+          libxcb-util.so.1 libxkbcommon-x11.so.0 libxkbcommon.so.0 libxcb-xkb.so.1 libxcb-randr.so.0 \
+          libxcb-render.so.0 libxcb-shape.so.0 libxcb-shm.so.0 libxcb-sync.so.1 libxcb-xfixes.so.0 libxcb-glx.so.0; do
+    fb "$so"
+done
 cp "$DEBS/usr/bin/amixer" "$APPDIR/usr/fallback-bin/"          # quello di sistema, se c'è, ha la precedenza
 
 # ---------------------------------------------------------------- Cuevivo
