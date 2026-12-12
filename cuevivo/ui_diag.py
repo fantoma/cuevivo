@@ -313,6 +313,7 @@ class DiagnosticsDialog(QDialog):
         for d in eng.diagnostics():
             kind = tr(" (senza scheda: simulata)") if d["null"] else ""
             lines.append(("&nbsp;&nbsp;• " if html else "  - ") + f"{d['name']}{kind} — {d['channels']} " + tr("canali")
+                         + (" · " + tr("tenuta sveglia") if d.get("keepalive") else "")
                          + " · " + part(tr("Blocco"), tr("{0} campioni = {1:.1f} ms · latenza della scheda {2:.0f} ms",
                                                         d["frames"], d["block_ms"], d["latency_ms"])))
             pr = d.get("prio")

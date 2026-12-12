@@ -938,6 +938,7 @@ class MainWindow(HardwareMixin, ClusterMixin, PlaybackMixin, EditingMixin, Group
                 (s.get("audio_device"), s.get("device_channels"), s.get("audio_buffer")):
             self.audio.start(s.get("audio_device"), s.get("device_channels") or {})
             self._open_cue_outputs()
+        self.audio.set_keepalive(s.get("device_keepalive") or {})
         self.audio.master = db_to_lin(float(s.get("master_db", 0)))
         from .audio_engine import preview_settings
         self.audio.preview = preview_settings(s)

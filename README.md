@@ -922,6 +922,12 @@ channels for hardware cards (`hw:`), 2 for virtual devices (`default`, `pipewire
 declare many channels even when they are stereo. “Rescan connected cards” is for a USB card plugged in after
 start-up. If a chosen card is not connected, the cue plays through the default one and a warning says so.
 
+**Keep awake** (next to each card's channels): instead of digital silence Cuevivo sends an inaudible noise
+(-80 dBFS). Bluetooth headphones — also those with their own USB dongle, such as Jabra Link — and some HDMI TVs
+switch the link off when they receive silence and need a second or two to wake up, so the start of every cue
+is lost. It is on automatically for wireless-headphone names (Bluetooth, AirPods, Jabra…); tick it by hand for
+other devices (e.g. HDMI). Diagnostics shows “kept awake” next to the card.
+
 **With PipeWire (Ubuntu default)**: an `hw:` device used by PipeWire may be busy. In that case PortAudio sees it
 without outputs: Cuevivo still shows it in the list, in grey, as “‹card› — busy with ‹program›” (usually
 `pipewire` or `wireplumber`). To use it directly (all channels, lowest latency) set the card's profile to “Off”

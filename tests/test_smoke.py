@@ -8287,6 +8287,41 @@ def t_media_diag(w):
         w.show_data.dirty = False
 
 
+def t_keepalive():
+    """«Tieni sveglio»: rumore a -80 dBFS al posto del silenzio sulle uscite verso cuffie Bluetooth (anche con
+    la chiavetta USB, come Jabra Link) e HDMI che si spengono col silenzio; automatico dal nome, a mano per scheda."""
+    import numpy as np
+    from cuevivo.audio_engine import AudioEngine, Output, keepalive_auto, KEEPALIVE_LEVEL
+    assert keepalive_auto("Jabra Link 390") and keepalive_auto("AirPods Pro di Diego")
+    assert keepalive_auto("WH-1000XM4") and keepalive_auto("Cuffie Bluetooth")
+    assert not keepalive_auto("Scarlett 18i20 USB") and not keepalive_auto("Altoparlanti MacBook Pro")
+    assert not keepalive_auto("HDA Intel PCH: HDMI 0")           # HDMI: solo a mano
+    eng = AudioEngine()
+    jab = Output("jab", "Jabra Link 390", 2)
+    sca = Output("sca", "Scarlett 18i20 USB", 8)
+    eng.outputs = {"jab": jab, "sca": sca}
+    eng.set_keepalive({})
+    assert jab.keepalive and not sca.keepalive
+
+    def block(o, n=1024):
+        buf = np.zeros((n, o.channels), np.float32)
+        eng._mix_block(o, buf, n)
+        return buf
+    b = block(jab)
+    pk = float(np.abs(b).max())
+    assert 0 < pk <= KEEPALIVE_LEVEL * 1.01, pk
+    assert float(np.abs(b).mean()) > KEEPALIVE_LEVEL * 0.2              # non pochi campioni isolati
+    assert float(jab.meter.max()) == 0.0                              # il vumetro resta a zero
+    assert float(np.abs(block(sca)).max()) == 0.0
+    # blocchi che attraversano la fine del rumore precalcolato: nessun buco
+    for _ in range(60):
+        assert float(np.abs(block(jab, 997)).max()) > 0
+    # a mano: spento sulla Jabra, acceso sulla Scarlett; vale subito
+    eng.set_keepalive({"jab": False, "sca": True})
+    assert float(np.abs(block(jab)).max()) == 0.0 and float(np.abs(block(sca)).max()) > 0
+    assert [d["keepalive"] for d in eng.diagnostics()] == [False, True]
+
+
 def make_pdf(name, n=4):
     """PDF di prova: n pagine A4 orizzontali, ognuna di un colore diverso con il suo numero."""
     from PySide6.QtCore import QMarginsF, QRectF
@@ -9347,6 +9382,7 @@ if __name__ == "__main__":
     check("OSC in testo semplice su UDP (come QLab 53535)", t_osc_text)
     check("Diagnostica dei file in esecuzione e in memoria; sincronia con la velocità; anteprime e miniature leggere",
           lambda: t_media_diag(w))
+    check("«Tieni sveglio»: cuffie Bluetooth (Jabra Link) e HDMI non tagliano l'inizio delle cue", t_keepalive)
     check("Normalizza: LUFS delle cue, correzione relativa del volume, misuratore in tempo reale", lambda: t_normalize(w))
     check("durante il play: ispettore fermo sulla cue scelta, marker creati e spostati, «Ricomincia da qui»", lambda: t_markers_live(w))
     check("schermo 1366×768: la finestra non esce dallo schermo", lambda: t_small_screen(w))

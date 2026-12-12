@@ -73,7 +73,7 @@ class SettingsDialog(QDialog):
         fa = QFormLayout(ga)
         self.dev = QComboBox()
         fa.addRow(tr("Scheda predefinita"), self.dev)
-        chbox = QGroupBox(tr("Canali usati per ogni scheda"))
+        chbox = QGroupBox(tr("Canali usati e «tieni sveglio» per ogni scheda"))
         cbl = QVBoxLayout(chbox)
         inner = QWidget()
         self.ch_grid = QGridLayout(inner)
@@ -84,7 +84,11 @@ class SettingsDialog(QDialog):
         sa.setFrameShape(QFrame.NoFrame)
         sa.setMaximumHeight(200)
         cbl.addWidget(sa)
-        note = QLabel(AUTO_CH_NOTE)
+        note = QLabel(AUTO_CH_NOTE + "<br>" + tr(
+            "«Tieni sveglio»: al posto del silenzio manda un rumore impercettibile (-80 dBFS). Serve alle cuffie "
+            "Bluetooth (anche con la loro chiavetta USB) e ad alcuni televisori HDMI, che col silenzio si "
+            "spengono e tagliano il primo secondo o due di ogni cue. Acceso da solo per i nomi da cuffia "
+            "senza fili."))
         note.setWordWrap(True)
         note.setStyleSheet("color:#888; font-size:10px;")
         cbl.addWidget(note)
@@ -523,7 +527,11 @@ class SettingsDialog(QDialog):
             if it.widget():
                 it.widget().deleteLater()
         ov = self.s.setdefault("device_channels", {})
+        ka = self.s.setdefault("device_keepalive", {})
         self.ch_spins = {}
+        self.ka_checks = {}
+        from .audio_engine import keepalive_auto, system_output_name
+        sys_name = system_output_name()
         rows = [(SYSTEM, tr("Predefinita di sistema"), 2, 2)] + \
                [(dv["id"], device_label(dv), 2 if dv["virtual"] else min(dv["max_ch"], 64), dv["max_ch"])
                 for dv in devs]
@@ -537,6 +545,16 @@ class SettingsDialog(QDialog):
             self.ch_grid.addWidget(lab, r, 0)
             self.ch_grid.addWidget(sp, r, 1)
             self.ch_spins[key] = sp
+            auto_ka = keepalive_auto(sys_name if key == SYSTEM else label)
+            kc = QCheckBox(tr("tieni sveglio"))
+            kc.setChecked(bool(ka[key]) if key in ka else auto_ka)
+            kc.setProperty("auto", auto_ka)
+            kc.setToolTip(tr("Rumore impercettibile al posto del silenzio: le cuffie Bluetooth e alcuni HDMI non "
+                             "si spengono e non tagliano l'inizio delle cue") + "\n" +
+                          (tr("Automatico per questa scheda: acceso") if auto_ka else
+                           tr("Automatico per questa scheda: spento")))
+            self.ch_grid.addWidget(kc, r, 2)
+            self.ka_checks[key] = kc
 
     # ---- filtri MIDI per scheda
     FILTER_TYPES = (("note", tr("Note")), ("cc", tr("Control change (CC)")), ("pc", tr("Program change")),
@@ -802,6 +820,13 @@ class SettingsDialog(QDialog):
         s["list_colors"] = {k: v for k, v in self.list_colors.items()}
         s["audio_device"] = self.dev.currentData()
         s["device_channels"] = {k: sp.value() for k, sp in self.ch_spins.items() if sp.value() > 0}
+        # «tieni sveglio»: si salva solo la scelta diversa dall'automatico (così un nome nuovo resta automatico)
+        checks = getattr(self, "ka_checks", {})
+        ka = {k: v for k, v in (s.get("device_keepalive") or {}).items() if k not in checks}
+        for k, kc in checks.items():
+            if kc.isChecked() != bool(kc.property("auto")):
+                ka[k] = kc.isChecked()
+        s["device_keepalive"] = ka
         s["master_db"] = self.master.value()
         s["audio_buffer"] = self.abuf.currentData()
         s["cluster_enabled"] = self.cl_on.isChecked()

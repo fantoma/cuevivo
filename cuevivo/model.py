@@ -539,6 +539,7 @@ class LinkCue(Cue):
 DEFAULT_SETTINGS = {
     "audio_device": None,      # id della scheda predefinita del progetto (None = di sistema)
     "device_channels": {},     # id scheda -> canali usati (0/assente = automatico)
+    "device_keepalive": {},    # id scheda -> «tieni sveglio» (rumore impercettibile; assente = dal nome)
     "master_db": 0.0,
     "stop_fade": 0.3,
     "audio_buffer": "normale",

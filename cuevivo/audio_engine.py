@@ -260,6 +260,32 @@ class Output:
         self.cb_frames = 0
         self.cb_count = 0
         self.prio = None           # (riuscito, descrizione) della priorità del thread audio (rt.py)
+        self.keepalive = False     # rumore impercettibile al posto del silenzio (cuffie Bluetooth, HDMI)
+        self.ka_pos = 0
+
+
+# Cuffie Bluetooth (anche con la loro chiavetta USB, es. Jabra Link) e alcuni televisori HDMI spengono il
+# collegamento quando ricevono silenzio digitale e lo riaccendono solo quando arriva suono: il primo secondo
+# o due della cue si perde. Un rumore a -80 dBFS (qualche passo del convertitore a 16 bit, non si sente) li
+# tiene svegli.
+KEEPALIVE_LEVEL = 1e-4
+_KEEPALIVE_NAMES = re.compile(r"bluetooth|airpods|beats|jabra|\bbose\b|wh-1000|wf-1000|\bbuds\b|\bbt\b|"
+                              r"hands-free|headset|wireless|senza fili", re.I)
+
+
+def keepalive_auto(name):
+    """Il nome dice che è probabilmente una cuffia senza fili: «tieni sveglio» acceso in automatico."""
+    return bool(_KEEPALIVE_NAMES.search(str(name or "")))
+
+
+def system_output_name():
+    """Nome della scheda di uscita predefinita del sistema (per «Predefinita di sistema»), o ""."""
+    if sd is None:
+        return ""
+    try:
+        return str(sd.query_devices(kind="output")["name"])
+    except Exception:  # noqa: BLE001
+        return ""
 
 
 class BusRuntime:
@@ -360,6 +386,8 @@ class AudioEngine:
         self.outputs = {}            # chiave scheda -> Output
         self.default_id = None       # scheda predefinita del progetto (None = sistema)
         self.channel_overrides = {}  # id scheda -> canali (0 = automatico)
+        self.keepalive = {}          # id scheda -> True/False («tieni sveglio»; assente = dal nome)
+        self._ka_noise = (np.random.default_rng(7).uniform(-1.0, 1.0, SR) * KEEPALIVE_LEVEL).astype(np.float32)
         self.null_thread = None
         self.running = False
         self.messages = []           # avvisi per l'interfaccia
@@ -486,6 +514,7 @@ class AudioEngine:
         ch = self.channels_for(dev)
         name = dev["name"] if dev else tr("Predefinita di sistema")
         o = Output(key, name, ch)
+        self._apply_keepalive(o)
         if sd is None:
             o.null = True
             self._note_null(tr("PortAudio non installato"))
@@ -509,11 +538,22 @@ class AudioEngine:
                     o.name = tr("Sistema ({0})", sd.query_devices(o.stream.device)['name'])
                 except Exception:
                     pass
+                self._apply_keepalive(o)            # col nome vero della scheda del sistema
         except Exception as e:
             o.stream = None
             o.null = True
             self.messages.append(tr("Impossibile aprire «{0}» con {1} canali ({2}): uscita silenziosa", name, ch, e))
         return o
+
+    def _apply_keepalive(self, o):
+        v = self.keepalive.get(o.key)
+        o.keepalive = bool(v) if v is not None else keepalive_auto(o.name)
+
+    def set_keepalive(self, overrides):
+        """«Tieni sveglio» per scheda (id -> bool; assente = deciso dal nome): vale subito, senza riaprire."""
+        self.keepalive = {k: bool(v) for k, v in (overrides or {}).items()}
+        for o in self.outputs.values():
+            self._apply_keepalive(o)
 
     def _note_null(self, why):
         self.status = tr("{0} – modalità silenziosa", why)
@@ -569,7 +609,8 @@ class AudioEngine:
                         "block_ms": blk * 1000, "latency_ms": lat * 1000, "last_ms": o.cb_last * 1000,
                         "avg_ms": o.cb_avg * 1000, "max_ms": o.cb_max * 1000,
                         "load": o.cb_avg / blk if blk else 0.0, "peak_load": o.cb_max / blk if blk else 0.0,
-                        "underruns": o.underruns, "blocks": o.cb_count, "prio": o.prio})
+                        "underruns": o.underruns, "blocks": o.cb_count, "prio": o.prio,
+                        "keepalive": o.keepalive})
         return out
 
     def reset_diagnostics(self):
@@ -837,6 +878,13 @@ class AudioEngine:
             if o.meter.shape[0] != C:
                 o.meter = np.zeros(C, np.float32)
             o.meter = np.maximum(pk, o.meter * 0.85)
+        if o.keepalive and frames:               # dopo il vumetro: il rumore non si vede né si sente
+            n = self._ka_noise
+            i = o.ka_pos % n.shape[0]
+            j = i + frames
+            seg = n[i:j] if j <= n.shape[0] else np.concatenate((n[i:], n[:j - n.shape[0]]))
+            out += seg[:, None]
+            o.ka_pos = j % n.shape[0]
         outdata[:] = out
 
     def _mix_voice(self, v, out, frames, C, bus_in=None):
