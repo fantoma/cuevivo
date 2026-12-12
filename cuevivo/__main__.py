@@ -89,7 +89,25 @@ def main():
     from PySide6.QtCore import QTimer
     QTimer.singleShot(0, w.start_update_check)     # controllo della nuova versione: non blocca l'avvio
     QTimer.singleShot(0, w.start_plugin_check)     # profili e plugin dal sito: al più una volta al giorno
-    sys.exit(app.exec())
+    _quit(app.exec())
+
+
+def _quit(code):
+    """Uscita senza la demolizione finale di Python: gli oggetti Qt (Multimedia, Quick) distrutti in ordine
+    casuale fanno a volte crashare il processo già chiuso («shared QObject was deleted directly», «Pure virtual
+    function called» su macOS), con la finestra di errore del sistema. Lo show e le preferenze sono già salvati
+    alla chiusura della finestra: si scrivono le preferenze rimaste e si esce subito."""
+    try:
+        from .appinfo import settings
+        settings().sync()
+    except Exception:  # noqa: BLE001
+        pass
+    for f in (sys.stdout, sys.stderr):
+        try:
+            f.flush()
+        except Exception:  # noqa: BLE001
+            pass
+    os._exit(int(code or 0))
 
 
 if __name__ == "__main__":

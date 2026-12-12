@@ -92,3 +92,4 @@
 - Diagnostics: the decoding line counts every frame of the last second (share drawn from a graphics-card texture vs from normal memory), checking each frame once the output has drawn it, instead of looking at the last frame only, so it no longer flickers.
 - Network video input: no more "I/O operation on closed file" traces in the terminal when an ffmpeg stream is stopped.
 - Text cue «Remember the times»: when the linked video stops first (Stop all), the last phrase ends at the video's real final position instead of an estimate from the previous tick.
+- Quitting: Cuevivo exits right after saving instead of letting Python tear down the Qt objects one by one, which sometimes crashed the already-closed process (seen on macOS: "Pure virtual function called"). The test suite exits the same way.
