@@ -102,12 +102,8 @@ def _quit(code):
         settings().sync()
     except Exception:  # noqa: BLE001
         pass
-    for f in (sys.stdout, sys.stderr):
-        try:
-            f.flush()
-        except Exception:  # noqa: BLE001
-            pass
-    os._exit(int(code or 0))
+    from .system import hard_exit
+    hard_exit(code)
 
 
 if __name__ == "__main__":

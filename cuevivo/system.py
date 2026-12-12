@@ -93,3 +93,26 @@ def install_hint(package):
     if IS_MAC:
         return tr("installalo con 'brew install {0}' (oppure usa Cuevivo.app, che lo include)", package)
     return tr("installalo con 'sudo apt install {0}'", package)
+
+
+def hard_exit(code=0):
+    """Fine del processo senza demolizione degli oggetti (Qt, FFmpeg, PortAudio): a programma chiuso e dati
+    salvati, la loro distruzione in ordine casuale può crashare («Pure virtual function called» su macOS) o,
+    su Windows, cambiare il codice d'uscita durante la pulizia delle DLL. Su Windows TerminateProcess (nessuna
+    pulizia delle DLL, codice esatto), altrove os._exit."""
+    code = int(code or 0)
+    for f in (sys.stdout, sys.stderr):
+        try:
+            f.flush()
+        except Exception:  # noqa: BLE001
+            pass
+    if IS_WIN:
+        try:
+            import ctypes
+            k32 = ctypes.windll.kernel32
+            k32.GetCurrentProcess.restype = ctypes.c_void_p
+            k32.TerminateProcess.argtypes = (ctypes.c_void_p, ctypes.c_uint)
+            k32.TerminateProcess(k32.GetCurrentProcess(), code)
+        except Exception:  # noqa: BLE001
+            pass
+    os._exit(code)

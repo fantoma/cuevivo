@@ -9414,7 +9414,6 @@ if __name__ == "__main__":
     check("istanze: programmi collegati via OSC avvisati del nuovo master", t_cluster_osc_clients)
     print(f"\n{'Tutto bene' if not FAILED else f'{len(FAILED)} prove fallite: ' + ', '.join(FAILED)}")
     # come il programma: niente demolizione finale degli oggetti Qt (a volte crasha a test già finiti)
-    sys.stdout.flush()
-    sys.stderr.flush()
     shutil.rmtree(_TEST_HOME, True)
-    os._exit(len(FAILED))
+    from cuevivo.system import hard_exit
+    hard_exit(len(FAILED))
