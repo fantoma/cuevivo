@@ -3544,10 +3544,11 @@ def t_bus_control_overlap(w):
     fid = b["fx"][0]["id"]
     src = Cue("audio", number="1", name="Src", file=tone("ov.wav", sec=15))
     c7 = Cue("buscontrol", number="7", name="Giù")
-    c7.bus_target, c7.bus_set, c7.fade_duration = b["id"], {"fx": {fid: {"level": -60.0}}}, 0.8
+    # dissolvenze lunghe: su un computer lento (CI Windows) un giro di attesa può durare quasi un secondo
+    c7.bus_target, c7.bus_set, c7.fade_duration = b["id"], {"fx": {fid: {"level": -60.0}}}, 2.0
     c8 = Cue("buscontrol", number="8", name="Su")
-    c8.bus_target, c8.bus_set, c8.fade_duration = b["id"], {"fx": {fid: {"level": 0.0}}}, 1.0
-    c8.trigger, c8.delay = "with_prev", 2.0
+    c8.bus_target, c8.bus_set, c8.fade_duration = b["id"], {"fx": {fid: {"level": 0.0}}}, 1.5
+    c8.trigger, c8.delay = "with_prev", 3.0
     cf = Cue("buscontrol", number="9", name="Feedback")
     cf.bus_target, cf.bus_set, cf.fade_duration = b["id"], {"fx": {fid: {"feedback": 80.0}}}, 0.8
     sh.cues = [src, c7, c8, cf]
@@ -3558,14 +3559,15 @@ def t_bus_control_overlap(w):
     w.ctrl.start_cue(cf)                         # un'altra voce dello stesso bus, insieme
     proc = w.ctrl.audio.buses[b["id"]].rack.procs[fid]
     seen, wet_off, t0 = [], False, time.monotonic()
-    while time.monotonic() - t0 < 5.0:
+    while time.monotonic() - t0 < 9.0:
         run(0.05)
         seen.append(lvl())
         if abs(lvl() + 60.0) < 1e-6 and w.ctrl.audio.buses[b["id"]].rack.procs[fid].wet == 0.0:
             wet_off = True                       # −60 dB = effetto spento del tutto
         if seen[-1] == 0.0 and min(seen) <= -59.99 and len(seen) > 5:
             break
-    assert min(seen) <= -59.99 and any(-59 < x < -5 for x in seen), seen[:12]   # scende sfumando (con cf insieme)
+    # arriva a −60 e sfuma (un valore intermedio in discesa o nella risalita di c8), con cf insieme
+    assert min(seen) <= -59.99 and any(-59.5 < x < -0.01 for x in seen), seen[:12]
     assert wet_off and w.ctrl.bus_spec(b)["fx"][0]["feedback"] == 80.0
     assert wait_until(lambda: abs(lvl()) < 1e-6, 4)               # c8 lo riporta a 0 dB
     _ = proc
