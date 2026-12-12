@@ -228,10 +228,10 @@ class UpdateChecker(QObject):
         except Exception:  # noqa: BLE001 - rete assente, risposta strana
             return None
         try:
+            if again:                        # prima il prossimo controllo: chi riceve i messaggi lo trova già fissato
+                self._again.emit(int(again))
             if msgs:
                 self.messages_found.emit(msgs)
-            if again:
-                self._again.emit(int(again))
         except RuntimeError:
             pass
         return msgs

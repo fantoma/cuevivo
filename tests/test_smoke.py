@@ -7383,7 +7383,7 @@ def t_site_messages(w):
         assert wait_until(lambda: got, 5), state["gets"]
         q = _up.parse_qs(_up.urlparse(state["gets"][-1][0]).query)
         assert q["id"] == [install_id()] and q["v"] and q["os"] and state["gets"][-1][1].startswith("Cuevivo/")
-        assert uc.timer.isActive() and uc.timer.interval() == 7200 * 1000
+        assert wait_until(lambda: uc.timer.isActive(), 5) and uc.timer.interval() == 7200 * 1000
         uc.timer.stop()
         # cue in corso: niente finestra, la scritta accanto ad Aiuto
         assert ctl.win is None or not ctl.win.isVisible()
