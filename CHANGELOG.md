@@ -98,3 +98,4 @@
 - Messages from the author: the next check is scheduled before the messages are delivered (on slow machines the order could invert); test waits for the timer.
 - Quitting on Windows: TerminateProcess instead of os._exit (which still ran the DLLs' clean-up and could change the exit code: the test suite reported 1 with every test passed).
 - AppImage: embedded update information (gh-releases-zsync, latest release on GitHub) and a .zsync file published next to it, so AppImageUpdate, Gear Lever and similar tools can update Cuevivo downloading only the changed parts.
+- AppImage: AppStream metadata (io.github.fantoma.cuevivo: description, links, licence, release, screenshot from docs/screenshots/main.png), checked offline with appstreamcli during the build; the .desktop file inside the AppImage is named after the AppStream id. The appimage.github.io catalog page shows this description and screenshot.

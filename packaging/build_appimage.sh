@@ -112,7 +112,23 @@ cp "$ROOT/packaging/launch.py" "$APPDIR/usr/app/"
 find "$APPDIR" -name __pycache__ -prune -exec rm -rf {} +
 "$PY" -m compileall -q -j0 "$APPDIR/usr/app" "$APPDIR/usr/python/lib" >/dev/null || true
 cp "$ROOT/packaging/AppRun" "$APPDIR/AppRun" && chmod +x "$APPDIR/AppRun"
-cp "$ROOT/packaging/cuevivo.desktop" "$APPDIR/"
+# .desktop e metadati AppStream col nome dell'id AppStream: appimagetool cerca
+# usr/share/metainfo/<nome del .desktop>.appdata.xml e lo valida (descrizione e screenshot nel catalogo
+# appimage.github.io e nei centri software)
+APPID=io.github.fantoma.cuevivo
+mkdir -p "$APPDIR/usr/share/metainfo" "$APPDIR/usr/share/applications"
+cp "$ROOT/packaging/cuevivo.desktop" "$APPDIR/$APPID.desktop"
+cp "$ROOT/packaging/cuevivo.desktop" "$APPDIR/usr/share/applications/$APPID.desktop"
+REL_DATE="$(git -C "$ROOT" log -1 --format=%cs 2>/dev/null || date +%F)"
+sed -e "s/@VERSION@/$VERSION/" -e "s/@DATE@/$REL_DATE/" "$ROOT/packaging/$APPID.metainfo.xml" \
+    > "$APPDIR/usr/share/metainfo/$APPID.appdata.xml"
+# controllo senza rete (quello di appimagetool è in linea: un indirizzo irraggiungibile in quel momento,
+# o lo screenshot non ancora pubblicato, fermerebbe la release)
+if command -v appstreamcli >/dev/null; then
+    appstreamcli validate --no-net "$APPDIR/usr/share/metainfo/$APPID.appdata.xml"
+else
+    say "appstreamcli assente: metadati AppStream non controllati"
+fi
 cp "$ROOT/packaging/cuestage.png" "$APPDIR/cuevivo.png"
 ln -sf cuevivo.png "$APPDIR/.DirIcon"
 
@@ -134,8 +150,10 @@ if [ -z "${NO_UPDATE_INFO:-}" ]; then
 fi
 rm -f "$OUT.zsync"
 # (dalla cartella di destinazione: appimagetool scrive il .zsync nella cartella in cui gira)
-(cd "$(dirname "$OUT")" && ARCH=x86_64 "$CACHE/appimagetool" --appimage-extract-and-run --no-appstream \
-    "${UPD[@]}" -n "$APPDIR" "$OUT" >/dev/null)
+if ! (cd "$(dirname "$OUT")" && ARCH=x86_64 "$CACHE/appimagetool" --appimage-extract-and-run \
+        --no-appstream "${UPD[@]}" "$APPDIR" "$OUT" > "$BUILD/appimagetool.log" 2>&1); then
+    cat "$BUILD/appimagetool.log"; exit 1
+fi
 if [ ${#UPD[@]} -gt 0 ] && [ ! -f "$OUT.zsync" ] && command -v zsyncmake >/dev/null; then
     (cd "$(dirname "$OUT")" && zsyncmake -u "$(basename "$OUT")" -o "$OUT.zsync" "$OUT")
 fi
