@@ -97,3 +97,4 @@
 - Audio: «Keep awake» per card — an inaudible -80 dBFS noise instead of digital silence, so Bluetooth headphones (also with their USB dongle, e.g. Jabra Link 390) and some HDMI TVs no longer switch off between cues and cut the first second or two. On automatically for wireless-headphone names, settable by hand for each card; shown in Diagnostics.
 - Messages from the author: the next check is scheduled before the messages are delivered (on slow machines the order could invert); test waits for the timer.
 - Quitting on Windows: TerminateProcess instead of os._exit (which still ran the DLLs' clean-up and could change the exit code: the test suite reported 1 with every test passed).
+- AppImage: embedded update information (gh-releases-zsync, latest release on GitHub) and a .zsync file published next to it, so AppImageUpdate, Gear Lever and similar tools can update Cuevivo downloading only the changed parts.

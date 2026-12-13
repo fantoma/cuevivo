@@ -104,13 +104,17 @@ jobs:
         if: env.IS_TAG == 'true'
         uses: softprops/action-gh-release@v3
         with:
-          files: dist/*.AppImage
+          files: |
+            dist/*.AppImage
+            dist/*.AppImage.zsync
       - name: Artifact (esecuzione manuale)
         if: env.IS_TAG != 'true'
         uses: actions/upload-artifact@v6
         with:
           name: Cuevivo-linux
-          path: dist/*.AppImage
+          path: |
+            dist/*.AppImage
+            dist/*.AppImage.zsync
           retention-days: 3
 
   # ------------------------------------------------------------------ Windows: installatore + zip portable

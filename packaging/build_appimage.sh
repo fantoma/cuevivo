@@ -125,6 +125,20 @@ fetch "$APPIMAGETOOL_URL" appimagetool
 chmod +x "$CACHE/appimagetool"
 say "creo $(basename "$OUT")"
 rm -f "$OUT"
-ARCH=x86_64 "$CACHE/appimagetool" --appimage-extract-and-run --no-appstream -n "$APPDIR" "$OUT" >/dev/null
+# informazione di aggiornamento (AppImageUpdate, Gear Lever…): l'ultima release del repository su GitHub,
+# col file .zsync accanto all'AppImage (lo genera appimagetool). NO_UPDATE_INFO=1 la toglie.
+REPO="${GITHUB_REPOSITORY:-fantoma/cuevivo}"
+UPD=()
+if [ -z "${NO_UPDATE_INFO:-}" ]; then
+    UPD=(-u "gh-releases-zsync|${REPO%%/*}|${REPO##*/}|latest|Cuevivo-*-x86_64.AppImage.zsync")
+fi
+rm -f "$OUT.zsync"
+# (dalla cartella di destinazione: appimagetool scrive il .zsync nella cartella in cui gira)
+(cd "$(dirname "$OUT")" && ARCH=x86_64 "$CACHE/appimagetool" --appimage-extract-and-run --no-appstream \
+    "${UPD[@]}" -n "$APPDIR" "$OUT" >/dev/null)
+if [ ${#UPD[@]} -gt 0 ] && [ ! -f "$OUT.zsync" ] && command -v zsyncmake >/dev/null; then
+    (cd "$(dirname "$OUT")" && zsyncmake -u "$(basename "$OUT")" -o "$OUT.zsync" "$OUT")
+fi
+[ ${#UPD[@]} -eq 0 ] || [ -f "$OUT.zsync" ] || say "attenzione: file .zsync non creato (aggiornamenti incrementali non disponibili)"
 [ "${KEEP_APPDIR:-0}" = 1 ] || rm -rf "$APPDIR" "$BUILD/ff" "$DEBS"
 say "fatto: $OUT ($(du -h "$OUT" | cut -f1))"
