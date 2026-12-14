@@ -74,18 +74,21 @@ def main():
     pal.setColor(QPalette.Disabled, QPalette.ButtonText, QColor(110, 110, 118))
     app.setPalette(pal)
 
-    # avviso iniziale (in tutte le lingue): software sperimentale, da non usare in produzione
-    from . import __version__
-    from .ui_disclaimer import accept_notice
-    if not accept_notice(i18n.language(), __version__):
-        sys.exit(0)
-
     path = sys.argv[1] if len(sys.argv) > 1 and not sys.argv[1].startswith("-") else None
     w = MainWindow(path)
     app.window = w
+    w.show()
+    app.processEvents()
+
+    # avviso iniziale (in tutte le lingue): software sperimentale, da non usare in produzione; sopra la finestra
+    # principale già aperta
+    from . import __version__
+    from .ui_disclaimer import accept_notice
+    if not accept_notice(i18n.language(), __version__, w):
+        _quit(0)
+
     for p in app.pending:                    # file aperti dal Finder prima che la finestra esistesse
         w.open_show(p)
-    w.show()
     from PySide6.QtCore import QTimer
     QTimer.singleShot(0, w.start_update_check)     # controllo della nuova versione: non blocca l'avvio
     QTimer.singleShot(0, w.start_plugin_check)     # profili e plugin dal sito: al più una volta al giorno

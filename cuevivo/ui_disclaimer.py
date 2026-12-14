@@ -90,6 +90,6 @@ class DisclaimerDialog(QDialog):
         self.ok_btn.setFocus()
 
 
-def accept_notice(lang, version=""):
-    """Mostra la finestra e ritorna True se l'utente accetta."""
-    return DisclaimerDialog(lang, version).exec() == QDialog.Accepted
+def accept_notice(lang, version="", parent=None):
+    """Mostra la finestra (sopra «parent», la finestra principale) e ritorna True se l'utente accetta."""
+    return DisclaimerDialog(lang, version, parent).exec() == QDialog.Accepted
