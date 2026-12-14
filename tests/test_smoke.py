@@ -3576,8 +3576,7 @@ def t_bus_control_overlap(w):
     run(0.3)
     w.ctrl.start_cue(c8)
     v0 = lvl()
-    run(1.5)
-    assert abs(lvl()) < 1e-6 and v0 < -1.0, (v0, lvl())
+    assert v0 < -1.0 and wait_until(lambda: abs(lvl()) < 1e-6, 6), (v0, lvl())   # vince c8 (dissolvenze lunghe)
     w.ctrl.stop_all(0)
     run(0.2)
     # Cambia preset con mandate: sfumano nella durata del cambio
