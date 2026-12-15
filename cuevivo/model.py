@@ -203,6 +203,8 @@ class Cue:
         "preset_audio": "", "preset_visual": "",
         # comando
         "action": "start", "stop_fade": 0.0,
+        # target gruppo (non «Tutte insieme»): «group» = tutto il gruppo, «current» = solo la cue che sta suonando
+        "target_scope": "group",
         # stop panel: id dei PANEL da fermare ("*" = tutti, anche quelli creati dopo); fade = stop_fade
         "sp_panels": [],
         # proiettore (via rete, driver/plugin)

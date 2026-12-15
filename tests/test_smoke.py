@@ -8519,6 +8519,86 @@ def t_stop_group(w):
     run(0.2)
 
 
+def t_control_scope(w):
+    """Cue Comando con target un gruppo (non «Tutte insieme»): «Tutto il gruppo» o «Solo la cue corrente»."""
+    from PySide6.QtWidgets import QComboBox
+    sh = Show()
+    sh.settings["output_fullscreen"] = False
+    g = Cue("group", number="1", name="Seq", group_mode="sequence")
+    k1 = Cue("audio", number="1.1", name="K1", file=tone("sc1.wav", sec=10), group=g.id, loop=True)
+    k2 = Cue("audio", number="1.2", name="K2", file=tone("sc2.wav", sec=10), group=g.id, loop=True)
+    lg = Cue("group", number="2", name="Loop", group_mode="loop")
+    l1 = Cue("audio", number="2.1", name="L1", file=tone("sc3.wav", sec=10), group=lg.id)
+    l2 = Cue("audio", number="2.2", name="L2", file=tone("sc4.wav", sec=10), group=lg.id)
+    ag = Cue("group", number="3", name="Tutte", group_mode="all")
+    a1 = Cue("audio", number="3.1", name="A1", file=tone("sc5.wav", sec=10), group=ag.id)
+    cmd = Cue("control", number="9", name="Cmd", action="stop", target=g.id, target_scope="current", stop_fade=0.3)
+    sh.cues = [g, k1, k2, lg, l1, l2, ag, a1, cmd]
+    w._set_show(sh)
+    run(0.2)
+    alive = lambda c: c.id in w.ctrl.instances and not w.ctrl.instances[c.id].done
+
+    def do(action, target, scope):
+        cmd.action, cmd.target, cmd.target_scope = action, target.id, scope
+        w.ctrl.trigger(cmd, cascade=False)
+        run(0.1)
+    # Sequence: K1 poi K2; «solo la corrente» = l'ultima partita
+    w.ctrl.trigger(k1, cascade=False)
+    run(0.3)
+    w.ctrl.trigger(k2, cascade=False)
+    run(0.3)
+    do("pause", g, "current")
+    assert w.ctrl.instances[k2.id].paused and not w.ctrl.instances[k1.id].paused
+    do("resume", g, "current")
+    assert not w.ctrl.instances[k2.id].paused
+    do("stop", g, "current")
+    assert wait_until(lambda: not alive(k2), 2) and alive(k1)
+    # tutto il gruppo: pausa e ripresa anche delle cue di una Sequence
+    do("pause", g, "group")
+    assert w.ctrl.instances[k1.id].paused
+    do("resume", g, "group")
+    assert not w.ctrl.instances[k1.id].paused
+    do("stop", g, "group")
+    assert wait_until(lambda: not alive(k1), 2)
+    # Loop: fermare la corrente fa passare il gruppo alla successiva
+    w.ctrl.trigger(lg, cascade=True)
+    assert wait_until(lambda: alive(l1) or alive(l2), 2)
+    first = l1 if alive(l1) else l2
+    do("stop", lg, "current")
+    assert wait_until(lambda: not alive(first), 2) and alive(lg)
+    assert wait_until(lambda: alive(l1 if first is l2 else l2), 3)
+    do("stop", lg, "group")
+    assert wait_until(lambda: not (alive(lg) or alive(l1) or alive(l2)), 2)
+    # «Tutte insieme»: l'opzione non vale (si ferma tutto)
+    w.ctrl.trigger(ag, cascade=True)
+    assert wait_until(lambda: alive(a1), 2)
+    do("stop", ag, "current")
+    assert wait_until(lambda: not alive(a1), 2)
+    # salvataggio e ispettore: la scelta compare solo per un gruppo non «Tutte insieme» e le azioni adatte
+    assert Cue.from_dict(cmd.to_dict()).target_scope == "current"
+    ins = w.inspector
+
+    def scope_visible():
+        ins.set_cue(None)
+        run(0.2)
+        ins.set_cue(cmd)
+        run(0.3)
+        cb = [x for x in ins.findChildren(QComboBox) if x.findData("current") >= 0 and x.findData("group") >= 0]
+        return bool(cb) and cb[-1].isVisibleTo(ins)
+    cmd.action, cmd.target = "stop", lg.id
+    assert scope_visible()
+    cmd.target = ag.id
+    assert not scope_visible()
+    cmd.action, cmd.target = "start", lg.id
+    assert not scope_visible()
+    cmd.target = k1.id
+    cmd.action = "stop"
+    assert not scope_visible()
+    ins.set_cue(None)
+    w.ctrl.stop_all(0)
+    run(0.2)
+
+
 def make_pdf(name, n=4):
     """PDF di prova: n pagine A4 orizzontali, ognuna di un colore diverso con il suo numero."""
     from PySide6.QtCore import QMarginsF, QRectF
@@ -9582,6 +9662,7 @@ if __name__ == "__main__":
     check("«Tieni sveglio»: cuffie Bluetooth (Jabra Link) e HDMI non tagliano l'inizio delle cue", t_keepalive)
     check("«Copia da un'altra cue…» nelle schede Audio e Video / Immagine", lambda: t_copy_tabs(w))
     check("Comando Stop su un gruppo (con e senza fade): ferma tutte le sue cue, anche Sequence e annidati", lambda: t_stop_group(w))
+    check("Cue Comando su un gruppo: tutto il gruppo o solo la cue corrente", lambda: t_control_scope(w))
     check("Video senza traccia audio: scorre (precaricato e no)", lambda: t_video_no_audio(w))
     check("Normalizza: LUFS delle cue, correzione relativa del volume, misuratore in tempo reale", lambda: t_normalize(w))
     check("durante il play: ispettore fermo sulla cue scelta, marker creati e spostati, «Ricomincia da qui»", lambda: t_markers_live(w))

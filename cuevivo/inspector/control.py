@@ -17,9 +17,31 @@ class ControlTabsMixin:
     def _tab_control(self):
         w = QWidget()
         f = QFormLayout(w)
-        f.addRow(tr("Azione"), self._combo("action", CONTROL_ACTIONS, CONTROL_LABELS))
-        f.addRow(tr("Cue target"), self._target_combo())
+        from PySide6.QtCore import QTimer
+        from ..engine import SCOPE_ACTIONS, scope_applies
+        cue = self.cue
+        act = self._combo("action", CONTROL_ACTIONS, CONTROL_LABELS)
+        f.addRow(tr("Azione"), act)
+        scope_lab = QLabel(tr("Vale per"))
+        scope = self._combo("target_scope", ["group", "current"],
+                            {"group": tr("Tutto il gruppo"), "current": tr("Solo la cue corrente del gruppo")})
+        scope.setToolTip(tr("Target gruppo: «Tutto il gruppo» ferma (o mette in pausa, riprende…) il gruppo con "
+                            "tutte le sue cue; «Solo la cue corrente» solo la cue del gruppo che sta suonando in quel "
+                            "momento (in un Loop o in una Playlist il gruppo passa alla successiva)."))
+
+        def sync():
+            try:
+                tg = self.show_fn().resolve_target(cue.target) if cue.target else None
+                on = cue.action in SCOPE_ACTIONS and scope_applies(tg)
+                scope.setVisible(on)
+                scope_lab.setVisible(on)
+            except RuntimeError:
+                pass
+        f.addRow(tr("Cue target"), self._target_combo(on_change=sync))
+        f.addRow(scope_lab, scope)
         f.addRow(tr("Fade sullo stop"), self._dspin("stop_fade", 0, 600, 0.1, 2))
+        act.currentIndexChanged.connect(lambda _i: QTimer.singleShot(0, sync))
+        sync()
         return w
 
     # ------------------------------------------------------------------ MIDI out

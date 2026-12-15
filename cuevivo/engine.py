@@ -2198,6 +2198,14 @@ class BusControlInstance(Instance):
         return float(self.cue.fade_duration or 0)
 
 
+SCOPE_ACTIONS = ("stop", "pause", "resume", "exit_loop")     # azioni per cui un gruppo può valere «solo la corrente»
+
+
+def scope_applies(target):
+    """Il target è un gruppo in cui ha senso «solo la cue corrente» (non «Tutte insieme», che suona tutto)."""
+    return target is not None and target.type == "group" and (target.group_mode or "sequence") != "all"
+
+
 class ControlInstance(Instance):
     def start(self, silent=False):
         c = self.cue
@@ -2211,12 +2219,27 @@ class ControlInstance(Instance):
                 ctrl.message.emit(tr("Comando '{0}': cue target '{1}' non trovata", c.label(), c.target))
             elif act == "start":
                 ctrl.trigger(target, cascade=True, depth=ctrl._depth + 1)
+            elif act in SCOPE_ACTIONS and scope_applies(target) and c.target_scope == "current":
+                # solo la cue del gruppo che sta suonando (nel Loop, nella Playlist… il gruppo va avanti)
+                cur = ctrl.group_current(target.id, paused=act == "resume")
+                if cur is None:
+                    ctrl.message.emit(tr("Comando '{0}': nel gruppo «{1}» non sta suonando nessuna cue", c.label(),
+                                         target.label()))
+                elif act == "stop":
+                    ctrl.stop_cue(cur.cue.id, float(c.stop_fade))
+                elif act in ("pause", "resume"):
+                    ctrl.pause_cue(cur.cue.id, act == "pause")
+                elif not cur.exit_loop():
+                    ctrl.message.emit(tr("Esci dal loop: la cue «{0}» non sta suonando in loop", cur.cue.label()))
             elif act == "stop":
                 ctrl.stop_cue(target.id, float(c.stop_fade))
-            elif act == "pause":
-                ctrl.pause_cue(target.id, True)
-            elif act == "resume":
-                ctrl.pause_cue(target.id, False)
+            elif act in ("pause", "resume"):
+                ctrl.pause_cue(target.id, act == "pause")
+                if target.type == "group":            # tutto il gruppo: anche le sue cue
+                    for k in ctrl.group_member_ids(target.id):
+                        m = ctrl.instances.get(k)
+                        if m is not None and not m.done:
+                            ctrl.pause_cue(k, act == "pause")
             elif act == "exit_loop":
                 inst = ctrl.instances.get(target.id)
                 if inst is None or not inst.exit_loop():
@@ -3932,6 +3955,18 @@ class Controller(QObject):
         if i + 1 >= len(cues):
             return None
         return cues[i + 1]
+
+    def group_current(self, gid, paused=False):
+        """Istanza della cue del gruppo gid che sta suonando adesso: quella del gruppo (Loop, Playlist, Casuale…)
+        o, se no, l'ultima partita fra le sue cue (Sequence). paused=True: fra quelle in pausa."""
+        g = self.instances.get(gid)
+        cur = self.instances.get(getattr(g, "current", None)) if isinstance(g, GroupInstance) and not g.done else None
+        if cur is not None and not cur.done and bool(cur.paused) == paused:
+            return cur
+        ids = self.group_member_ids(gid)
+        live = [i for i in self.instances.values() if i.cue.id in ids and not i.done and not i.user_stopped
+                and bool(i.paused) == paused and i.cue.type != "group"]
+        return max(live, key=lambda i: i.started_at) if live else None
 
     def group_member_ids(self, gid):
         """Id delle cue dentro il gruppo gid, anche dentro i gruppi annidati."""

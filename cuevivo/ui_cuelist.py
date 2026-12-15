@@ -352,6 +352,10 @@ class CueTableModel(QAbstractTableModel):
                     if cue.type == "control" and cue.action == "stop_all":
                         return tr("tutte")
                     tg = self.show.resolve_target(cue.target)
+                    if tg is not None and cue.type == "control" and cue.target_scope == "current":
+                        from .engine import SCOPE_ACTIONS, scope_applies
+                        if cue.action in SCOPE_ACTIONS and scope_applies(tg):
+                            return tr("→ {0} · solo la cue corrente", tg.label())
                     return f"→ {tg.label()}" if tg else (f"→ ? ({cue.target})" if cue.target else tr("— nessun target —"))
                 if cue.type == "group":
                     m = cue.group_mode
