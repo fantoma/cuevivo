@@ -3933,11 +3933,37 @@ class Controller(QObject):
             return None
         return cues[i + 1]
 
+    def group_member_ids(self, gid):
+        """Id delle cue dentro il gruppo gid, anche dentro i gruppi annidati."""
+        cues = list(self.show.all_cues())
+        parent = {c.id: c.group for c in cues}
+        out = set()
+        for c in cues:
+            p, seen = c.group, set()
+            while p and p not in seen:
+                if p == gid:
+                    out.add(c.id)
+                    break
+                seen.add(p)
+                p = parent.get(p)
+        return out
+
     def stop_cue(self, cue_id, fade=0.0):
-        self.pending = [p for p in self.pending if p[1].id != cue_id]
+        """Ferma una cue (con fade). Un gruppo si ferma con tutte le sue cue: anche quelle partite da sole (gruppo
+        Sequence, che non resta attivo) e quelle in attesa del pre-wait."""
+        ids = {cue_id}
+        c = self.show.by_id(cue_id)
+        if c is not None and c.type == "group":
+            ids |= self.group_member_ids(cue_id)
+            self.tempo_runs.pop(cue_id, None)
+        self.pending = [p for p in self.pending if p[1].id not in ids]
         inst = self.instances.get(cue_id)
         if inst:
             inst.stop(fade)
+        for k in ids - {cue_id}:
+            m = self.instances.get(k)
+            if m is not None and not m.done and not m.user_stopped:      # già in chiusura: col suo fade
+                m.stop(fade)
         self.changed.emit()
 
     def set_blind(self, list_id, on):

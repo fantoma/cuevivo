@@ -8411,6 +8411,52 @@ def t_copy_tabs(w):
     ins.set_cue(None)
 
 
+def t_stop_group(w):
+    """Comando Stop (con e senza fade) su un gruppo: si fermano tutte le sue cue, anche in un gruppo Sequence
+    (che non resta attivo) e nei gruppi annidati; con il fade sfumano invece di tagliarsi."""
+    for mode in ("sequence", "all", "loop"):
+        for fade in (0.0, 1.0):
+            sh = Show()
+            sh.settings["output_fullscreen"] = False
+            g = Cue("group", number="1", name="G", group_mode=mode)
+            k1 = Cue("audio", number="1.1", name="K1", file=tone("gs1.wav", sec=8), group=g.id, loop=True)
+            k2 = Cue("audio", number="1.2", name="K2", file=tone("gs2.wav", sec=8), group=g.id, loop=True)
+            st = Cue("control", number="2", name="Stop", action="stop", target=g.id, stop_fade=fade)
+            sh.cues = [g, k1, k2, st]
+            w._set_show(sh)
+            run(0.2)
+            w.ctrl.trigger(g, cascade=True)
+            run(0.6)
+            live = [c for c in (k1, k2) if c.id in w.ctrl.instances and not w.ctrl.instances[c.id].done]
+            assert live, (mode, fade)
+            w.ctrl.trigger(st, cascade=False)
+            if fade:
+                run(0.3)
+                assert any(not w.ctrl.instances[c.id].done for c in live if c.id in w.ctrl.instances), \
+                    (mode, "il fade non deve tagliare")
+            assert wait_until(lambda: not any(c.id in w.ctrl.instances and not w.ctrl.instances[c.id].done
+                                              for c in (g, k1, k2)), fade + 3), (mode, fade)
+            w.ctrl.stop_all(0)
+            run(0.2)
+    # gruppo annidato: lo Stop del gruppo esterno ferma anche le cue di quello interno
+    sh = Show()
+    sh.settings["output_fullscreen"] = False
+    g = Cue("group", number="1", name="Esterno", group_mode="all")
+    gi = Cue("group", number="1.1", name="Interno", group_mode="all", group=g.id)
+    k = Cue("audio", number="1.1.1", name="Dentro", file=tone("gs3.wav", sec=8), group=gi.id, loop=True)
+    sh.cues = [g, gi, k]
+    w._set_show(sh)
+    run(0.2)
+    assert w.ctrl.group_member_ids(g.id) == {gi.id, k.id}
+    w.ctrl.trigger(k, cascade=False)
+    run(0.4)
+    assert k.id in w.ctrl.instances
+    w.ctrl.stop_cue(g.id, 0.5)
+    assert wait_until(lambda: k.id not in w.ctrl.instances or w.ctrl.instances[k.id].done, 3)
+    w.ctrl.stop_all(0)
+    run(0.2)
+
+
 def make_pdf(name, n=4):
     """PDF di prova: n pagine A4 orizzontali, ognuna di un colore diverso con il suo numero."""
     from PySide6.QtCore import QMarginsF, QRectF
@@ -9473,6 +9519,7 @@ if __name__ == "__main__":
           lambda: t_media_diag(w))
     check("«Tieni sveglio»: cuffie Bluetooth (Jabra Link) e HDMI non tagliano l'inizio delle cue", t_keepalive)
     check("«Copia da un'altra cue…» nelle schede Audio e Video / Immagine", lambda: t_copy_tabs(w))
+    check("Comando Stop su un gruppo (con e senza fade): ferma tutte le sue cue, anche Sequence e annidati", lambda: t_stop_group(w))
     check("Video senza traccia audio: scorre (precaricato e no)", lambda: t_video_no_audio(w))
     check("Normalizza: LUFS delle cue, correzione relativa del volume, misuratore in tempo reale", lambda: t_normalize(w))
     check("durante il play: ispettore fermo sulla cue scelta, marker creati e spostati, «Ricomincia da qui»", lambda: t_markers_live(w))

@@ -103,3 +103,4 @@
 - Videos without an audio track stopped after a couple of frames (preloaded) or did not start at all (not preloaded): the player no longer gets a muted audio output when the file has no audio, and a deck started before the file is open no longer stays paused (the pause asked to decode the first frame could arrive after “opened”).
 - Inspector: **Copy from another cue…** in the Audio and Video / Image tabs copies that tab's settings (level, sound card, matrix, outputs, ducking; size, layer, opacity, fit, crop, rotation, position, warp) from a cue chosen in a list.
 - Copy from another cue: the Video / Image tab also copies the mask, and the Mask tab has its own button to copy only the mask.
+- Stop command (and any stop of a single cue: OSC, web app) on a group now stops all the cues of the group, with their fade: also in a Sequence group, which does not stay active and so was not stopped, in nested groups, and cues still in their pre-wait.
