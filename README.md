@@ -1669,8 +1669,8 @@ An **OSC** cue can **fade** a numeric value instead of jumping to it: with a **F
 messages that take the value from the previous one to the cue's, e.g. cue 1 “fader1 = 0.8” and cue 2 “fader1 = 0.3,
 fade 5 s” brings the fader from 80 % to 30 % in 5 seconds.
 
-- **Which value**: in a profile command the parameter marked as fading (QLC+ slider level, MagicQ Exec and
-  playback levels; in the profile editor the **Fades** column); with a manual address the **Argument that fades**
+- **Which value**: in a profile command the parameter marked as fading (QLC+ slider level and custom value, MagicQ
+  Exec and playback levels; in the profile editor the **Fades** column); with a manual address the **Argument that fades**
   (1 = the first one). Integer values are rounded and sent only when they change; the last message is always
   exactly the cue's value.
 - **Where it starts**: from **From** if ticked; otherwise from the last value Cuevivo sent to that address and

@@ -29,6 +29,6 @@
     {"id": "custom", "label": "Messaggio libero (valore)", "address": "/{path}", "args": ["{value}"],
      "params": [{"id": "path", "label": "Indirizzo (senza / iniziale)", "type": "text", "default": "cuevivo/1"},
                 {"id": "value", "label": "Valore (0–1)", "type": "float", "min": 0, "max": 1, "decimals": 3,
-                 "default": 1.0, "force_float": true}]}
+                 "default": 1.0, "force_float": true, "fade": true}]}
   ]
 }
