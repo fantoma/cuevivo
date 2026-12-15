@@ -8353,6 +8353,55 @@ def t_video_no_audio(w):
         run(0.3)
 
 
+def t_copy_tabs(w):
+    """«Copia da un'altra cue…» nelle schede Audio e Video / Immagine: copia i valori di quella scheda e basta."""
+    from PySide6.QtWidgets import QPushButton
+    from cuevivo.model import copy_tab
+    path = make_video("copia.mp4", sec=2)
+    sh = Show()
+    sh.settings["output_fullscreen"] = False
+    a = Cue("video", number="1", name="Sorgente", file=path, level_db=-7.5, duck_db=6.0, out_trim_db=-2.0,
+            video_audio="system", scale=0.5, off_x=0.2, rotation=90.0, crop_l=10, layer=3, opacity=0.6,
+            fade_in=2.0)
+    a.matrix = [[1.0, 0.0], [0.0, 0.5]]
+    b = Cue("video", number="2", name="Dest", file=path)
+    im = Cue("image", number="3", name="Immagine")
+    au = Cue("audio", number="4", name="Solo audio")
+    sh.cues = [a, b, im, au]
+    w._set_show(sh)
+    run(0.2)
+    # funzione: solo i campi della scheda (non i fade); «Audio del video» solo tra video
+    copy_tab(a, au, "audio")
+    assert au.level_db == -7.5 and au.duck_db == 6.0 and au.matrix == a.matrix and au.matrix is not a.matrix
+    assert au.fade_in == 0 and au.video_audio != "system"
+    copy_tab(a, im, "visual")
+    assert im.scale == 0.5 and im.rotation == 90.0 and im.crop_l == 10 and im.layer == 3 and im.opacity == 0.6
+    # dall'ispettore
+    ins = w.inspector
+    ins.set_cue(b)
+    run(0.5)
+    for kind, ok in (("audio", lambda: b.level_db == -7.5 and b.video_audio == "system" and b.duck_db == 6.0),
+                     ("visual", lambda: b.scale == 0.5 and b.off_x == 0.2 and b.rotation == 90.0)):
+        btn = ins.findChild(QPushButton, "copy_from_" + kind)
+        assert btn is not None, kind
+        menu = btn.menu()
+        menu.aboutToShow.emit()
+        acts = [x for x in menu.actions() if x.isEnabled()]
+        names = [x.text() for x in acts]
+        assert any("Sorgente" in n for n in names) and not any("Dest" in n for n in names), names
+        if kind == "audio":
+            assert not any("Immagine" in n for n in names) and any("Solo audio" in n for n in names), names
+        else:
+            assert any("Immagine" in n for n in names) and not any("Solo audio" in n for n in names), names
+        next(x for x in acts if "Sorgente" in x.text()).trigger()
+        run(0.3)
+        assert ok(), kind
+        ins.set_cue(b)
+        run(0.3)
+    assert b.fade_in == 0 and w.show_data.dirty
+    ins.set_cue(None)
+
+
 def make_pdf(name, n=4):
     """PDF di prova: n pagine A4 orizzontali, ognuna di un colore diverso con il suo numero."""
     from PySide6.QtCore import QMarginsF, QRectF
@@ -9414,6 +9463,7 @@ if __name__ == "__main__":
     check("Diagnostica dei file in esecuzione e in memoria; sincronia con la velocità; anteprime e miniature leggere",
           lambda: t_media_diag(w))
     check("«Tieni sveglio»: cuffie Bluetooth (Jabra Link) e HDMI non tagliano l'inizio delle cue", t_keepalive)
+    check("«Copia da un'altra cue…» nelle schede Audio e Video / Immagine", lambda: t_copy_tabs(w))
     check("Video senza traccia audio: scorre (precaricato e no)", lambda: t_video_no_audio(w))
     check("Normalizza: LUFS delle cue, correzione relativa del volume, misuratore in tempo reale", lambda: t_normalize(w))
     check("durante il play: ispettore fermo sulla cue scelta, marker creati e spostati, «Ricomincia da qui»", lambda: t_markers_live(w))

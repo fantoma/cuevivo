@@ -915,9 +915,51 @@ class MediaTabsMixin:
         """Scheda audio della cue, ducking e matrice dei canali (al tempo del cursore della timeline dei keyframe)."""
         w = QWidget()
         v = QVBoxLayout(w)
+        v.addWidget(self._copy_from_row("audio"))
         v.addWidget(self._audio_out_section(self.audio_kbar, getattr(self, "_media_info", None)))
         v.addStretch(1)
         return w
+
+    def _copy_from_row(self, kind):
+        """Pulsante «Copia da un'altra cue…»: copia in questa cue i valori della scheda Audio o Video / Immagine
+        di una cue scelta dall'elenco (annullabile)."""
+        from PySide6.QtWidgets import QMenu
+        from ..model import COPY_TABS, TYPE_LABELS, copy_tab
+        cue = self.cue
+        b = QPushButton(tr("Copia da un'altra cue…"))
+        b.setObjectName("copy_from_" + kind)
+        b.setToolTip(tr("Copia in questa cue le impostazioni audio (volume, scheda, matrice, uscite, ducking) di "
+                        "un'altra cue") if kind == "audio" else
+                     tr("Copia in questa cue le impostazioni dell'immagine (dimensione, layer, opacità, "
+                        "adattamento, crop, rotazione, posizione, deformazione) di un'altra cue"))
+        menu = QMenu(b)
+        b.setMenu(menu)
+
+        def fill():
+            menu.clear()
+            sh = self.show_fn()
+            others = [c for c in sh.all_cues() if c is not cue and c.type in COPY_TABS[kind]["types"]]
+            if not others:
+                a = menu.addAction(tr("Nessun'altra cue con questa scheda"))
+                a.setEnabled(False)
+                return
+            for c in others:
+                text = f"{c.number or '·'}  {c.name or os.path.basename(c.file or '') or '—'}  ({TYPE_LABELS[c.type]})"
+                menu.addAction(text, lambda c=c: apply(c))
+
+        def apply(src):
+            if self.cue is not cue:
+                return
+            copy_tab(src, cue, kind)
+            self._emit()
+            QTimer.singleShot(0, self.rebuild)
+        menu.aboutToShow.connect(fill)
+        row = QWidget()
+        h = QHBoxLayout(row)
+        h.setContentsMargins(0, 0, 0, 0)
+        h.addWidget(b)
+        h.addStretch(1)
+        return row
 
     def _tab_effects(self):
         """Rack effetti della cue (gate, EQ, compressore: prima del volume e dei fade) e mandate ai bus effetti."""
@@ -1572,6 +1614,7 @@ class MediaTabsMixin:
         h.setContentsMargins(0, 0, 0, 0)
         w = QWidget()
         f = QFormLayout(w)
+        f.addRow(self._copy_from_row("visual"))
         f.addRow(tr("Dimensione"), self._size_row())
         f.addRow(tr("Layer (più alto = sopra)"), self._ispin("layer", 0, 99))
         f.addRow(tr("Opacità"), self._opacity_spin())

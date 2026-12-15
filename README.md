@@ -547,6 +547,10 @@ Under the list, the inspector of the selected cue has these tabs (each cue type 
 - **Effects** (audio, video): the cue's rack (gate, EQ, compressor) and its sends to the effect buses (see
   “Effects: cue racks and effect buses”).
 - **Video / Image** (video, image): size, layer, opacity, fit, crop, position, perspective and the visual editor.
+- **Copy from another cue…** at the top of the **Audio** and **Video / Image** tabs: pick a cue from the list and its
+  values for that tab are copied into this one — Audio: level, sound card, channel matrix, output levels and trims,
+  ducking (and “Audio of the video” between two videos); Video / Image: size, layer, opacity, fit, crop, rotation,
+  position and warp. Fades, times, effects and presets are not touched; Edit › Undo takes it back.
 
 On the right of the tab row there is the cue's **preset** bar (see “Presets”). The inspector remembers the **last tab
 chosen**, also after a restart: moving to a cue that does not have it shows that cue's first own tab, and the next cue

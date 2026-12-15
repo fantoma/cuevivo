@@ -37,6 +37,28 @@ PRESET_KINDS = {
     # cue Orologio: tutti i suoi parametri (anche il tipo di orologio) — riempito sotto, dopo Cue.FIELDS
     "clock": [],
 }
+# «Copia da un'altra cue»: campi delle schede Audio e Video / Immagine dell'ispettore, e tipi che le hanno
+COPY_TABS = {
+    "audio": {"fields": ["level_db", "audio_device", "matrix", "out_levels", "out_trim_db", "duck_db",
+                         "video_audio"],
+              "types": ("audio", "video", "live")},
+    "visual": {"fields": ["layer", "opacity", "fit", "crop_l", "crop_t", "crop_r", "crop_b", "rotation", "off_x",
+                          "off_y", "scale", "scale_x", "scale_y", "warp"],
+               "types": ("video", "image", "pdf", "live")},
+}
+
+
+def copy_tab(src, dst, kind):
+    """Copia in «dst» i valori della scheda «kind» (COPY_TABS) di «src». Ritorna i campi copiati."""
+    done = []
+    for k in COPY_TABS[kind]["fields"]:
+        if k == "video_audio" and not (src.type == dst.type == "video"):
+            continue                                   # solo tra video
+        setattr(dst, k, copy.deepcopy(getattr(src, k)))
+        done.append(k)
+    return done
+
+
 PRESET_LABELS = {"audio": tr("Preset audio"), "visual": tr("Preset crop / posizione"), "bus": tr("Preset del bus"),
                  "clock": tr("Preset orologio")}
 TRIGGERS = ["manual", "with_prev", "after_prev", "trigger"]
