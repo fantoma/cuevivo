@@ -302,6 +302,11 @@ class Cue:
         "osc_host": "127.0.0.1", "osc_port": 53000, "osc_address": "/", "osc_args": "",
         # OSC da profilo: dispositivo (id in settings["osc_devices"]), comando e parametri
         "osc_device": "", "osc_cmd": "", "osc_params": {},
+        # fade di un valore OSC: dal valore di prima (quello di «da» se attivo, se no l'ultimo mandato da Cuevivo a
+        # quell'indirizzo, se no 0) a quello della cue in osc_fade secondi, osc_fade_rate messaggi al secondo;
+        # osc_fade_arg: quale argomento sfuma negli indirizzi scritti a mano (1 = il primo)
+        "osc_fade": 0.0, "osc_fade_shape": "linear", "osc_fade_rate": 30, "osc_fade_from_on": False,
+        "osc_fade_from": 0.0, "osc_fade_arg": 1,
     }
 
     def __init__(self, type="audio", **kw):

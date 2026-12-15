@@ -667,10 +667,41 @@ class ControlTabsMixin:
             f.addRow(tr("Porta"), self._ispin("osc_port", 1, 65535))
             f.addRow(tr("Indirizzo"), self._line("osc_address", "/esempio/comando"))
             f.addRow(tr("Argomenti"), self._line("osc_args", tr('es.  1 0.5 "testo" true')))
+        self._osc_fade_rows(f, settings)
         b = QPushButton(tr("Invia ora"))
         b.clicked.connect(lambda: self.oscSend.emit(self.cue.id))
         f.addRow(b)
         return w
+
+    def _osc_fade_rows(self, f, settings):
+        """Fade del valore: dal valore di prima («da», o l'ultimo mandato a quell'indirizzo, o 0) a quello della
+        cue in «Tempo di fade»."""
+        from ..engine import osc_fade_index_for
+        cue = self.cue
+        if cue.osc_device and osc_fade_index_for(cue, settings) is None:
+            n = QLabel(tr("Fade: questo comando non ha un valore che può sfumare."))
+            n.setStyleSheet("color:#888;")
+            f.addRow(n)
+            return
+        f.addRow(tr("Tempo di fade"), self._dspin("osc_fade", 0, 3600, 0.1, 2, " s", special=tr("subito")))
+        if not cue.osc_device:
+            f.addRow(tr("Argomento che sfuma"), self._ispin("osc_fade_arg", 1, 32))
+        f.addRow(tr("Curva"), self._combo("osc_fade_shape", ["linear", "scurve"],
+                                          {"linear": tr("Lineare"), "scurve": tr("Curva S")}))
+        f.addRow(tr("Messaggi al secondo"), self._ispin("osc_fade_rate", 1, 120))
+        da = QHBoxLayout()
+        da.addWidget(self._check("osc_fade_from_on", tr("Da")))
+        sp = self._dspin("osc_fade_from", -100000, 100000, 0.01, 3, suffix="")
+        da.addWidget(sp)
+        da.addStretch(1)
+        f.addRow(tr("Partenza"), da)
+        hl = QLabel(tr("Con un tempo di fade il valore va da quello di prima a quello della cue: da «Da» se è "
+                       "spuntato, se no dall'ultimo valore che Cuevivo ha mandato a questo indirizzo (anche da "
+                       "un'altra cue), se no da 0. Stop lo ferma dov'è; un'altra cue sullo stesso indirizzo "
+                       "riparte dal valore a cui è arrivato."))
+        hl.setWordWrap(True)
+        hl.setStyleSheet("color:#888; font-size:10px;")
+        f.addRow(hl)
 
     def _tab_buscontrol(self):
         """Cue «Controllo bus»: bus, durata e forma della transizione, cosa cambiare (volume, mute, ingresso

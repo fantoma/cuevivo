@@ -1663,6 +1663,22 @@ It refreshes 3-4 times per second. Turning the web interface off also cuts the p
 Without a PIN anyone on the network can control the show: set one on shared networks. The server does not use
 HTTPS: it is meant for the show's local network, not for the Internet.
 
+## Fading an OSC value
+
+An **OSC** cue can **fade** a numeric value instead of jumping to it: with a **Fade time** the cue sends a stream of
+messages that take the value from the previous one to the cue's, e.g. cue 1 “fader1 = 0.8” and cue 2 “fader1 = 0.3,
+fade 5 s” brings the fader from 80 % to 30 % in 5 seconds.
+
+- **Which value**: in a profile command the parameter marked as fading (QLC+ slider level, MagicQ Exec and
+  playback levels; in the profile editor the **Fades** column); with a manual address the **Argument that fades**
+  (1 = the first one). Integer values are rounded and sent only when they change; the last message is always
+  exactly the cue's value.
+- **Where it starts**: from **From** if ticked; otherwise from the last value Cuevivo sent to that address and
+  argument (also from another cue, with or without a fade); if Cuevivo has not sent anything there yet, from 0.
+- **Curve** (linear or S) and **Messages per second** (30 by default; lower it for devices that cannot take many).
+- While fading the cue is active (with its progress); **Stop**, Stop all and Panic leave the value where it is; a
+  new OSC cue on the same address takes over from the value reached and the previous fade stops. Pause holds it.
+
 ## Profile-based OSC devices (e.g. ChamSys MagicQ)
 
 In **Audio › Audio, OSC and MIDI › OSC › Outgoing OSC devices** you add devices starting from a **profile**: choose the profile, then type the

@@ -68,6 +68,17 @@ def osc_send(host, port, address, args_text):
     return True
 
 
+def osc_send_list(host, port, address, args):
+    """Come osc_send, con gli argomenti già pronti (fade di un valore OSC); in ridondanza non parte: False."""
+    from .outputs import held
+    if held():
+        return False
+    if not address.startswith("/"):
+        address = "/" + address
+    osc_send_args(host, port, address, args)
+    return True
+
+
 def osc_send_args(host, port, address, args):
     """Come osc_send, ma con gli argomenti già pronti (lista di int, float, str)."""
     if SimpleUDPClient is None:

@@ -474,13 +474,18 @@ class CueTableModel(QAbstractTableModel):
                         extra = f" {'+' if int(cue.proj_dir) >= 0 else '−'}{cue.proj_steps}"
                     return f"⌖ {who}: {act}{extra}"
                 if cue.type == "osc":
+                    fade = ""
+                    if float(cue.osc_fade or 0) > 0:
+                        from .engine import osc_fade_index_for
+                        if osc_fade_index_for(cue, self.show.settings) is not None:
+                            fade = " · " + tr("fade {0:g} s", float(cue.osc_fade))
                     if cue.osc_device:
                         from .osc_profiles import describe
                         dev = next((d for d in self.show.settings.get("osc_devices") or []
                                     if d.get("id") == cue.osc_device), None)
                         who = dev.get("name") if dev else tr("— dispositivo mancante —")
-                        return f"{who}: {describe(dev.get('profile') if dev else '', cue.osc_cmd, cue.osc_params)}"
-                    return f"{cue.osc_host}:{cue.osc_port} {cue.osc_address} {cue.osc_args}".strip()
+                        return f"{who}: {describe(dev.get('profile') if dev else '', cue.osc_cmd, cue.osc_params)}" + fade
+                    return f"{cue.osc_host}:{cue.osc_port} {cue.osc_address} {cue.osc_args}".strip() + fade
                 return ""
             if col == C_DELAY:
                 return fmt_time(cue.delay) if cue.delay else ""

@@ -5534,6 +5534,14 @@ def t_menus_osc_profiles(w):
         e2.cmds.setCurrentRow(2)
         q = e2.profile()
         assert q["commands"][2]["params"][1].get("force_float") is True
+        assert q["commands"][2]["params"][1].get("fade") is True                       # colonna «Sfuma»
+        from PySide6.QtCore import Qt as _Qt
+        e2.params.item(1, 6).setCheckState(_Qt.Unchecked)
+        e2._store()
+        assert "fade" not in e2.profile()["commands"][2]["params"][1]
+        e2.params.item(1, 6).setCheckState(_Qt.Checked)
+        e2._store()
+        assert e2.profile()["commands"][2]["params"][1]["fade"] is True
         box = OscProfilesBox()
         box.reload("qlcplus")
         path = box.export_json(os.path.join(TMP, "qlc.json"))
@@ -8636,6 +8644,114 @@ def t_stinger_stop_current(w):
     run(0.2)
 
 
+def t_osc_fade(w):
+    """Fade di un valore OSC tra due cue: da 0.8 a 0.3 in un tempo, messaggi al secondo, valore finale esatto,
+    partenza da «Da» o da 0 se il valore non è noto, Stop che lo ferma dov'è, nuova cue che riparte dal valore
+    intermedio, valori interi (MagicQ) senza doppioni."""
+    import threading
+    from pythonosc.dispatcher import Dispatcher
+    from pythonosc.osc_server import ThreadingOSCUDPServer
+    got = []
+    disp = Dispatcher()
+    disp.set_default_handler(lambda addr, *a: got.append((time.monotonic(), addr, list(a))))
+    srv = ThreadingOSCUDPServer(("127.0.0.1", 0), disp)
+    port = srv.server_address[1]
+    th = threading.Thread(target=srv.serve_forever, daemon=True)
+    th.start()
+    try:
+        sh = Show()
+        sh.settings["output_fullscreen"] = False
+        sh.settings["osc_devices"] = [{"id": "mq", "name": "MagicQ", "profile": "chamsys_magicq",
+                                       "host": "127.0.0.1", "port": port}]
+        mk = lambda n, args, **kw: Cue("osc", number=n, osc_host="127.0.0.1", osc_port=port, osc_address="/fader1",
+                                       osc_args=args, **kw)
+        c1 = mk("1", "0.8")
+        c2 = mk("2", "0.3", osc_fade=1.0, osc_fade_rate=20)
+        c3 = mk("3", "1.0", osc_fade=1.0)
+        c4 = mk("4", "0.5", osc_fade=0.5, osc_fade_from_on=True, osc_fade_from=0.0)
+        new = Cue("osc", number="5", osc_host="127.0.0.1", osc_port=port, osc_address="/altro", osc_args="1.0",
+                  osc_fade=0.5)
+        mq = Cue("osc", number="6", osc_device="mq", osc_cmd="level", osc_params={"pb": 2, "level": 40},
+                 osc_fade=0.5, osc_fade_rate=60)
+        sh.cues = [c1, c2, c3, c4, new, mq]
+        w._set_show(sh)
+        run(0.2)
+        ended = lambda c: c.id not in w.ctrl.instances or w.ctrl.instances[c.id].done
+        vals = lambda addr: [round(a[0], 4) if isinstance(a[0], float) else a[0] for _t, ad, a in got if ad == addr]
+        # 0.8 subito, poi 0.8 → 0.3 in 1 s, ~20 messaggi al secondo, ultimo esatto
+        w.ctrl.trigger(c1, cascade=False)
+        assert wait_until(lambda: vals("/fader1") == [0.8], 2), vals("/fader1")
+        got.clear()
+        w.ctrl.trigger(c2, cascade=False)
+        assert c2.id in w.ctrl.instances and not ended(c2)      # resta attiva durante il fade
+        assert wait_until(lambda: ended(c2), 3)
+        run(0.1)
+        v = vals("/fader1")
+        assert abs(v[0] - 0.8) < 0.02 and v[-1] == 0.3, v
+        assert all(a >= b for a, b in zip(v, v[1:])) and 10 <= len(v) <= 30, (len(v), v)
+        # Stop a metà: resta dov'è (nessun altro messaggio)
+        got.clear()
+        w.ctrl.trigger(c3, cascade=False)
+        run(0.5)
+        w.ctrl.stop_cue(c3.id, 0.0)
+        run(0.1)
+        n = len(vals("/fader1"))
+        mid = vals("/fader1")[-1]
+        run(0.6)
+        assert len(vals("/fader1")) == n and 0.35 < mid < 0.95, (n, mid)
+        # una nuova cue sullo stesso indirizzo riparte dal valore intermedio; e la sostituisce se era in corso
+        got.clear()
+        w.ctrl.trigger(c3, cascade=False)
+        assert wait_until(lambda: vals("/fader1"), 1)
+        assert abs(vals("/fader1")[0] - mid) < 0.05, (mid, vals("/fader1")[:3])
+        run(0.2)
+        w.ctrl.trigger(c4, cascade=False)                        # «Da» 0: parte da 0 e ferma c3
+        run(0.05)
+        assert ended(c3)
+        assert wait_until(lambda: ended(c4), 2)
+        run(0.1)
+        v = vals("/fader1")
+        k = v.index(0.0)
+        assert v[-1] == 0.5 and all(a <= b for a, b in zip(v[k:], v[k + 1:])), v
+        # valore mai mandato: parte da 0
+        got.clear()
+        w.ctrl.trigger(new, cascade=False)
+        assert wait_until(lambda: ended(new), 2)
+        run(0.1)
+        v = vals("/altro")
+        assert v[0] == 0.0 and v[-1] == 1.0, v
+        # MagicQ: livello intero 0 → 40, senza doppioni
+        got.clear()
+        w.ctrl.trigger(mq, cascade=False)
+        assert wait_until(lambda: ended(mq), 2)
+        run(0.1)
+        v = vals("/pb/2")
+        assert v[0] == 0 and v[-1] == 40 and all(isinstance(x, int) for x in v) and len(v) == len(set(v)), v
+        # ispettore: righe del fade (manuale, profilo con valore che sfuma, profilo senza)
+        from PySide6.QtWidgets import QLabel
+        ins = w.inspector
+        for cue, want in ((c2, "Argomento che sfuma"), (mq, "Messaggi al secondo")):
+            ins.set_cue(cue)
+            run(0.3)
+            texts = [x.text() for x in ins.findChildren(QLabel)]
+            assert "Tempo di fade" in texts and want in texts, (cue.number, texts)
+        go = Cue("osc", number="7", osc_device="mq", osc_cmd="go", osc_params={"pb": 1})
+        sh.cues.append(go)
+        ins.set_cue(go)
+        run(0.3)
+        texts = [x.text() for x in ins.findChildren(QLabel)]
+        assert any("non ha un valore che può sfumare" in t for t in texts)
+        ins.set_cue(None)
+        # salvataggio
+        back = Cue.from_dict(c4.to_dict())
+        assert back.osc_fade == 0.5 and back.osc_fade_from_on and back.osc_fade_rate == 30
+    finally:
+        w.ctrl.stop_all(0)
+        run(0.1)
+        srv.shutdown()
+        srv.server_close()
+
+
 def make_pdf(name, n=4):
     """PDF di prova: n pagine A4 orizzontali, ognuna di un colore diverso con il suo numero."""
     from PySide6.QtCore import QMarginsF, QRectF
@@ -9701,6 +9817,7 @@ if __name__ == "__main__":
     check("Comando Stop su un gruppo (con e senza fade): ferma tutte le sue cue, anche Sequence e annidati", lambda: t_stop_group(w))
     check("Cue Comando su un gruppo: tutto il gruppo o solo la cue corrente", lambda: t_control_scope(w))
     check("Stinger: POST «Stop gruppo → solo la cue corrente» ferma la cue del blocco", lambda: t_stinger_stop_current(w))
+    check("Fade di un valore OSC tra due cue (da, Stop, nuova cue, interi)", lambda: t_osc_fade(w))
     check("Video senza traccia audio: scorre (precaricato e no)", lambda: t_video_no_audio(w))
     check("Normalizza: LUFS delle cue, correzione relativa del volume, misuratore in tempo reale", lambda: t_normalize(w))
     check("durante il play: ispettore fermo sulla cue scelta, marker creati e spostati, «Ricomincia da qui»", lambda: t_markers_live(w))

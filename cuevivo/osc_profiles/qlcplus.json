@@ -15,7 +15,7 @@
     {"id": "slider", "label": "Slider / fader: livello", "address": "/{path}", "args": ["{level}"],
      "params": [{"id": "path", "label": "Indirizzo (senza / iniziale)", "type": "text", "default": "cuevivo/fader1"},
                 {"id": "level", "label": "Livello (0–1)", "type": "float", "min": 0, "max": 1, "decimals": 2,
-                 "default": 1.0, "force_float": true}],
+                 "default": 1.0, "force_float": true, "fade": true}],
      "help": "Porta lo slider al livello indicato (0 = in basso, 1 = in alto)."},
     {"id": "cuelist_next", "label": "Cue list: GO (cue successiva)", "address": "/{list}/next", "args": ["1.0"],
      "params": [{"id": "list", "label": "Cue list (indirizzo base)", "type": "text", "default": "cuelist1"}],

@@ -3350,15 +3350,137 @@ def osc_target(c, settings):
     return c.osc_host, int(c.osc_port), c.osc_address, c.osc_args
 
 
+def osc_fade_index_for(c, settings):
+    """Indice dell'argomento che sfuma in una cue OSC (comando del profilo con un parametro «fade», o l'argomento
+    scelto di un indirizzo scritto a mano), o None se il comando non ha un valore che può sfumare."""
+    if c.osc_device:
+        dev = next((d for d in settings.get("osc_devices") or [] if d.get("id") == c.osc_device), None)
+        if dev is None:
+            return None
+        from .osc_profiles import fade_param
+        return fade_param(dev.get("profile"), c.osc_cmd)[0]
+    return max(0, int(c.osc_fade_arg or 1) - 1)
+
+
 class OscInstance(Instance):
+    """Cue OSC: un messaggio, o (fade > 0) una serie di messaggi che portano un valore numerico dal valore di
+    prima a quello della cue. Il valore di prima è quello di «da» se attivo, se no l'ultimo mandato da Cuevivo a
+    quell'indirizzo (anche da un'altra cue), se no 0. Stop e Panico lo fermano dov'è; una nuova cue sullo stesso
+    indirizzo prende il valore intermedio e il fade di prima si ferma."""
+    okey = None              # (host, porta, indirizzo, argomento) del valore che sfuma
+
     def start(self, silent=False):
         c = self.cue
+        ctrl = self.ctrl
         try:
-            host, port, address, args = osc_target(c, self.ctrl.show.settings)
-            osc_send(host, port, address, args)
+            host, port, address, args = osc_target(c, ctrl.show.settings)
         except Exception as e:
-            self.ctrl.message.emit(tr("OSC '{0}': invio fallito ({1})", c.label(), e))
+            ctrl.message.emit(tr("OSC '{0}': invio fallito ({1})", c.label(), e))
+            self.finish()
+            return
+        from .remote import parse_osc_args
+        vals = parse_osc_args(args)
+        addr = address if address.startswith("/") else "/" + address
+        mem = ctrl.__dict__.setdefault("osc_values", {})
+        idx = osc_fade_index_for(c, ctrl.show.settings) if float(c.osc_fade or 0) > 0 else None
+        if idx is not None and idx < len(vals) and isinstance(vals[idx], (int, float)) \
+                and not isinstance(vals[idx], bool):
+            self.okey = (host, int(port), addr, idx)
+            for other in list(ctrl.instances.values()):       # vince l'ultimo: il fade di prima si ferma dov'è
+                if other is not self and isinstance(other, OscInstance) and other.okey == self.okey and not other.done:
+                    other.finish()
+            v0 = float(c.osc_fade_from) if c.osc_fade_from_on else float(mem.get(self.okey, 0.0))
+            self.target = (host, int(port), addr)
+            self.vals, self.idx = vals, idx
+            self.v0, self.v1 = v0, float(vals[idx])
+            self.is_int = isinstance(vals[idx], int)
+            self.dur = float(c.osc_fade)
+            self.step = 1.0 / max(1, min(120, int(c.osc_fade_rate or 30)))
+            self.last_sent = None
+            self._tick_mono = time.monotonic()
+            self._send_at(0.0)
+            # un timer suo, al ritmo chiesto (il ciclo del motore può essere più lento dei messaggi al secondo)
+            self.timer = QTimer()
+            self.timer.setTimerType(Qt.PreciseTimer)
+            self.timer.setInterval(max(5, int(self.step * 1000)))
+            self.timer.timeout.connect(self._on_timer)
+            self.timer.start()
+            return
+        try:
+            osc_send(host, port, address, args)
+            keys = set()
+            for i, v in enumerate(vals):                        # si ricordano i valori numerici mandati
+                if isinstance(v, (int, float)) and not isinstance(v, bool):
+                    mem[(host, int(port), addr, i)] = float(v)
+                    keys.add((host, int(port), addr, i))
+            for other in list(ctrl.instances.values()):         # un fade in corso sullo stesso valore si ferma
+                if other is not self and isinstance(other, OscInstance) and other.okey in keys and not other.done:
+                    other.finish()
+        except Exception as e:
+            ctrl.message.emit(tr("OSC '{0}': invio fallito ({1})", c.label(), e))
         self.finish()
+
+    def value_at(self, t):
+        from .media import fade_shape
+        f = float(fade_shape(t / self.dur if self.dur > 0 else 1.0, self.cue.osc_fade_shape or "linear"))
+        v = self.v0 + (self.v1 - self.v0) * f
+        return int(round(v)) if self.is_int else v
+
+    def _send_at(self, t):
+        v = self.value_at(t)
+        if v == self.last_sent:
+            return
+        args = list(self.vals)
+        args[self.idx] = v
+        from .remote import osc_send_list
+        try:
+            osc_send_list(*self.target, args)
+        except Exception as e:  # noqa: BLE001
+            self.ctrl.message.emit(tr("OSC '{0}': invio fallito ({1})", self.cue.label(), e))
+            self.finish()
+            return
+        self.last_sent = v
+        self.ctrl.__dict__.setdefault("osc_values", {})[self.okey] = float(v)
+
+    def _on_timer(self):
+        if self.done or self.paused or self.okey is None:
+            return
+        t = self.elapsed + (time.monotonic() - self._tick_mono)
+        if t >= self.dur:
+            self._send_at(self.dur)                            # sempre esattamente il valore finale
+            self.finish()
+        else:
+            self._send_at(t)
+
+    def tick(self, now, dt):
+        if self.done or self.okey is None:
+            return
+        self._tick_mono = time.monotonic()
+        if self.paused:
+            return
+        self.elapsed += dt
+        if self.elapsed >= self.dur:
+            self._send_at(self.dur)
+            self.finish()
+
+    def cleanup(self):
+        t = getattr(self, "timer", None)
+        if t is not None:
+            t.stop()
+            t.deleteLater()
+            self.timer = None
+
+    def total(self):
+        return self.dur if self.okey is not None else None
+
+    def stop(self, fade=0.0):
+        """Fermato durante il fade: il valore resta dov'è."""
+        self.user_stopped = True
+        self.finish()
+
+    def fade_to(self, gain, opacity, dur, shape, stop_after):
+        if stop_after:
+            self.finish()
 
 
 class SwitcherInstance(Instance):

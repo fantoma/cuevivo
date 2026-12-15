@@ -134,6 +134,30 @@ def command(profile_id, cmd_id):
     return p, None
 
 
+def fade_param(profile_id, cmd_id):
+    """(indice dell'argomento, parametro) del parametro che può sfumare nel comando («fade»: true), o (None, None).
+    Un profilo ridefinito dall'utente senza il segno prende quello del profilo fornito con Cuevivo."""
+    _p, c = command(profile_id, cmd_id)
+    if c is None:
+        return None, None
+    prm = next((x for x in c.get("params") or [] if x.get("fade")), None)
+    if prm is None:
+        try:
+            with open(os.path.join(BUILTIN_DIR, f"{profile_id}.json"), encoding="utf-8") as f:
+                b = json.load(f)
+            bc = next((x for x in b.get("commands") or [] if x.get("id") == cmd_id), {})
+            pid = next((x["id"] for x in bc.get("params") or [] if x.get("fade")), None)
+            prm = next((x for x in c.get("params") or [] if x["id"] == pid), None) if pid else None
+        except (OSError, ValueError):
+            prm = None
+    if prm is None:
+        return None, None
+    for i, a in enumerate(c.get("args") or []):
+        if "{" + prm["id"] + "}" in a:
+            return i, prm
+    return None, None
+
+
 def _fmt(v, param):
     t = param.get("type")
     if t == "int":

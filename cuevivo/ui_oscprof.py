@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
 from . import osc_profiles as op
 from .i18n import tr
 
-PCOLS = ("id", "label", "type", "default", "min", "max", "items")
+PCOLS = ("id", "label", "type", "default", "min", "max", "fade", "items")
 
 
 def items_to_text(items):
@@ -112,7 +112,9 @@ class OscProfileEditor(QDialog):
         rv.addWidget(QLabel(tr("Parametri (tipi: int, float, enum, text; per enum le voci «valore=testo; …»)")))
         self.params = QTableWidget(0, len(PCOLS))
         self.params.setHorizontalHeaderLabels([tr("Id"), tr("Etichetta"), tr("Tipo"), tr("Predefinito"),
-                                               tr("Min"), tr("Max"), tr("Voci (enum)")])
+                                               tr("Min"), tr("Max"), tr("Sfuma"), tr("Voci (enum)")])
+        self.params.horizontalHeaderItem(6).setToolTip(tr("Il valore che può sfumare con il «Tempo di fade» della "
+                                                          "cue OSC (int o float, uno per comando)"))
         self.params.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
         self.params.horizontalHeader().setSectionResizeMode(len(PCOLS) - 1, QHeaderView.Stretch)
         self.params.setSelectionBehavior(QAbstractItemView.SelectRows)
@@ -179,9 +181,14 @@ class OscProfileEditor(QDialog):
         r = self.params.rowCount()
         self.params.insertRow(r)
         vals = [prm.get("id", ""), prm.get("label", ""), None, prm.get("default", ""),
-                prm.get("min", ""), prm.get("max", ""), items_to_text(prm.get("items"))]
+                prm.get("min", ""), prm.get("max", ""), None, items_to_text(prm.get("items"))]
         for k, val in enumerate(vals):
-            if k == 2:
+            if k == 6:
+                it = QTableWidgetItem("")
+                it.setFlags((it.flags() | Qt.ItemIsUserCheckable) & ~Qt.ItemIsEditable)
+                it.setCheckState(Qt.Checked if prm.get("fade") else Qt.Unchecked)
+                self.params.setItem(r, 6, it)
+            elif k == 2:
                 cb = QComboBox()
                 for t in op.PARAM_TYPES:
                     cb.addItem(t)
@@ -199,7 +206,7 @@ class OscProfileEditor(QDialog):
         for r in range(self.params.rowCount()):
             cell = lambda k: (self.params.item(r, k).text().strip() if self.params.item(r, k) else "")
             cb = self.params.cellWidget(r, 2)
-            prm = {k: v for k, v in (old.get(cell(0)) or {}).items() if k not in ("min", "max", "items")}
+            prm = {k: v for k, v in (old.get(cell(0)) or {}).items() if k not in ("min", "max", "items", "fade")}
             prm.update({"id": cell(0), "label": cell(1) or cell(0), "type": cb.currentText() if cb else "int"})
             d = cell(3)
             if prm["type"] in ("int", "float"):
@@ -212,7 +219,10 @@ class OscProfileEditor(QDialog):
             else:
                 prm["default"] = d
             if prm["type"] == "enum":
-                prm["items"] = text_to_items(cell(6))
+                prm["items"] = text_to_items(cell(7))
+            fit = self.params.item(r, 6)
+            if fit is not None and fit.checkState() == Qt.Checked and prm["type"] in ("int", "float"):
+                prm["fade"] = True
             out.append(prm)
         return out
 
