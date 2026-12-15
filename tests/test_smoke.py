@@ -8601,6 +8601,41 @@ def t_control_scope(w):
     run(0.2)
 
 
+def t_stinger_stop_current(w):
+    """Stinger con POST «Stop gruppo → solo la cue corrente» assieme alla cue, con pre-wait: ferma la cue
+    immagine del blocco (prima trovava come «corrente» la POST stessa e non fermava niente)."""
+    from PySide6.QtGui import QColor, QImage
+    img = os.path.join(TMP, "st_img.png")
+    im = QImage(64, 64, QImage.Format_RGB32)
+    im.fill(QColor(30, 120, 200))
+    im.save(img)
+    sh = Show()
+    sh.settings["output_fullscreen"] = False
+    g = Cue("group", number="1", name="Scena", group_mode="stinger")
+    a = Cue("image", number="2", name="ImmA", file=img, group=g.id)
+    b = Cue("image", number="3", name="ImmB", file=img, group=g.id)
+    sh.cues = [g, a, b]
+    pan = sh.add_panel("Comandi")
+    stop = Cue("control", number="90", name="Ferma corrente", action="stop", target=g.id, target_scope="current",
+               stop_fade=0.2, delay=1.5)
+    pan.cues = [stop]
+    w._set_show(sh)
+    run(0.2)
+    g.st_post, g.st_post_start = stop.id, "with"
+    w._structure_changed()
+    cues = w.show_data.cues
+    assert [getattr(c, "st_role", "") or c.name for c in cues[1:]] == ["ImmA", "post", "ImmB", "post"]
+    alive = lambda c: c.id in w.ctrl.instances and not w.ctrl.instances[c.id].done
+    w.ctrl.set_playhead(0)
+    w.go()
+    assert wait_until(lambda: alive(a), 2)
+    run(0.3)
+    assert alive(a)                                    # pre-wait della POST non ancora finito
+    assert wait_until(lambda: not alive(a), 4)         # la POST ferma l'immagine
+    w.ctrl.stop_all(0)
+    run(0.2)
+
+
 def make_pdf(name, n=4):
     """PDF di prova: n pagine A4 orizzontali, ognuna di un colore diverso con il suo numero."""
     from PySide6.QtCore import QMarginsF, QRectF
@@ -9665,6 +9700,7 @@ if __name__ == "__main__":
     check("«Copia da un'altra cue…» nelle schede Audio e Video / Immagine", lambda: t_copy_tabs(w))
     check("Comando Stop su un gruppo (con e senza fade): ferma tutte le sue cue, anche Sequence e annidati", lambda: t_stop_group(w))
     check("Cue Comando su un gruppo: tutto il gruppo o solo la cue corrente", lambda: t_control_scope(w))
+    check("Stinger: POST «Stop gruppo → solo la cue corrente» ferma la cue del blocco", lambda: t_stinger_stop_current(w))
     check("Video senza traccia audio: scorre (precaricato e no)", lambda: t_video_no_audio(w))
     check("Normalizza: LUFS delle cue, correzione relativa del volume, misuratore in tempo reale", lambda: t_normalize(w))
     check("durante il play: ispettore fermo sulla cue scelta, marker creati e spostati, «Ricomincia da qui»", lambda: t_markers_live(w))

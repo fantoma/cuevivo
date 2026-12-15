@@ -2199,6 +2199,8 @@ class BusControlInstance(Instance):
 
 
 SCOPE_ACTIONS = ("stop", "pause", "resume", "exit_loop")     # azioni per cui un gruppo può valere «solo la corrente»
+# cue che «suonano» in un gruppo (la cue corrente è una di queste, non un comando come la POST di uno Stinger)
+CONTENT_TYPES = ("audio", "video", "image", "pdf", "live", "text", "clock")
 
 
 def scope_applies(target):
@@ -3958,14 +3960,15 @@ class Controller(QObject):
 
     def group_current(self, gid, paused=False):
         """Istanza della cue del gruppo gid che sta suonando adesso: quella del gruppo (Loop, Playlist, Casuale…)
-        o, se no, l'ultima partita fra le sue cue (Sequence). paused=True: fra quelle in pausa."""
+        o, se no, l'ultima partita fra le sue cue che hanno un contenuto (Sequence, Stinger: non i comandi, come
+        la POST che chiede proprio di fermare la cue corrente). paused=True: fra quelle in pausa."""
         g = self.instances.get(gid)
         cur = self.instances.get(getattr(g, "current", None)) if isinstance(g, GroupInstance) and not g.done else None
         if cur is not None and not cur.done and bool(cur.paused) == paused:
             return cur
         ids = self.group_member_ids(gid)
         live = [i for i in self.instances.values() if i.cue.id in ids and not i.done and not i.user_stopped
-                and bool(i.paused) == paused and i.cue.type != "group"]
+                and bool(i.paused) == paused and i.cue.type in CONTENT_TYPES]  # i collegamenti: il tipo dell'originale
         return max(live, key=lambda i: i.started_at) if live else None
 
     def group_member_ids(self, gid):
