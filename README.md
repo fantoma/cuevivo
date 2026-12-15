@@ -158,6 +158,12 @@ fades also the picture fades), **delay (pre-wait)**, **layer** (visual cues), **
 keep the values of their original (only Enable/Disable applies to them). Every “Apply” is a single step of
 Undo.
 
+**IN / OUT** (audio and video cues): **Apply IN/OUT** makes the ticked cues start at IN and stop at OUT, in seconds
+of the file (e.g. all from 3 s to 12 s; OUT “end of file” = to the end), and with **with fades** ticked also sets
+their fade in and fade out (untick it to keep each cue's fades). A cue whose file is shorter than IN stays as it
+was, an OUT past the end of the file counts as end of file, and an OUT before IN changes nothing. **Remove IN/OUT**
+takes the points away: the cues play the whole file again (fades stay).
+
 Enable/Disable turns it into a quick way to manage **variants of the same show**: write a tag in the notes of the
 cues that belong to a variant (e.g. “AD” for the audio-described performance, “MAT” for the school matinée),
 search it and disable or enable them all together.

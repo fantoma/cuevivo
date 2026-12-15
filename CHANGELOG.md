@@ -104,3 +104,4 @@
 - Inspector: **Copy from another cue…** in the Audio and Video / Image tabs copies that tab's settings (level, sound card, matrix, outputs, ducking; size, layer, opacity, fit, crop, rotation, position, warp) from a cue chosen in a list.
 - Copy from another cue: the Video / Image tab also copies the mask, and the Mask tab has its own button to copy only the mask.
 - Stop command (and any stop of a single cue: OSC, web app) on a group now stops all the cues of the group, with their fade: also in a Sequence group, which does not stay active and so was not stopped, in nested groups, and cues still in their pre-wait.
+- Find and edit: **IN / OUT** for the ticked audio and video cues (e.g. all from 3 s to 12 s), optionally with their fade in / fade out, and **Remove IN/OUT** to play the whole file again; the dialog now acts on the current cues also after an Undo made while it is open.

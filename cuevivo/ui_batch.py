@@ -4,8 +4,8 @@ import time
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QAbstractItemView, QComboBox, QDialog, QDoubleSpinBox, QGridLayout, QGroupBox, QHBoxLayout, QHeaderView,
-    QLabel, QLineEdit, QListWidget, QListWidgetItem, QPushButton, QSpinBox, QTableWidget, QTableWidgetItem,
+    QAbstractItemView, QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QGridLayout, QGroupBox, QHBoxLayout,
+    QHeaderView, QLabel, QLineEdit, QListWidget, QListWidgetItem, QPushButton, QSpinBox, QTableWidget, QTableWidgetItem,
     QVBoxLayout,
 )
 
@@ -102,9 +102,38 @@ class FindEditDialog(QDialog):
         er.addWidget(en)
         er.addWidget(dis)
         g.addLayout(er, r, 4, 1, 2)
+        # IN / OUT delle cue audio e video (secondi del file), con i fade; «Togli IN/OUT» = di nuovo tutto il file
+        io = QHBoxLayout()
+        self.sp_in = dspin(0, 36000, 0.1, 2, " s")
+        self.sp_out = dspin(0, 36000, 0.1, 2, " s")
+        self.sp_out.setSpecialValueText(tr("fine file"))
+        self.sp_io_fin = dspin(0, 600, 0.1, 2, " s")
+        self.sp_io_fout = dspin(0, 600, 0.1, 2, " s")
+        self.ck_io_fades = QCheckBox(tr("con i fade"))
+        self.ck_io_fades.setChecked(True)
+        self.ck_io_fades.toggled.connect(lambda on: (self.sp_io_fin.setEnabled(on), self.sp_io_fout.setEnabled(on)))
+        for lab, wdg in (("IN", self.sp_in), ("OUT", self.sp_out), (None, self.ck_io_fades), ("in", self.sp_io_fin),
+                         ("out", self.sp_io_fout)):
+            if lab:
+                io.addWidget(QLabel(lab))
+            io.addWidget(wdg)
+        b_io = QPushButton(tr("Applica IN/OUT"))
+        b_io.setToolTip(tr("Cue audio e video spuntate: partono da IN e si fermano a OUT (secondi del file; "
+                           "«fine file» = fino alla fine), con i fade indicati. Le cue più corte di IN restano "
+                           "com'erano; un OUT oltre la fine del file vale come fine file."))
+        b_io.clicked.connect(self.apply_inout)
+        b_io_off = QPushButton(tr("Togli IN/OUT"))
+        b_io_off.setToolTip(tr("Cue audio e video spuntate: niente più IN e OUT, suonano tutto il file (i fade "
+                               "restano)"))
+        b_io_off.clicked.connect(lambda: self.apply("inout_off"))
+        io.addWidget(b_io)
+        io.addWidget(b_io_off)
+        io.addStretch(1)
+        g.addWidget(QLabel(tr("IN / OUT")), r + 1, 0)
+        g.addLayout(io, r + 1, 1, 1, 5)
         self.result = QLabel()
         self.result.setStyleSheet("color:#9c9;")
-        g.addWidget(self.result, r + 1, 0, 1, 6)
+        g.addWidget(self.result, r + 2, 0, 1, 6)
         v.addWidget(box)
         self.text.textChanged.connect(self.search)
         for cb in (self.type, self.lst, self.state):
@@ -179,8 +208,14 @@ class FindEditDialog(QDialog):
         self._count()
 
     def checked_cues(self):
-        return [c for r, (_l, c) in enumerate(self.found)
-                if self.tbl.item(r, 0) is not None and self.tbl.item(r, 0).checkState() == Qt.Checked]
+        """Cue spuntate, prese dallo show di adesso (dopo un Annulla le cue dello show sono oggetti nuovi)."""
+        by_id = {c.id: c for c in self.mw.show_data.all_cues()}
+        out = []
+        for r, (_l, c) in enumerate(self.found):
+            it = self.tbl.item(r, 0)
+            if it is not None and it.checkState() == Qt.Checked and c.id in by_id:
+                out.append(by_id[c.id])
+        return out
 
     def _check_all(self, on):
         if on:
@@ -197,6 +232,12 @@ class FindEditDialog(QDialog):
     def _reveal(self, r, _c):
         if 0 <= r < len(self.found):
             self.mw.reveal_cue(self.found[r][1].id)
+
+    def apply_inout(self):
+        fades = self.ck_io_fades.isChecked()
+        return self.apply("inout", {"start": self.sp_in.value(), "end": self.sp_out.value(),
+                                    "fade_in": self.sp_io_fin.value() if fades else None,
+                                    "fade_out": self.sp_io_fout.value() if fades else None})
 
     def apply(self, action, value=None):
         cues = self.checked_cues()

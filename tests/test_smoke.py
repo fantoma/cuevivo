@@ -4968,7 +4968,8 @@ def t_active_view(w):
 
 
 def t_find_edit(w):
-    """Trova e modifica: ricerca in tutte le liste, volume ±dB, fade, abilita/disabilita, annulla."""
+    """Trova e modifica: ricerca in tutte le liste, volume ±dB, fade, IN/OUT (e toglierli), abilita/disabilita,
+    annulla."""
     sh = Show()
     sh.settings["output_fullscreen"] = False
     a = tone("fe.wav", 2)
@@ -4998,6 +4999,48 @@ def t_find_edit(w):
         assert d.apply("fade_in", 1.5) == 1
         vc = next(c for c in w.show_data.all_cues() if c.type == "video")
         assert vc.fade_in == 1.5 and vc.v_fade_in == 1.5
+        # IN / OUT con i fade (audio e video; l'OSC no), poi tolti
+        d.type.setCurrentIndex(0)
+        d.text.setText("pioggia")
+        d.sp_in.setValue(0.5)
+        d.sp_out.setValue(1.5)
+        d.sp_io_fin.setValue(0.2)
+        d.sp_io_fout.setValue(0.3)
+        assert d.apply_inout() == 3
+        cues = {c.name: c for c in w.show_data.all_cues()}
+        for nm in ("Pioggia", "Pioggia video", "pioggia forte"):
+            c = cues[nm]
+            assert (c.start, c.end, c.fade_in, c.fade_out) == (0.5, 1.5, 0.2, 0.3), (nm, c.start, c.end)
+        assert cues["Pioggia video"].v_fade_out == 0.3 and cues["Tuono"].start == 0.0
+        w.undo()
+        assert {c.name: c for c in w.show_data.all_cues()}["Pioggia"].start == 0.0
+        w.redo()
+        cues = {c.name: c for c in w.show_data.all_cues()}
+        assert cues["Pioggia"].start == 0.5
+        # senza i fade: i fade restano; OUT prima di IN: nessuna modifica
+        d.ck_io_fades.setChecked(False)
+        d.sp_in.setValue(0.8)
+        d.sp_out.setValue(1.2)
+        assert d.apply_inout() == 3
+        cues = {c.name: c for c in w.show_data.all_cues()}
+        assert (cues["Pioggia"].start, cues["Pioggia"].end, cues["Pioggia"].fade_in) == (0.8, 1.2, 0.2)
+        d.sp_out.setValue(0.4)
+        assert d.apply_inout() == 0 and cues["Pioggia"].end == 1.2
+        # OUT oltre la fine del file (durata nota): fine file
+        w.loader.info[a] = dict(w.loader.info.get(a) or {}, duration=2.0)
+        d.sp_in.setValue(0.0)
+        d.sp_out.setValue(9.0)
+        d.apply_inout()
+        assert cues["Pioggia"].end == 0.0 and cues["Pioggia"].start == 0.0
+        # togli IN/OUT: tutto il file
+        d.sp_in.setValue(0.5)
+        d.sp_out.setValue(1.5)
+        d.apply_inout()
+        assert d.apply("inout_off") == 3
+        cues = {c.name: c for c in w.show_data.all_cues()}
+        assert all((cues[n].start, cues[n].end) == (0.0, 0.0) for n in ("Pioggia", "Pioggia video", "pioggia forte"))
+        assert d.apply("inout_off") == 0
+        d.ck_io_fades.setChecked(True)
         # abilita / disabilita in blocco: le «varianti» (es. tutte le cue con «AD» nelle note)
         d.type.setCurrentIndex(0)
         d.text.setText("AD")

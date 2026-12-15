@@ -192,7 +192,9 @@ class ToolsMixin:
 
     def batch_apply(self, cues, action, value=None):
         """Modifica in blocco. action: «level» (±dB), «fade_in» / «fade_out» / «delay» (secondi), «layer»,
-        «enable», «disable». Restituisce quante cue sono cambiate."""
+        «enable», «disable», «inout» (value = {"start", "end", "fade_in", "fade_out"}: IN e OUT in secondi del
+        file, OUT 0 = fine del file; i fade se non sono None) e «inout_off» (IN e OUT tolti: tutto il file).
+        Restituisce quante cue sono cambiate."""
         from ..model import MIN_DB
         n = 0
         for c in cues:
@@ -216,12 +218,35 @@ class ToolsMixin:
             elif action == "delay":
                 c.delay = max(0.0, float(value))
                 n += 1
+            elif action in ("inout", "inout_off") and c.type in ("audio", "video"):
+                if action == "inout_off":
+                    if c.start or c.end:
+                        c.start, c.end = 0.0, 0.0
+                        n += 1
+                    continue
+                st, en = max(0.0, float(value.get("start") or 0)), max(0.0, float(value.get("end") or 0))
+                dur = self._file_duration(c)
+                if dur:                           # oltre la fine del file: OUT = fine file, IN non oltre
+                    if en >= dur:
+                        en = 0.0
+                    if st >= dur:
+                        continue
+                if en and en <= st:
+                    continue                      # OUT prima di IN: la cue resta com'era
+                c.start, c.end = st, en
+                for k in ("fade_in", "fade_out"):
+                    if value.get(k) is not None:
+                        setattr(c, k, max(0.0, float(value[k])))
+                        if c.type == "video" and getattr(c, "fade_link", True):
+                            setattr(c, "v_" + k, max(0.0, float(value[k])))
+                n += 1
             elif action == "layer" and c.type in ("video", "image", "pdf", "live", "text"):
                 c.layer = int(value)
                 n += 1
         if n:
             labels = {"level": tr("volume"), "fade_in": "fade in", "fade_out": "fade out", "delay": tr("ritardo"),
-                      "layer": "layer", "enable": tr("abilita"), "disable": tr("disabilita")}
+                      "layer": "layer", "enable": tr("abilita"), "disable": tr("disabilita"), "inout": "IN / OUT",
+                      "inout_off": tr("IN / OUT tolti")}
             self.show_data.dirty = True
             if action in ("enable", "disable"):
                 self._normalize_stingers()
@@ -232,6 +257,15 @@ class ToolsMixin:
             self.inspector.refresh_fields()
             self.ctrl.changed.emit()
         return n
+
+    def _file_duration(self, c):
+        """Durata del file della cue se già nota (informazioni del file in memoria), altrimenti None."""
+        try:
+            info = self.loader.info.get(c.file) if c.file else None
+        except Exception:  # noqa: BLE001
+            info = None
+        d = (info or {}).get("duration")
+        return float(d) if d else None
 
     # ------------------------------------------------------------------ cue sheet
     def cue_sheet_rows(self):
