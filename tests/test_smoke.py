@@ -5279,7 +5279,9 @@ def t_long_names(w):
         run(0.3)
         for panel in (w.active, win.panel):
             panel.repaint()
-            assert len(panel.labels) == 2 and all(l.endswith("…") for l in panel.labels), panel.labels
+            # su un computer lento le due cue possono comparire dopo qualche decimo di secondo
+            assert wait_until(lambda: (panel.repaint(), len(panel.labels) == 2)[1], 3), panel.labels
+            assert all(l.endswith("…") for l in panel.labels), panel.labels
             assert panel.minimumSizeHint().width() < 300
         assert win.minimumSizeHint().width() < 420 and w.minimumSizeHint().width() <= 1366
     finally:
