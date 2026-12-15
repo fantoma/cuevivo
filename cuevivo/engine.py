@@ -3948,9 +3948,10 @@ class Controller(QObject):
                 p = parent.get(p)
         return out
 
-    def stop_cue(self, cue_id, fade=0.0):
+    def stop_cue(self, cue_id, fade=0.0, force=True):
         """Ferma una cue (con fade). Un gruppo si ferma con tutte le sue cue: anche quelle partite da sole (gruppo
-        Sequence, che non resta attivo) e quelle in attesa del pre-wait."""
+        Sequence, che non resta attivo) e quelle in attesa del pre-wait. Il fade vale anche per le cue che stanno
+        già sfumando (per esempio la cue precedente di una Sequence); con force=False quelle restano col loro."""
         ids = {cue_id}
         c = self.show.by_id(cue_id)
         if c is not None and c.type == "group":
@@ -3962,7 +3963,7 @@ class Controller(QObject):
             inst.stop(fade)
         for k in ids - {cue_id}:
             m = self.instances.get(k)
-            if m is not None and not m.done and not m.user_stopped:      # già in chiusura: col suo fade
+            if m is not None and not m.done and (force or not m.user_stopped):
                 m.stop(fade)
         self.changed.emit()
 

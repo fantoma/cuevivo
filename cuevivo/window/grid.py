@@ -134,7 +134,7 @@ class GridMixin:
                     ci.stop(f if f > 0 else (gf if gf > 0 else base))
             spawned.clear()                      # già fermate: il gruppo non le rifà sfumare
             self.ctrl.pending = [p for p in self.ctrl.pending if p[1].group != cue.id]
-            self.ctrl.stop_cue(cue.id, 0.0)
+            self.ctrl.stop_cue(cue.id, 0.0, force=False)      # le cue del gruppo sfumano già col loro fade
         else:
             self.ctrl.stop_cue(cue.id, own_fade(cue))
         rel = getattr(cue, "grid_release", "") or ""

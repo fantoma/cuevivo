@@ -8481,6 +8481,25 @@ def t_stop_group(w):
                                               for c in (g, k1, k2)), fade + 3), (mode, fade)
             w.ctrl.stop_all(0)
             run(0.2)
+    # il fade dello Stop vale anche per una cue del gruppo che sta già sfumando con un fade più lungo
+    sh = Show()
+    sh.settings["output_fullscreen"] = False
+    g = Cue("group", number="1", name="G", group_mode="sequence")
+    k1 = Cue("audio", number="1.1", name="K1", file=tone("gs4.wav", sec=12), group=g.id, loop=True, fade_out=8.0)
+    st = Cue("control", number="2", name="Stop", action="stop", target=g.id, stop_fade=0.8)
+    sh.cues = [g, k1, st]
+    w._set_show(sh)
+    run(0.2)
+    w.ctrl.trigger(k1, cascade=False)
+    run(0.4)
+    w.ctrl.instances[k1.id].stop(8.0)                  # sta sfumando in 8 s
+    run(0.2)
+    w.ctrl.trigger(st, cascade=False)
+    run(0.3)
+    assert k1.id in w.ctrl.instances and not w.ctrl.instances[k1.id].done   # sfuma, non si taglia
+    assert wait_until(lambda: k1.id not in w.ctrl.instances or w.ctrl.instances[k1.id].done, 2.5)
+    w.ctrl.stop_all(0)
+    run(0.2)
     # gruppo annidato: lo Stop del gruppo esterno ferma anche le cue di quello interno
     sh = Show()
     sh.settings["output_fullscreen"] = False
