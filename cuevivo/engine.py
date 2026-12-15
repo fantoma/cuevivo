@@ -1169,7 +1169,7 @@ class VideoInstance(RoutedVoice, KeyframeMixin, Instance):
             deck = VideoDeck(c.file, c.start)
         self._use_deck(deck)
         self.aout = None
-        if self.voice is None:
+        if self.voice is None and info.get("has_audio"):
             self.aout = QAudioOutput()
             self.aout.setVolume(0.0)
             self.player.setAudioOutput(self.aout)

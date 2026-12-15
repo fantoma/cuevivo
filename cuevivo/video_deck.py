@@ -100,8 +100,9 @@ class VideoDeck(QObject):
     def go(self):
         """Parte (subito se il file è già aperto, altrimenti appena lo è)."""
         self.arming = False
-        if self.loaded:
-            self.player.play()
+        # anche col file non ancora aperto: la pausa chiesta all'apertura (decodifica del primo fotogramma)
+        # può arrivare dopo «aperto» e lasciare il lettore fermo; play() ora vale anche per quando si apre
+        self.player.play()
 
     def dispose(self):
         from .engine import _bury

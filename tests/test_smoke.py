@@ -8323,6 +8323,36 @@ def t_keepalive():
     assert [d["keepalive"] for d in eng.diagnostics()] == [False, True]
 
 
+def t_video_no_audio(w):
+    """Video senza traccia audio, precaricato e no: continua a scorrere (prima si fermava dopo un paio di
+    fotogrammi, o non partiva)."""
+    import subprocess
+    from cuevivo.media import FFMPEG
+    path = os.path.join(TMP, "muto.mp4")
+    subprocess.run([FFMPEG, "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=25", "-t", "4",
+                    "-c:v", "libx264", "-g", "25", "-pix_fmt", "yuv420p", path], check=True, capture_output=True)
+    for pre in (True, False):
+        sh = Show()
+        sh.settings["output_fullscreen"] = False
+        c = Cue("video", number="1", file=path, preload=pre)
+        sh.main.cues[:] = [c]
+        w._set_show(sh)
+        w._apply_settings()
+        w.ctrl.set_playhead(0)
+        if pre:
+            pd = w.ctrl.video_decks
+            assert wait_until(lambda: c.id in pd.decks and pd.decks[c.id].ready, 20)
+        w.ctrl.trigger(c, cascade=False)
+        inst = w.ctrl.instances[c.id]
+        assert inst.aout is None                       # niente uscita audio per un file senza audio
+        assert wait_until(lambda: inst.frames > 3, 10), (pre, inst.frames)
+        f0 = inst.frames
+        run(0.6)
+        assert inst.frames > f0 + 5, (pre, f0, inst.frames)
+        w.ctrl.stop_all(0)
+        run(0.3)
+
+
 def make_pdf(name, n=4):
     """PDF di prova: n pagine A4 orizzontali, ognuna di un colore diverso con il suo numero."""
     from PySide6.QtCore import QMarginsF, QRectF
@@ -9384,6 +9414,7 @@ if __name__ == "__main__":
     check("Diagnostica dei file in esecuzione e in memoria; sincronia con la velocità; anteprime e miniature leggere",
           lambda: t_media_diag(w))
     check("«Tieni sveglio»: cuffie Bluetooth (Jabra Link) e HDMI non tagliano l'inizio delle cue", t_keepalive)
+    check("Video senza traccia audio: scorre (precaricato e no)", lambda: t_video_no_audio(w))
     check("Normalizza: LUFS delle cue, correzione relativa del volume, misuratore in tempo reale", lambda: t_normalize(w))
     check("durante il play: ispettore fermo sulla cue scelta, marker creati e spostati, «Ricomincia da qui»", lambda: t_markers_live(w))
     check("schermo 1366×768: la finestra non esce dallo schermo", lambda: t_small_screen(w))
