@@ -928,10 +928,12 @@ class MediaTabsMixin:
         cue = self.cue
         b = QPushButton(tr("Copia da un'altra cue…"))
         b.setObjectName("copy_from_" + kind)
-        b.setToolTip(tr("Copia in questa cue le impostazioni audio (volume, scheda, matrice, uscite, ducking) di "
-                        "un'altra cue") if kind == "audio" else
-                     tr("Copia in questa cue le impostazioni dell'immagine (dimensione, layer, opacità, "
-                        "adattamento, crop, rotazione, posizione, deformazione) di un'altra cue"))
+        tips = {"audio": tr("Copia in questa cue le impostazioni audio (volume, scheda, matrice, uscite, ducking) di "
+                            "un'altra cue"),
+                "visual": tr("Copia in questa cue le impostazioni dell'immagine (dimensione, layer, opacità, "
+                             "adattamento, crop, rotazione, posizione, deformazione, maschera) di un'altra cue"),
+                "mask": tr("Copia in questa cue la maschera di un'altra cue (forme, spazio, inversione)")}
+        b.setToolTip(tips[kind])
         menu = QMenu(b)
         b.setMenu(menu)
 
@@ -952,6 +954,8 @@ class MediaTabsMixin:
                 return
             copy_tab(src, cue, kind)
             self._emit()
+            if kind in ("visual", "mask"):
+                self.ctrl.comp.changed()               # la maschera e l'immagine valgono subito in uscita
             QTimer.singleShot(0, self.rebuild)
         menu.aboutToShow.connect(fill)
         row = QWidget()

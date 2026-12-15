@@ -8365,6 +8365,9 @@ def t_copy_tabs(w):
             video_audio="system", scale=0.5, off_x=0.2, rotation=90.0, crop_l=10, layer=3, opacity=0.6,
             fade_in=2.0)
     a.matrix = [[1.0, 0.0], [0.0, 0.5]]
+    from cuevivo.masks import default_shape
+    a.mask = [default_shape("ellipse")]
+    a.mask_invert = True
     b = Cue("video", number="2", name="Dest", file=path)
     im = Cue("image", number="3", name="Immagine")
     au = Cue("audio", number="4", name="Solo audio")
@@ -8377,11 +8380,16 @@ def t_copy_tabs(w):
     assert au.fade_in == 0 and au.video_audio != "system"
     copy_tab(a, im, "visual")
     assert im.scale == 0.5 and im.rotation == 90.0 and im.crop_l == 10 and im.layer == 3 and im.opacity == 0.6
+    assert im.mask == a.mask and im.mask is not a.mask and im.mask_invert          # anche la maschera
+    im2 = Cue("image", number="5", scale=0.8)
+    assert copy_tab(a, im2, "mask") == ["mask", "mask_space", "mask_invert"] and im2.mask == a.mask
+    assert im2.scale == 0.8                                                          # solo la maschera
     # dall'ispettore
     ins = w.inspector
     ins.set_cue(b)
     run(0.5)
     for kind, ok in (("audio", lambda: b.level_db == -7.5 and b.video_audio == "system" and b.duck_db == 6.0),
+                     ("mask", lambda: b.mask == a.mask and b.mask_invert and b.scale == 100.0),
                      ("visual", lambda: b.scale == 0.5 and b.off_x == 0.2 and b.rotation == 90.0)):
         btn = ins.findChild(QPushButton, "copy_from_" + kind)
         assert btn is not None, kind

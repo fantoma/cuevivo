@@ -43,8 +43,10 @@ COPY_TABS = {
                          "video_audio"],
               "types": ("audio", "video", "live")},
     "visual": {"fields": ["layer", "opacity", "fit", "crop_l", "crop_t", "crop_r", "crop_b", "rotation", "off_x",
-                          "off_y", "scale", "scale_x", "scale_y", "warp"],
+                          "off_y", "scale", "scale_x", "scale_y", "warp", "mask", "mask_space", "mask_invert"],
                "types": ("video", "image", "pdf", "live")},
+    "mask": {"fields": ["mask", "mask_space", "mask_invert"],          # solo la maschera (scheda Maschera)
+             "types": ("video", "image", "pdf", "live")},
 }
 
 

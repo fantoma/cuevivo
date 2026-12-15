@@ -453,7 +453,13 @@ class Inspector(MediaTabsMixin, TextTabMixin, ClockTabMixin, ControlTabsMixin, M
             if self.crop_panel is not None:
                 self.crop_panel.out_view.update()
         self.mask_panel.changed.connect(edited)
-        return self.mask_panel
+        from PySide6.QtWidgets import QVBoxLayout, QWidget
+        w = QWidget()
+        v = QVBoxLayout(w)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.addWidget(self._copy_from_row("mask"))
+        v.addWidget(self.mask_panel, 1)
+        return w
 
     def _tab_group_mask(self):
         """Maschera del gruppo: stessa interfaccia di quella delle cue, vale per tutte le cue del gruppo."""
