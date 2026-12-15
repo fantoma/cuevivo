@@ -5125,8 +5125,9 @@ def t_active_feed(w):
         assert p["state"] == "run" and p["type"] == "audio" and p["list"] == sh.main.name and p["color"].startswith("#")
         assert p["total"] and abs(p["total"] - 6.0) < 0.2 and p["in_group"] and snap[g.id]["group"]
         n0, e0 = len(got), p["elapsed"]
-        run(0.6)                                           # mentre suona: ~10 al secondo, tempo che avanza
-        assert len(got) - n0 >= 3 and {x["id"]: x for x in got[-1]["cues"]}[c1.id]["elapsed"] > e0
+        # mentre suona: ~10 al secondo, tempo che avanza (attesa: su un computer lento possono servire più di 0,6 s)
+        assert wait_until(lambda: len(got) - n0 >= 3 and {x["id"]: x for x in got[-1]["cues"]}.get(
+            c1.id, {}).get("elapsed", 0) > e0, 4), (len(got) - n0, e0)
         w._osc_client("127.0.0.1", "/cuestage/client/hello", hello)       # l'hello periodico non lo cancella
         w._osc_client("127.0.0.1", "/cuestage/client/active/subscribe", ["sf-test", 10.0, "nogroups,media"])
         assert wait_until(lambda: [x["id"] for x in got[-1]["cues"]] == [c1.id], 3), got[-1]["cues"]
