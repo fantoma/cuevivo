@@ -98,12 +98,21 @@ _PREVIEW_CACHE = {}           # chiave del layer -> (istante, QImage) per le ant
 
 
 PREVIEW_BUDGET = 0.04         # le conversioni per le anteprime non usano più del 4 % del tempo della GUI
+PREVIEW_LIVE = True           # video in movimento nelle anteprime; spento: un fotogramma ogni PREVIEW_STILL s
+PREVIEW_STILL = 2.0
+
+
+def set_preview_live(on):
+    global PREVIEW_LIVE
+    PREVIEW_LIVE = bool(on)
 
 
 def preview_interval():
     """Ogni quanto convertire un video per le anteprime: al più 12 volte al secondo, meno su un computer dove
     la conversione costa (un fotogramma Full HD può chiedere 15–20 ms su un portatile vecchio, ed è tempo tolto
     alla GUI che deve passare i fotogrammi all'uscita: il video in uscita andrebbe a scatti)."""
+    if not PREVIEW_LIVE:
+        return PREVIEW_STILL
     cv = CONVERSIONS.snapshot()
     cost = cv["avg_ms"] / 1000.0 if cv["per_s"] > 0 else 0.0
     return max(1.0 / PREVIEW_VIDEO_FPS, cost / PREVIEW_BUDGET if cost else 0.0)

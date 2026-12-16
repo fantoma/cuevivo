@@ -302,6 +302,25 @@ class VideoMixin:
         s["output_grid"] = self.comp.grid
         self.show_data.dirty = True
 
+    def set_preview_live(self, on):
+        """Video in movimento nelle anteprime della regia (spento: un fotogramma ogni 2 s); si ricorda."""
+        from ..video_output import set_preview_live
+        on = bool(on)
+        set_preview_live(on)
+        for w, attr in ((getattr(self, "preview_live_btn", None), "setChecked"),
+                        (getattr(self, "act_preview_live", None), "setChecked")):
+            if w is not None and w.isChecked() != on:
+                w.blockSignals(True)
+                getattr(w, attr)(on)
+                w.blockSignals(False)
+        b = getattr(self, "preview_live_btn", None)
+        if b is not None:
+            b.setText(tr("Video in movimento") if on else tr("Video fermo (ogni 2 s)"))
+        try:
+            self.qs.setValue("preview_live", on)
+        except (AttributeError, RuntimeError):
+            pass
+
     def toggle_grid(self):
         self.comp.grid = self.act_grid.isChecked()
         self._corners_changed()

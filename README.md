@@ -1324,6 +1324,17 @@ If the GPU is not available (no OpenGL, a virtual or remote screen, Qt Quick on 
 interrupted. `CUEVIVO_VIDEO_ENGINE=quick|gl|raster` forces an engine from the command line. The engine in use and
 its graphics API (OpenGL, Vulkan, Metal, Direct3D) are shown in **Help › Diagnostics**.
 
+**Previews on slow computers.** The previews in the control window (output preview, inspector) need each video
+frame converted to an image on the processor: a video is converted at most 12 times a second, and less on a
+computer where a conversion is expensive (at most 4 % of the time of the control window). The **Moving video**
+button above the output preview (also **Video output › Moving video in previews**) turns that off: the previews show
+one frame every 2 seconds and the output video does not change. The choice is remembered.
+
+With the GPU engine, transformations (crop, position, scale, rotation, perspective, 4 corners) cost practically
+nothing: they are part of the same drawing on the graphics card. A **mask** adds one extra pass on the graphics card
+per masked layer; its shape is computed by the processor only when it changes. With the classic engines everything
+is done by the processor on every frame (a rotation or a mask costs a few milliseconds per Full HD frame).
+
 ### Preloaded videos (immediate start and loops without waiting)
 
 Opening a big video (and jumping to the IN point) can take from a few tenths of a second to a few seconds. With

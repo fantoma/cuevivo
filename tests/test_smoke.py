@@ -8770,6 +8770,22 @@ def t_preview_budget():
         V.CONVERSIONS = old
 
 
+def t_preview_live(w):
+    """Pulsante «Video in movimento» dell'anteprima: spento, i video nelle anteprime si aggiornano ogni 2 s;
+    pulsante e voce di menu vanno insieme e la scelta si ricorda."""
+    from cuevivo import video_output as V
+    try:
+        assert V.PREVIEW_LIVE and w.preview_live_btn.isChecked() and w.act_preview_live.isChecked()
+        w.preview_live_btn.click()
+        assert not V.PREVIEW_LIVE and V.preview_interval() == V.PREVIEW_STILL
+        assert not w.act_preview_live.isChecked() and "2 s" in w.preview_live_btn.text()
+        assert str(w.qs.value("preview_live")).lower() in ("false", "0")
+        w.act_preview_live.trigger()
+        assert V.PREVIEW_LIVE and w.preview_live_btn.isChecked() and V.preview_interval() < 1
+    finally:
+        w.set_preview_live(True)
+
+
 def make_pdf(name, n=4):
     """PDF di prova: n pagine A4 orizzontali, ognuna di un colore diverso con il suo numero."""
     from PySide6.QtCore import QMarginsF, QRectF
@@ -9837,6 +9853,7 @@ if __name__ == "__main__":
     check("Stinger: POST «Stop gruppo → solo la cue corrente» ferma la cue del blocco", lambda: t_stinger_stop_current(w))
     check("Fade di un valore OSC tra due cue (da, Stop, nuova cue, interi)", lambda: t_osc_fade(w))
     check("Anteprime dei video: meno conversioni su un computer lento", t_preview_budget)
+    check("Anteprima: pulsante «Video in movimento»", lambda: t_preview_live(w))
     check("Video senza traccia audio: scorre (precaricato e no)", lambda: t_video_no_audio(w))
     check("Normalizza: LUFS delle cue, correzione relativa del volume, misuratore in tempo reale", lambda: t_normalize(w))
     check("durante il play: ispettore fermo sulla cue scelta, marker creati e spostati, «Ricomincia da qui»", lambda: t_markers_live(w))

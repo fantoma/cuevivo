@@ -212,6 +212,7 @@ class MainWindow(HardwareMixin, ClusterMixin, PlaybackMixin, EditingMixin, Group
         if str(self.qs.value("active_floating", "false")).lower() in ("true", "1"):
             QTimer.singleShot(0, self.float_active)       # cue attive staccate all'ultima chiusura
         self._build_menus()
+        self.set_preview_live(str(self.qs.value("preview_live", "true")).lower() in ("true", "1"))
         self._watch_screens()                # proiettori collegati o staccati con Cuevivo aperto
         self._build_shortcuts()
         self._history_reset()
@@ -519,7 +520,23 @@ class MainWindow(HardwareMixin, ClusterMixin, PlaybackMixin, EditingMixin, Group
         rv = QVBoxLayout(right)
         rv.setContentsMargins(0, 0, 0, 0)
         self._build_active_area(rv)           # cue attive (dimensione, filtri, finestra separata)
-        rv.addWidget(QLabel(tr("Anteprima uscita video")))
+        ph = QHBoxLayout()
+        ph.setContentsMargins(0, 0, 0, 0)
+        ph.addWidget(QLabel(tr("Anteprima uscita video")))
+        ph.addStretch(1)
+        # video in movimento nell'anteprima: spento, un fotogramma ogni 2 s (su un computer lento alleggerisce
+        # la GUI, e il video in uscita resta fluido)
+        self.preview_live_btn = QPushButton(tr("Video in movimento"))
+        self.preview_live_btn.setCheckable(True)
+        self.preview_live_btn.setFocusPolicy(Qt.NoFocus)
+        self.preview_live_btn.setToolTip(tr("Acceso: i video si muovono nelle anteprime della regia. Spento: un "
+                                            "fotogramma ogni 2 secondi, per alleggerire un computer lento (il "
+                                            "video in uscita non cambia)."))
+        self.preview_live_btn.setStyleSheet("QPushButton{padding:1px 8px;font-size:11px;}"
+                                            "QPushButton:!checked{color:#e0b050;}")
+        self.preview_live_btn.toggled.connect(self.set_preview_live)
+        ph.addWidget(self.preview_live_btn)
+        rv.addLayout(ph)
         self.preview = OutputPreview(self.comp, self._output_aspect)
         self.preview.selected_fn = self._current_cue
         self.preview.size_fn = self._visual_size
@@ -723,6 +740,9 @@ class MainWindow(HardwareMixin, ClusterMixin, PlaybackMixin, EditingMixin, Group
         add(m, tr("Geometria a 4 angoli…"), self.geometry_dialog, "Ctrl+G")
         self.act_grid = add(m, tr("Griglia di test"), self.toggle_grid)
         self.act_grid.setCheckable(True)
+        self.act_preview_live = add(m, tr("Video in movimento nelle anteprime"),
+                                    lambda: self.set_preview_live(self.act_preview_live.isChecked()))
+        self.act_preview_live.setCheckable(True)
         from .video_output import ENGINES, engine_labels
         from PySide6.QtGui import QActionGroup as _AG
         em = m.addMenu(tr("Motore video"))
