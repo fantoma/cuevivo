@@ -97,6 +97,18 @@ PREVIEW_VIDEO_FPS = 12.0      # anteprime (non l'uscita): un video si converte a
 _PREVIEW_CACHE = {}           # chiave del layer -> (istante, QImage) per le anteprime
 
 
+PREVIEW_BUDGET = 0.04         # le conversioni per le anteprime non usano più del 4 % del tempo della GUI
+
+
+def preview_interval():
+    """Ogni quanto convertire un video per le anteprime: al più 12 volte al secondo, meno su un computer dove
+    la conversione costa (un fotogramma Full HD può chiedere 15–20 ms su un portatile vecchio, ed è tempo tolto
+    alla GUI che deve passare i fotogrammi all'uscita: il video in uscita andrebbe a scatti)."""
+    cv = CONVERSIONS.snapshot()
+    cost = cv["avg_ms"] / 1000.0 if cv["per_s"] > 0 else 0.0
+    return max(1.0 / PREVIEW_VIDEO_FPS, cost / PREVIEW_BUDGET if cost else 0.0)
+
+
 def as_qimage(img):
     """QImage da disegnare (converte i fotogrammi del decoder la prima volta che servono)."""
     return img.qimage() if isinstance(img, FrameRef) else img
@@ -431,7 +443,7 @@ def draw_layer(p, lay, img, W, H, out_size, preview=False):
         # decodifica in hardware anche la copia dalla scheda video); per guardarlo bastano 12 al secondo
         now = time.monotonic()
         hit = _PREVIEW_CACHE.get(lay.key)
-        if hit is not None and now - hit[0] < 1.0 / PREVIEW_VIDEO_FPS and hit[1].width() == img.width() \
+        if hit is not None and now - hit[0] < preview_interval() and hit[1].width() == img.width() \
                 and hit[1].height() == img.height():
             thumb = hit[1]
         else:

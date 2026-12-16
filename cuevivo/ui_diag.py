@@ -377,14 +377,15 @@ class DiagnosticsDialog(QDialog):
                  (tr("Disegno"), tr("{0:.0f} fotogrammi/s · medio {1:.1f} ms · massimo {2:.1f} ms", st.get("fps", 0.0),
                                     st.get("avg", 0.0) * 1000, ms_max), _color(ms_max / 40.0)))
         dk = getattr(mw.ctrl, "video_decks", None)
-        from .video_output import CONVERSIONS
+        from .video_output import CONVERSIONS, preview_interval
         cv = CONVERSIONS.snapshot()
         # fotogrammi video convertiti in immagini nella GUI (anteprime, motore classico): ognuno costa
         line((tr("Livelli visibili"), str(len(mw.comp.layers))),
              (tr("Video precaricati"), str(len(getattr(dk, "decks", {}) or {}))) if dk is not None else None,
              (tr("Conversioni di fotogrammi nella GUI"),
               tr("{0:.1f} al secondo · media {1:.1f} ms · massimo {2:.1f} ms", cv["per_s"], cv["avg_ms"],
-                 cv["max_ms"]), _color(cv["per_s"] * cv["avg_ms"] / 500.0)) if cv["per_s"] > 0 else None)
+                 cv["max_ms"]) + " · " + tr("anteprime dei video al più {0:.1f} al secondo", 1.0 / preview_interval()),
+              _color(cv["per_s"] * cv["avg_ms"] / 500.0)) if cv["per_s"] > 0 else None)
         mgr = getattr(mw.ctrl, "__dict__", {}).get("_live_inputs")
         if mgr is not None and mgr.specs:
             from .live_video import diagnostics as live_diag

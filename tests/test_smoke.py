@@ -8752,6 +8752,24 @@ def t_osc_fade(w):
         srv.server_close()
 
 
+def t_preview_budget():
+    """Anteprime dei video: al più 12 al secondo, meno se convertire un fotogramma costa (portatile lento)."""
+    from cuevivo import video_output as V
+    old = V.CONVERSIONS
+    try:
+        V.CONVERSIONS = V._ConvStats()
+        assert abs(V.preview_interval() - 1 / 12) < 1e-9
+        for _ in range(5):
+            V.CONVERSIONS.note(0.002)                     # computer veloce: 2 ms → 12 al secondo
+        assert abs(V.preview_interval() - 1 / 12) < 1e-9
+        V.CONVERSIONS = V._ConvStats()
+        for _ in range(5):
+            V.CONVERSIONS.note(0.016)                     # 16 ms → al più il 4 % del tempo: 2,5 al secondo
+        assert abs(V.preview_interval() - 0.4) < 1e-6
+    finally:
+        V.CONVERSIONS = old
+
+
 def make_pdf(name, n=4):
     """PDF di prova: n pagine A4 orizzontali, ognuna di un colore diverso con il suo numero."""
     from PySide6.QtCore import QMarginsF, QRectF
@@ -9818,6 +9836,7 @@ if __name__ == "__main__":
     check("Cue Comando su un gruppo: tutto il gruppo o solo la cue corrente", lambda: t_control_scope(w))
     check("Stinger: POST «Stop gruppo → solo la cue corrente» ferma la cue del blocco", lambda: t_stinger_stop_current(w))
     check("Fade di un valore OSC tra due cue (da, Stop, nuova cue, interi)", lambda: t_osc_fade(w))
+    check("Anteprime dei video: meno conversioni su un computer lento", t_preview_budget)
     check("Video senza traccia audio: scorre (precaricato e no)", lambda: t_video_no_audio(w))
     check("Normalizza: LUFS delle cue, correzione relativa del volume, misuratore in tempo reale", lambda: t_normalize(w))
     check("durante il play: ispettore fermo sulla cue scelta, marker creati e spostati, «Ricomincia da qui»", lambda: t_markers_live(w))
