@@ -165,11 +165,8 @@ class MediaTabsMixin:
         dev.addItem(tr("Predefinita del progetto — {0} ({1} canali)", dname, dch), "")
         for d in list_devices():
             dev.addItem(tr("{0} — {1} canali", device_label(d), eng.channels_for(d)), d["id"])
-        i = dev.findData(cue.audio_device or "")
-        if i < 0:
-            dev.addItem(tr("{0} (non collegata)", cue.audio_device.split('|', 1)[-1]), cue.audio_device)
-            i = dev.count() - 1
-        dev.setCurrentIndex(i)
+        from ..ui_devices import select as select_device
+        select_device(dev, cue.audio_device or "")
 
         def dev_changed(i):
             cue.audio_device = dev.itemData(i) or ""

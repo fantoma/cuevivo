@@ -298,11 +298,8 @@ class ClockTabMixin:
             dev.addItem(tr("Predefinita del progetto — {0}", dname), "")
             for d in list_devices():
                 dev.addItem(device_label(d), d["id"])
-            i = dev.findData(cue.audio_device or "")
-            if i < 0:
-                dev.addItem(tr("{0} (non collegata)", cue.audio_device.split('|', 1)[-1]), cue.audio_device)
-                i = dev.count() - 1
-            dev.setCurrentIndex(i)
+            from ..ui_devices import select as select_device
+            select_device(dev, cue.audio_device or "")
             dev.currentIndexChanged.connect(lambda k: (setattr(cue, "audio_device", dev.itemData(k) or ""),
                                                        self._emit()))
             fb.addRow(tr("Scheda audio"), dev)

@@ -8988,6 +8988,75 @@ def t_input_shared_card():
         ai._CARDS.pop(dev["index"], None)
 
 
+
+def t_busy_hidden_devices():
+    """Un'uscita HDMI tenuta aperta da PulseAudio non compare affatto in PortAudio (ha solo l'uscita): Cuevivo la
+    trova in /proc/asound e la mostra «occupata da …», non sceglibile; quelle aperte da Cuevivo stesso no.
+    Le voci del sistema (default, pulse) vanno in cima con un nome chiaro."""
+    import os as _os
+    import tempfile as _tf
+    from PySide6.QtWidgets import QComboBox
+    from cuevivo import audio_engine as ae, ducking as dk, ui_devices as ud
+    root = _tf.mkdtemp(prefix="cuestage-test-asound-")
+
+    def pcm(card, dev, d, name, owner=None):
+        base = _os.path.join(root, f"card{card}", f"pcm{dev}{d}")
+        _os.makedirs(_os.path.join(base, "sub0"))
+        with open(_os.path.join(base, "info"), "w") as f:
+            f.write(f"card: {card}\ndevice: {dev}\nsubdevice: 0\nid: {name}\nname: {name}\n")
+        with open(_os.path.join(base, "sub0", "status"), "w") as f:
+            f.write("closed\n" if owner is None else f"state: RUNNING\nowner_pid   : {owner}\n")
+    with open(_os.path.join(root, "cards"), "w") as f:
+        f.write(" 0 [PCH            ]: HDA-Intel - HDA Intel PCH\n                      HDA Intel PCH at 0x1\n"
+                " 2 [USB            ]: USB-Audio - Scarlett 18i20 USB\n                      Focusrite\n")
+    pcm(0, 3, "p", "HDMI 0")
+    pcm(0, 7, "p", "HDMI 1", owner=1)                 # PulseAudio (qui: il processo 1)
+    pcm(0, 8, "p", "HDMI 2", owner=_os.getpid())      # Cuevivo stesso: non è «occupata»
+    pcm(2, 0, "p", "USB Audio")
+    pcm(2, 0, "c", "USB Audio", owner=1)              # ingresso della Scarlett occupato da un altro
+
+    def dv(name, out, inp=0):
+        return {"name": name, "hostapi": 0, "max_output_channels": out, "max_input_channels": inp}
+
+    class FakeSd:
+        @staticmethod
+        def query_hostapis():
+            return [{"name": "ALSA"}]
+
+        @staticmethod
+        def query_devices(*a, **kw):
+            return [dv("HDA Intel PCH: HDMI 0 (hw:0,3)", 8), dv("HDA Intel PCH: HDMI 2 (hw:0,8)", 8),
+                    dv("Scarlett 18i20 USB: Audio (hw:2,0)", 20, 0), dv("pulse", 32, 32), dv("dmix", 2),
+                    dv("default", 32, 32)]
+    real_sd, real_root = ae.sd, ae.ASOUND
+    ae.sd, ae.ASOUND = FakeSd, root
+    try:
+        busy = ae.busy_devices()
+        assert [(b["name"], b["hw"]) for b in busy] == [("HDA Intel PCH: HDMI 1", "hw:0,7")], busy
+        assert busy[0]["owner"]
+        busy_in = ae.busy_devices("input")
+        assert [b["hw"] for b in busy_in] == ["hw:2,0"], busy_in
+        devs = ae.list_devices()
+        assert [d["name"] for d in devs[:2]] == ["default", "pulse"], [d["name"] for d in devs]
+        assert ae.device_label(devs[1]).startswith("Sistema"), ae.device_label(devs[1])
+        ins = dk.list_input_devices()
+        assert ins[0]["name"] == "default" and "ingresso" in ae.device_label(ins[0]), ins
+        cb = QComboBox()
+        cb.addItem("progetto", "")
+        for d in devs:
+            cb.addItem(ae.device_label(d), d["id"])
+        ud.select(cb, "ALSA|HDA Intel PCH: HDMI 1")      # scelta salvata, ora occupata
+        assert cb.currentData() == "ALSA|HDA Intel PCH: HDMI 1" and "occupata" in cb.currentText(), cb.currentText()
+        cb2 = QComboBox()
+        cb2.addItem("progetto", "")
+        ud.select(cb2, "")
+        last = cb2.model().item(cb2.count() - 1)
+        assert "HDMI 1" in last.text() and "occupata" in last.text() and not last.isEnabled(), last.text()
+        assert cb2.currentIndex() == 0
+    finally:
+        ae.sd, ae.ASOUND = real_sd, real_root
+
+
 def make_pdf(name, n=4):
     """PDF di prova: n pagine A4 orizzontali, ognuna di un colore diverso con il suo numero."""
     from PySide6.QtCore import QMarginsF, QRectF
@@ -10060,6 +10129,7 @@ if __name__ == "__main__":
     check("Diagnostica: blocchi audio chiesti in ritardo", t_audio_late_blocks)
     check("PortAudio: aperture e chiusure delle schede una alla volta", t_portaudio_serial)
     check("Ingresso audio: una scheda, un solo flusso condiviso (bus, ducking)", t_input_shared_card)
+    check("Schede occupate da altri programmi: visibili anche se PortAudio non le elenca", t_busy_hidden_devices)
     check("Video senza traccia audio: scorre (precaricato e no)", lambda: t_video_no_audio(w))
     check("Normalizza: LUFS delle cue, correzione relativa del volume, misuratore in tempo reale", lambda: t_normalize(w))
     check("durante il play: ispettore fermo sulla cue scelta, marker creati e spostati, «Ricomincia da qui»", lambda: t_markers_live(w))

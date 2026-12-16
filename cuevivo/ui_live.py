@@ -418,8 +418,11 @@ class VideoInputsDialog(QDialog):
         from .ducking import list_input_devices
         self.a_dev.clear()
         self.a_dev.addItem(tr("Predefinito di sistema"), "")
+        from .audio_engine import device_label
+        from .ui_devices import add_busy
         for d in list_input_devices():
-            self.a_dev.addItem(f"{d['name']}  [{d['hostapi']}] — {d['max_ch']} " + tr("canali"), d["id"])
+            self.a_dev.addItem(f"{device_label(d)} — {d['max_ch']} " + tr("canali"), d["id"])
+        add_busy(self.a_dev, "input")
 
     # ------------------------------------------------ valori
     def _set(self, key, val):

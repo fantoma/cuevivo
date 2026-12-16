@@ -471,18 +471,15 @@ class SettingsDialog(QDialog):
             self._fill_osc_devs(min(i, len(self.osc_devs) - 1))
 
     def _fill_preview_devices(self):
-        from .audio_engine import list_devices
+        from .audio_engine import device_label, list_devices
+        from .ui_devices import select as select_device
         cur = self.pv_dev.currentData() if self.pv_dev.count() else self._pv_cur["device"]
         self.pv_dev.blockSignals(True)
         self.pv_dev.clear()
         self.pv_dev.addItem(tr("Scheda predefinita del progetto"), "")
         for dv in list_devices():
-            self.pv_dev.addItem(tr("{0}  [{1}] — {2} canali", dv['name'], dv['hostapi'], dv['max_ch']), dv["id"])
-        i = self.pv_dev.findData(cur or "")
-        if i < 0:
-            self.pv_dev.addItem(tr("{0} (non collegata)", cur.split('|', 1)[-1]), cur)
-            i = self.pv_dev.count() - 1
-        self.pv_dev.setCurrentIndex(i)
+            self.pv_dev.addItem(tr("{0} — {1} canali", device_label(dv), dv['max_ch']), dv["id"])
+        select_device(self.pv_dev, cur or "")
         self.pv_dev.blockSignals(False)
         self._fit_preview_channels()
 
@@ -503,23 +500,14 @@ class SettingsDialog(QDialog):
         devs = list_devices()
         for dv in devs:
             self.dev.addItem(device_label(dv), dv["id"])
+        from .ui_devices import add_busy, missing_label
         busy = busy_devices()
         i = self.dev.findData(cur)
-        cur_name = cur.split('|', 1)[-1] if cur else ""
         if i < 0 and cur:
-            why = next((tr("occupata da {0}", b['owner']) for b in busy if b["name"] == cur_name), tr("non collegata"))
-            self.dev.addItem(f"{cur_name} — {why}", cur)
+            self.dev.addItem(missing_label(cur, busy=busy), cur)
             i = self.dev.count() - 1
         # schede che un altro programma (di solito PipeWire/PulseAudio) tiene aperte: visibili ma non sceglibili
-        for b in busy:
-            if b["name"] == cur_name:
-                continue
-            self.dev.addItem(tr("{0} — occupata da {1}", b['name'], b['owner']), None)
-            it = self.dev.model().item(self.dev.count() - 1)
-            if it is not None:
-                it.setEnabled(False)
-                it.setToolTip(tr("Un altro programma usa l'uscita di questa scheda. Chiudilo, oppure in PipeWire/"
-                              "PulseAudio (pavucontrol › Configurazione) metti il profilo della scheda su «Spento»"))
+        add_busy(self.dev, skip=cur or "", busy=busy)
         self.dev.setCurrentIndex(max(0, i))
         # canali per scheda (0 = automatico)
         while self.ch_grid.count():

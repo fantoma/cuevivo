@@ -50,7 +50,7 @@ def lin_to_db(x):
 
 def list_input_devices():
     """Schede con ingressi: [{id, name, hostapi, index, max_ch}] (stesso formato degli id delle uscite)."""
-    from .audio_engine import WIN_APIS, _base_name, sd
+    from .audio_engine import SYSTEM_PCMS, WIN_APIS, _base_name, sd, system_first
     from .system import IS_WIN
     if sd is None:
         return []
@@ -63,11 +63,12 @@ def list_input_devices():
                 continue
             api = apis[d["hostapi"]]["name"]
             out.append({"id": f"{api}|{_base_name(d['name'])}", "name": d["name"], "hostapi": api, "index": i,
-                        "max_ch": int(d["max_input_channels"])})
+                        "max_ch": int(d["max_input_channels"]), "kind": "input",
+                        "system": api == "ALSA" and d["name"] in SYSTEM_PCMS})
         if IS_WIN:
             good = [d for d in out if d["hostapi"] in WIN_APIS]
             out = good or out
-        return out
+        return system_first(out)
     except Exception:
         return []
 

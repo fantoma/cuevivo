@@ -193,13 +193,11 @@ class DuckingDialog(QDialog):
         self.on.setChecked(bool(cfg["enabled"]))
         self.dev.clear()
         self.dev.addItem(tr("Predefinita di sistema"), "")
+        from .audio_engine import device_label
+        from .ui_devices import select as select_device
         for d in list_input_devices():
-            self.dev.addItem(tr("{0}  [{1}] — {2} canali", d['name'], d['hostapi'], d['max_ch']), d["id"])
-        i = self.dev.findData(cfg["device"])
-        if i < 0:
-            self.dev.addItem(tr("{0} (non collegata)", cfg['device'].split('|', 1)[-1]), cfg["device"])
-            i = self.dev.count() - 1
-        self.dev.setCurrentIndex(i)
+            self.dev.addItem(tr("{0} — {1} canali", device_label(d), d['max_ch']), d["id"])
+        select_device(self.dev, cfg["device"], "input")
         self._fit_channels()
         self.ch.setValue(int(cfg["channel"]))
         self.thr.setValue(float(cfg["threshold_db"]))

@@ -1337,11 +1337,8 @@ class BusDialog(QDialog):
         dev.addItem(tr("Predefinita del progetto — {0} ({1} canali)", dname, dch), "")
         for d in list_devices():
             dev.addItem(tr("{0} — {1} canali", device_label(d), eng.channels_for(d)), d["id"])
-        i = dev.findData(b.get("device") or "")
-        if i < 0:
-            dev.addItem(tr("{0} (non collegata)", (b.get("device") or "").split('|', 1)[-1]), b.get("device"))
-            i = dev.count() - 1
-        dev.setCurrentIndex(i)
+        from .ui_devices import select as select_device
+        select_device(dev, b.get("device") or "")
 
         def dev_changed(_i):
             b["device"] = dev.currentData() or ""
@@ -1486,13 +1483,11 @@ class BusDialog(QDialog):
         g.addWidget(on, r, 0)
         dev = QComboBox()
         dev.addItem(tr("Predefinito di sistema"), "")
+        from .audio_engine import device_label
+        from .ui_devices import select as select_device
         for d in list_input_devices():
-            dev.addItem(f"{d['name']}  [{d['hostapi']}] — {d['max_ch']} " + tr("canali"), d["id"])
-        i = dev.findData(inp["device"] or "")
-        if i < 0:
-            dev.addItem(tr("{0} (non collegata)", (inp["device"] or "").split('|', 1)[-1]), inp["device"])
-            i = dev.count() - 1
-        dev.setCurrentIndex(i)
+            dev.addItem(f"{device_label(d)} — {d['max_ch']} " + tr("canali"), d["id"])
+        select_device(dev, inp["device"] or "", "input")
         dev.currentIndexChanged.connect(lambda _i: set_inp("device", dev.currentData() or ""))
         g.addWidget(dev, r, 1)
         g.addWidget(trim_spin(inp["trim"], lambda val: set_inp("trim", float(val))), r, 2)

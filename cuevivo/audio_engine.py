@@ -195,6 +195,17 @@ def build_gains(matrix, levels, n_src, n_out):
 WIN_APIS = ("Windows WASAPI", "ASIO")
 
 
+# uscite ALSA che passano dal server audio del sistema (PulseAudio / PipeWire): seguono la sua uscita scelta
+SYSTEM_PCMS = ("default", "pipewire", "pulse")
+
+
+def system_first(devs):
+    """Le voci «del sistema» (default, pipewire, pulse) in cima, nell'ordine di SYSTEM_PCMS."""
+    rank = {n: i for i, n in enumerate(SYSTEM_PCMS)}
+    top = sorted((d for d in devs if d.get("system")), key=lambda d: rank.get(d["name"], 9))
+    return top + [d for d in devs if not d.get("system")]
+
+
 def _base_name(name):
     return re.sub(r"\s*\((hw|plughw):[^)]*\)\s*$", "", name).strip()
 
@@ -216,13 +227,14 @@ def list_devices():
             # canali ma sono stereo: si usano 2 canali salvo diversa impostazione
             virtual = api == "ALSA" and "(hw:" not in name
             out.append({"id": f"{api}|{_base_name(name)}", "name": name, "hostapi": api, "index": i,
-                        "max_ch": int(d["max_output_channels"]), "virtual": virtual})
+                        "max_ch": int(d["max_output_channels"]), "virtual": virtual,
+                        "system": api == "ALSA" and name in SYSTEM_PCMS})
         if IS_WIN:
             # Windows mostra ogni scheda fino a 4 volte (MME, DirectSound, WASAPI, WDM-KS): si tengono
             # WASAPI (bassa latenza, nomi completi) e ASIO se c'è; le altre solo se mancano entrambe
             good = [d for d in out if d["hostapi"] in WIN_APIS]
             out = good or out
-        return out
+        return system_first(out)
     except Exception:
         return []
 
@@ -238,10 +250,14 @@ def _extra_settings(dev):
         return {}
 
 
-def alsa_pcm_owner(card, dev):
-    """Chi tiene aperta l'uscita ALSA hw:card,dev (nome del programma), "" se è libera, None se non si sa."""
+ASOUND = "/proc/asound"
+
+
+def alsa_pcm_owner(card, dev, direction="p"):
+    """Chi tiene aperta l'uscita («p») o l'ingresso («c») ALSA hw:card,dev (nome del programma), "" se è libera
+    o la tiene Cuevivo stesso, None se non si sa."""
     import os
-    base = f"/proc/asound/card{card}/pcm{dev}p"
+    base = f"{ASOUND}/card{card}/pcm{dev}{direction}"
     if not os.path.isdir(base):
         return None
     try:
@@ -254,6 +270,8 @@ def alsa_pcm_owner(card, dev):
     m = re.search(r"owner_pid\s*:\s*(\d+)", st)
     if not m:
         return tr("un altro programma")
+    if int(m.group(1)) == os.getpid():
+        return ""
     try:
         with open(f"/proc/{m.group(1)}/comm", encoding="utf-8") as f:
             return tr("{0} (pid {1})", f.read().strip(), m.group(1))
@@ -261,30 +279,96 @@ def alsa_pcm_owner(card, dev):
         return f"pid {m.group(1)}"
 
 
-def busy_devices():
-    """Schede hardware ALSA con uscite che PortAudio non può usare perché un altro programma (di solito
-    PipeWire/PulseAudio) le tiene aperte: [{name, owner}] — PortAudio le elenca con 0 uscite."""
-    if sd is None or IS_WIN:
-        return []
+def _alsa_card_names():
+    """{numero: nome} delle schede ALSA (come le chiama PortAudio, es. 0 → «HDA Intel PCH»)."""
+    out = {}
+    try:
+        with open(f"{ASOUND}/cards", encoding="utf-8", errors="replace") as f:
+            for line in f:
+                m = re.match(r"\s*(\d+)\s+\[[^\]]*\]:\s*.*? - (.+)$", line.rstrip())
+                if m:
+                    out[int(m.group(1))] = m.group(2).strip()
+    except OSError:
+        pass
+    return out
+
+
+def _alsa_pcms(direction):
+    """[(card, dev, nome PortAudio)] delle uscite («p») o degli ingressi («c») hardware ALSA."""
+    import glob
+    import os
+    names = _alsa_card_names()
     out = []
+    for path in sorted(glob.glob(f"{ASOUND}/card[0-9]*/pcm[0-9]*{direction}")):
+        m = re.search(r"card(\d+)/pcm(\d+)" + direction + "$", path)
+        if not m:
+            continue
+        card, dev = int(m.group(1)), int(m.group(2))
+        pname = ""
+        try:
+            with open(os.path.join(path, "info"), encoding="utf-8", errors="replace") as f:
+                for line in f:
+                    if line.startswith("name:"):
+                        pname = line.split(":", 1)[1].strip()
+                        break
+        except OSError:
+            pass
+        out.append((card, dev, f"{names.get(card, tr('Scheda {0}', card))}: {pname or dev} (hw:{card},{dev})"))
+    return out
+
+
+def busy_devices(kind="output"):
+    """Schede hardware ALSA che PortAudio non può usare perché un altro programma (di solito PipeWire o
+    PulseAudio) le tiene aperte: [{name, owner, hw}]. PortAudio le elenca con 0 canali, o (se la scheda ha solo
+    quella direzione, es. un'uscita HDMI) non le elenca affatto: si cercano anche in /proc/asound."""
+    if sd is None or IS_WIN or sys.platform == "darwin":
+        return []
+    key = "max_output_channels" if kind == "output" else "max_input_channels"
+    direction = "p" if kind == "output" else "c"
+    out, seen = [], set()
     try:
         apis = sd.query_hostapis()
         devs = sd.query_devices()
+        usable = set()
         for d in devs:
-            if d.get("max_output_channels", 0) > 0 or apis[d["hostapi"]]["name"] != "ALSA":
+            if apis[d["hostapi"]]["name"] != "ALSA":
                 continue
             m = re.search(r"\(hw:(\d+),(\d+)\)", d["name"])
             if not m:
                 continue
-            owner = alsa_pcm_owner(m.group(1), m.group(2))
+            hw = (int(m.group(1)), int(m.group(2)))
+            if d.get(key, 0) > 0:
+                usable.add(hw)
+                continue
+            owner = alsa_pcm_owner(*hw, direction)
+            if owner and hw not in seen:
+                seen.add(hw)
+                out.append({"name": _base_name(d["name"]), "owner": owner, "hw": "hw:%d,%d" % hw})
+        for card, dev, name in _alsa_pcms(direction):
+            if (card, dev) in usable or (card, dev) in seen:
+                continue
+            owner = alsa_pcm_owner(card, dev, direction)
             if owner:
-                out.append({"name": _base_name(d["name"]), "owner": owner})
+                seen.add((card, dev))
+                out.append({"name": _base_name(name), "owner": owner, "hw": f"hw:{card},{dev}"})
     except Exception:
         return []
     return out
 
 
+SYSTEM_LABELS = {"default": tr("Sistema — uscita predefinita (ALSA «default»)"),
+                 "pipewire": tr("Sistema — PipeWire («pipewire»)"),
+                 "pulse": tr("Sistema — PulseAudio o PipeWire («pulse»)")}
+SYSTEM_LABELS_IN = {"default": tr("Sistema — ingresso predefinito (ALSA «default»)"),
+                    "pipewire": tr("Sistema — PipeWire («pipewire»)"),
+                    "pulse": tr("Sistema — PulseAudio o PipeWire («pulse»)")}
+
+
 def device_label(dev):
+    if dev.get("system"):
+        labels = SYSTEM_LABELS_IN if dev.get("kind") == "input" else SYSTEM_LABELS
+        if dev["name"] in labels:
+            return labels[dev["name"]]
     return f"{dev['name']}  [{dev['hostapi']}]"
 
 
