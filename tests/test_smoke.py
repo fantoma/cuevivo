@@ -9069,6 +9069,43 @@ def t_busy_hidden_devices():
         ae.sd, ae.ASOUND = real_sd, real_root
 
 
+
+def t_bus_other_card(w):
+    """Cue su una scheda, bus su un'altra: la mandata arriva lo stesso (coda tra i due mixer), con il vumeter
+    della sorgente; prima andava persa."""
+    from cuevivo import audio_engine as ae
+    from cuevivo.buses import new_bus
+    from cuevivo.model import Cue, Show
+    sh = Show()
+    sh.settings["output_fullscreen"] = False
+    c = Cue("audio", number="1", name="Voce", file=tone("altra.wav", sec=4))
+    sh.cues = [c]
+    w._set_show(sh)
+    run(0.2)
+    b = new_bus(sh, "Rev", ("reverb",))
+    c.sends = [{"bus": b["id"], "db": 0.0, "pre": False}]
+    sh.dirty = True
+    run(0.3)
+    eng = w.ctrl.audio
+    other = ae.Output("ALSA|Altra scheda", "Altra scheda", 2)
+    other.null = True                                   # scheda simulata: la fa girare il mixer senza scheda
+    eng.outputs[other.key] = other
+    rt = eng.buses[b["id"]]
+    rt.key = other.key                                  # il bus suona sull'altra scheda
+    try:
+        w.ctrl.start_cue(c)
+        assert wait_until(lambda: max(eng.bus_source_meters(b["id"]).get(c.id, [0])) > 0.01, 3), \
+            eng.bus_source_meters(b["id"])
+        assert wait_until(lambda: max(eng.bus_meter(b["id"])) > 0.01, 3), eng.bus_meter(b["id"])
+        assert wait_until(lambda: float(other.meter.max()) > 0.001, 3), other.meter
+        fifo = next(iter(rt.remote.values()))
+        assert len(fifo.buf) <= ae.SendFifo.MAX
+    finally:
+        w.ctrl.stop_all(0)
+        run(0.2)
+        eng.outputs.pop(other.key, None)
+
+
 def make_pdf(name, n=4):
     """PDF di prova: n pagine A4 orizzontali, ognuna di un colore diverso con il suo numero."""
     from PySide6.QtCore import QMarginsF, QRectF
@@ -10147,6 +10184,7 @@ if __name__ == "__main__":
     check("PortAudio: aperture e chiusure delle schede una alla volta", t_portaudio_serial)
     check("Ingresso audio: una scheda, un solo flusso condiviso (bus, ducking)", t_input_shared_card)
     check("Schede occupate da altri programmi: visibili anche se PortAudio non le elenca", t_busy_hidden_devices)
+    check("Bus su un'altra scheda: le mandate arrivano", lambda: t_bus_other_card(w))
     check("Video senza traccia audio: scorre (precaricato e no)", lambda: t_video_no_audio(w))
     check("Normalizza: LUFS delle cue, correzione relativa del volume, misuratore in tempo reale", lambda: t_normalize(w))
     check("durante il play: ispettore fermo sulla cue scelta, marker creati e spostati, «Ricomincia da qui»", lambda: t_markers_live(w))

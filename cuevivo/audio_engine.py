@@ -480,6 +480,46 @@ def system_output_name():
         return ""
 
 
+class SendFifo:
+    """Mandate a un bus che suona su un'altra scheda: il mixer della scheda della cue mette qui i suoi blocchi,
+    quello della scheda del bus li legge. Le due schede hanno orologi diversi: si tiene un piccolo margine (un
+    blocco di chi scrive) e al massimo ~150 ms; se chi scrive corre si scartano i campioni più vecchi, se resta
+    indietro si riparte con il margine (come gli ingressi fisici)."""
+    MAX = int(0.15 * SR)
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.buf = np.zeros((0, 2), np.float32)
+        self.primed = False
+        self.block = 512
+        self.t = time.monotonic()
+
+    def push(self, x):
+        with self.lock:
+            self.block = max(256, len(x))
+            buf = np.concatenate((self.buf, x))
+            if len(buf) > self.MAX:
+                buf = buf[-(2 * self.block):]
+            self.buf = buf
+            self.t = time.monotonic()
+
+    def read(self, frames):
+        with self.lock:
+            buf = self.buf
+            if not self.primed:
+                if len(buf) < frames + self.block:
+                    return None
+                self.primed = True
+            if len(buf) < frames:
+                out = np.zeros((frames, 2), np.float32)
+                out[:len(buf)] = buf
+                self.buf = np.zeros((0, 2), np.float32)
+                self.primed = False
+                return out
+            out, self.buf = buf[:frames], buf[frames:]
+            return out
+
+
 class BusRuntime:
     """Bus effetti interno: riceve le mandate delle cue (stereo), passa nel suo rack (riverbero, delay…) e
     va alle uscite della sua scheda con la sua matrice (2 canali × uscite), il suo volume e il mute.
@@ -497,6 +537,7 @@ class BusRuntime:
         self._gcache = {}
         self.live = None            # ingresso fisico (audio_input.LiveInput) o None
         self.in_gain = 1.0
+        self.remote = {}            # scheda della cue -> SendFifo: mandate da cue che suonano su altre schede
         self.update(spec, key)
 
     def update(self, spec, key):
@@ -541,6 +582,14 @@ class BusRuntime:
         live = self.live.read(frames) if self.live is not None else None
         if live is not None:
             inp += live * self.in_gain
+        if self.remote:
+            now = time.monotonic()
+            for src, fifo in list(self.remote.items()):
+                x = fifo.read(frames)
+                if x is not None:
+                    inp += x
+                elif now - fifo.t > 2.0:          # quella scheda non manda più: si dimentica
+                    self.remote.pop(src, None)
         if not inp.any():
             self.silent += frames
             if self.silent > self.IDLE:
@@ -1038,8 +1087,11 @@ class AudioEngine:
         if not self.paused_all:
             with self.lock:
                 voices = [v for v in self.voices.values() if v.out_key == o.key]
-                buses = [b for b in self.buses.values() if b.key == o.key]
-            bus_in = {b.id: np.zeros((frames, 2), np.float32) for b in buses}
+                all_buses = list(self.buses.values())
+            buses = [b for b in all_buses if b.key == o.key]
+            # anche i bus delle altre schede: le mandate delle cue di questa scheda vanno loro con una coda
+            others = [b for b in all_buses if b.key != o.key] if voices else []
+            bus_in = {b.id: np.zeros((frames, 2), np.float32) for b in buses + others}
             for v in voices:
                 if v.paused or v.done:
                     continue
@@ -1056,6 +1108,13 @@ class AudioEngine:
                 except Exception as e:
                     self.note_error(tr("voce"), e)
                     v.done = True
+            for b in others:
+                x = bus_in[b.id]
+                fifo = b.remote.get(o.key)
+                if x.any() or fifo is not None:      # una volta partita, la coda continua (anche col silenzio)
+                    if fifo is None:
+                        fifo = b.remote[o.key] = SendFifo()
+                    fifo.push(x)
             for b in buses:                      # bus effetti: mandate delle cue → rack → uscite
                 try:
                     y = b.process(bus_in[b.id], frames, C)
