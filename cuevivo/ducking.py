@@ -244,9 +244,8 @@ class Ducker:
             # le schede «hw:» di ALSA accettano a volte solo tutti i canali insieme: si riprova così
             for n in dict.fromkeys((ch, max_ch)):
                 try:
-                    st = sd.InputStream(samplerate=SR, channels=n, dtype="float32", blocksize=256,
-                                        device=dev["index"] if dev else None, callback=self._cb)
-                    st.start()
+                    from .audio_input import open_shared     # la scheda può servire anche ai bus e alle cue dal vivo
+                    st = open_shared(dev["index"] if dev else None, n, self._cb)
                     if gen != self._gen:              # nel frattempo chiuso o riaperto: questo non serve più
                         _close_stream(st)
                         return False

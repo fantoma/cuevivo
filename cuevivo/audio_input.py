@@ -16,6 +16,110 @@ MAX_LAG = SR // 10          # 100 ms al massimo in coda
 MARGIN = 512                # margine prima di cominciare a leggere (contro i buchi)
 
 
+# ---------------------------------------------------------------- un solo flusso per scheda
+# Una scheda «hw:» di ALSA (e alcune su Windows/macOS) si apre in ingresso una volta sola: se ingresso di un bus,
+# ducking e audio di una cue dal vivo aprissero ognuno il proprio flusso, solo il primo funzionerebbe. Si apre
+# quindi un flusso per scheda, con i canali che servono a tutti, e lo si condivide.
+class _SharedCard:
+    def __init__(self, index):
+        self.index = index
+        self.stream = None
+        self.channels = 0
+        self.subs = ()
+
+    def cb(self, indata, frames, t, st):
+        for s in self.subs:
+            try:
+                s.callback(indata, frames, t, st)
+            except Exception:  # noqa: BLE001 - un lettore non deve fermare gli altri
+                pass
+
+
+_CARDS = {}                 # indice PortAudio della scheda (None = predefinita) -> _SharedCard
+
+
+class InputShare:
+    """Quello che riceve chi apre un ingresso: si usa come un flusso di PortAudio (latency, start, stop, close),
+    ma chiuderlo libera solo la propria parte; la scheda si chiude quando nessuno la usa più."""
+
+    def __init__(self, card, channels, callback):
+        self.card, self.channels, self.callback = card, channels, callback
+
+    @property
+    def latency(self):
+        st = self.card.stream
+        return st.latency if st is not None else 0.0
+
+    @property
+    def device(self):
+        return self.card.index
+
+    def start(self):
+        pass
+
+    def stop(self):
+        pass
+
+    def close(self):
+        from .audio_engine import PA_LOCK
+        with PA_LOCK:
+            card = self.card
+            card.subs = tuple(s for s in card.subs if s is not self)
+            if card.subs:
+                return
+            if _CARDS.get(card.index) is card:
+                del _CARDS[card.index]
+            st, card.stream = card.stream, None
+            if st is not None:
+                try:
+                    st.stop()
+                    st.close()
+                except Exception:  # noqa: BLE001
+                    pass
+
+
+def open_shared(index, channels, callback):
+    """Ingresso della scheda «index» con almeno «channels» canali: riusa il flusso già aperto, o lo riapre con più
+    canali (chiudendo prima il vecchio: la scheda non risulta occupata da noi stessi). Errori come PortAudio."""
+    from .audio_engine import PA_LOCK, sd
+    with PA_LOCK:
+        card = _CARDS.get(index)
+        if card is None:
+            card = _CARDS[index] = _SharedCard(index)
+        need = max([int(channels)] + [s.channels for s in card.subs])
+        if card.stream is None or card.channels < need:
+            old, old_ch = card.stream, card.channels
+            card.stream = None
+            if old is not None:
+                try:
+                    old.stop()
+                    old.close()
+                except Exception:  # noqa: BLE001
+                    pass
+            err = None
+            for n in ([need, old_ch] if old is not None else [need]):
+                try:
+                    st = sd.InputStream(samplerate=SR, channels=n, dtype="float32", blocksize=256,
+                                        device=index, callback=card.cb)
+                    st.start()
+                    card.stream, card.channels = st, n
+                    break
+                except Exception as e:  # noqa: BLE001
+                    err = err or e
+            if card.stream is None or card.channels < need:
+                if not card.subs:
+                    _CARDS.pop(index, None)
+                raise err or RuntimeError("input")
+        share = InputShare(card, int(channels), callback)
+        card.subs = card.subs + (share,)
+        return share
+
+
+def reset_shared():
+    """Dopo la rilettura delle schede gli indici cambiano: i flussi vecchi non valgono più."""
+    _CARDS.clear()
+
+
 class LiveTap:
     """Coda propria di un lettore dello stesso ingresso (es. due cue sullo stesso ingresso video): ognuno riceve
     tutti i campioni. Stesse regole della coda principale (massimo ~100 ms, margine all'avvio)."""
@@ -124,9 +228,7 @@ class LiveInput:
             err = None
             for n in dict.fromkeys((need, max_ch)):   # alcune schede «hw:» vogliono tutti i canali
                 try:
-                    st = sd.InputStream(samplerate=SR, channels=n, dtype="float32", blocksize=256,
-                                        device=dev["index"] if dev else None, callback=self._cb)
-                    st.start()
+                    st = open_shared(dev["index"] if dev else None, n, self._cb)
                     if gen != self._gen:
                         _close(st)
                         return

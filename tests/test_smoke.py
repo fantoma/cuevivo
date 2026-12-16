@@ -8925,6 +8925,67 @@ def t_portaudio_serial():
         assert tm.monotonic() - t0 < 0.3, tm.monotonic() - t0
     finally:
         ae.sd = real
+        ai.reset_shared()
+
+
+
+def t_input_shared_card():
+    """Ingresso di un bus, un secondo bus e il ducking sulla stessa scheda: un solo flusso PortAudio (una scheda
+    «hw:» si apre una volta sola), riaperto con più canali quando serve; si chiude quando nessuno la usa."""
+    import numpy as _np
+    from cuevivo import audio_engine as ae, audio_input as ai, ducking as dk
+    opened = []
+
+    class FakeStream:
+        latency = 0.005
+
+        def __init__(self, channels, device, callback, **kw):
+            if any(o.device == device and o.open for o in opened):
+                raise RuntimeError("Device unavailable [PaErrorCode -9985]")    # come ALSA con «hw:»
+            self.channels, self.device, self.callback, self.open = channels, device, callback, True
+            opened.append(self)
+
+        def start(self):
+            pass
+
+        def stop(self):
+            pass
+
+        def close(self):
+            self.open = False
+
+    dev = {"id": "ALSA|Scarlett", "name": "Scarlett (hw:2,0)", "hostapi": "ALSA", "index": 7, "max_ch": 18}
+
+    class FakeSd:
+        InputStream = FakeStream
+
+    real_sd, real_find = ae.sd, dk.find_input
+    ae.sd, dk.find_input = FakeSd, lambda i: dict(dev) if i == dev["id"] else None
+    try:
+        a = ai.LiveInput(dev["id"], 1, 2)
+        a._open_now(a._gen)
+        b = ai.LiveInput(dev["id"], 5, 6)
+        b._open_now(b._gen)
+        d = dk.Ducker()
+        d.cfg = dict(d.cfg, device=dev["id"], channel=3)
+        d._gen = 1
+        assert d._open_now(1), d.error
+        assert a.error == "" and b.error == "" and d.stream is not None, (a.error, b.error, d.error)
+        live = [o for o in opened if o.open]
+        assert len(live) == 1 and live[0].channels >= 6, [(o.channels, o.open) for o in opened]
+        blk = _np.zeros((256, live[0].channels), _np.float32)
+        blk[:, 0], blk[:, 4], blk[:, 2] = 0.1, 0.5, 0.9
+        live[0].callback(blk, 256, None, None)
+        assert abs(float(a.buf[0, 0]) - 0.1) < 1e-6 and abs(float(b.buf[0, 0]) - 0.5) < 1e-6, (a.buf[:1], b.buf[:1])
+        assert d.level_db > -3, d.level_db
+        ai._close(a.stream)
+        ai._close(b.stream)
+        assert live[0].open                                     # il ducking la usa ancora
+        dk._close_stream(d.stream)
+        assert not any(o.open for o in opened) and dev["index"] not in ai._CARDS
+    finally:
+        ae.sd, dk.find_input = real_sd, real_find
+        ai._CARDS.pop(dev["index"], None)
 
 
 def make_pdf(name, n=4):
@@ -9998,6 +10059,7 @@ if __name__ == "__main__":
     check("File a 6 canali (6.0): le tracce restano nel loro ordine", t_audio_channel_order)
     check("Diagnostica: blocchi audio chiesti in ritardo", t_audio_late_blocks)
     check("PortAudio: aperture e chiusure delle schede una alla volta", t_portaudio_serial)
+    check("Ingresso audio: una scheda, un solo flusso condiviso (bus, ducking)", t_input_shared_card)
     check("Video senza traccia audio: scorre (precaricato e no)", lambda: t_video_no_audio(w))
     check("Normalizza: LUFS delle cue, correzione relativa del volume, misuratore in tempo reale", lambda: t_normalize(w))
     check("durante il play: ispettore fermo sulla cue scelta, marker creati e spostati, «Ricomincia da qui»", lambda: t_markers_live(w))

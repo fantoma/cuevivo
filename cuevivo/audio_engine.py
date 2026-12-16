@@ -644,6 +644,8 @@ class AudioEngine:
         if sd is not None:
             try:
                 with PA_LOCK:                     # attende anche le aperture e chiusure in sottofondo
+                    from .audio_input import reset_shared
+                    reset_shared()
                     sd._terminate()
                     sd._initialize()
             except Exception as e:
