@@ -321,6 +321,12 @@ class DiagnosticsDialog(QDialog):
                                               d["avg_ms"], d["load"] * 100, d["max_ms"], d["peak_load"] * 100),
                   _color(d["peak_load"])),
                  (tr("Buchi audio (underrun)"), str(d["underruns"]), "#e05050" if d["underruns"] else None),
+                 None if d["null"] else (
+                     tr("Blocchi in ritardo"),
+                     tr("{0} · il più lungo {1:.0f} ms · ultimo alle {2}", d["late"], d["late_max_ms"],
+                        time.strftime("%H:%M:%S", time.localtime(d["late_at"]))) if d["late"] else "0",
+                     None if not d["late"] else ("#e05050" if d["late_max_ms"] >= (d["latency_ms"] or 1e9)
+                                                 else "#e0b040")),
                  None if d["null"] else (tr("Thread audio"), tr("in attesa del primo blocco") if pr is None else pr[1],
                                          None if pr is None else ("#50c070" if pr[0] else "#e0b040")),
                  indent=sp)

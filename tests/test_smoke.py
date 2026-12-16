@@ -8832,6 +8832,22 @@ def t_audio_channel_order():
         assert peaks == want, (dec.__name__, peaks, want)
 
 
+def t_audio_late_blocks():
+    """Diagnostica: blocchi chiesti in ritardo dalla scheda (thread audio partito tardi), contati e misurati."""
+    import time as _t
+    from types import SimpleNamespace
+    from cuevivo.audio_engine import SR, AudioEngine
+    o = SimpleNamespace(late=0, late_max=0.0, late_at=0.0, _cb_prev=0.0)
+    blk = 1024
+    AudioEngine._note_timing(o, blk)                  # il primo blocco: solo il riferimento
+    _t.sleep(blk / SR)
+    AudioEngine._note_timing(o, blk)                  # puntuale
+    assert o.late == 0, o.late
+    _t.sleep(blk / SR + 0.12)                         # 120 ms di ritardo
+    AudioEngine._note_timing(o, blk)
+    assert o.late == 1 and 0.1 < o.late_max < 0.3 and o.late_at > 0, (o.late, o.late_max)
+
+
 def make_pdf(name, n=4):
     """PDF di prova: n pagine A4 orizzontali, ognuna di un colore diverso con il suo numero."""
     from PySide6.QtCore import QMarginsF, QRectF
@@ -9901,6 +9917,7 @@ if __name__ == "__main__":
     check("Anteprime dei video: meno conversioni su un computer lento", t_preview_budget)
     check("Anteprima: pulsante «Video in movimento»", lambda: t_preview_live(w))
     check("File a 6 canali (6.0): le tracce restano nel loro ordine", t_audio_channel_order)
+    check("Diagnostica: blocchi audio chiesti in ritardo", t_audio_late_blocks)
     check("Video senza traccia audio: scorre (precaricato e no)", lambda: t_video_no_audio(w))
     check("Normalizza: LUFS delle cue, correzione relativa del volume, misuratore in tempo reale", lambda: t_normalize(w))
     check("durante il play: ispettore fermo sulla cue scelta, marker creati e spostati, «Ricomincia da qui»", lambda: t_markers_live(w))

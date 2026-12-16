@@ -259,6 +259,12 @@ class Output:
         self.cb_max = 0.0
         self.cb_frames = 0
         self.cb_count = 0
+        # blocchi chiesti in ritardo dalla scheda (il thread audio non è riuscito a partire in tempo, per
+        # esempio perché la GUI tiene occupato Python mentre apre una finestra): quanti, il più lungo, quando
+        self.late = 0
+        self.late_max = 0.0
+        self.late_at = 0.0
+        self._cb_prev = 0.0
         self.prio = None           # (riuscito, descrizione) della priorità del thread audio (rt.py)
         self.keepalive = False     # rumore impercettibile al posto del silenzio (cuffie Bluetooth, HDMI)
         self.ka_pos = 0
@@ -528,6 +534,7 @@ class AudioEngine:
                     o.prio = raise_thread_priority()
                 if st.output_underflow:
                     o.underruns += 1
+                self._note_timing(o, frames)
                 self._callback(o, outdata, frames)
             o.stream = sd.OutputStream(
                 samplerate=SR, channels=ch, dtype="float32", blocksize=block,
@@ -610,12 +617,14 @@ class AudioEngine:
                         "avg_ms": o.cb_avg * 1000, "max_ms": o.cb_max * 1000,
                         "load": o.cb_avg / blk if blk else 0.0, "peak_load": o.cb_max / blk if blk else 0.0,
                         "underruns": o.underruns, "blocks": o.cb_count, "prio": o.prio,
+                        "late": o.late, "late_max_ms": o.late_max * 1000, "late_at": o.late_at,
                         "keepalive": o.keepalive})
         return out
 
     def reset_diagnostics(self):
         for o in self.outputs.values():
             o.cb_max = 0.0
+            o.late, o.late_max, o.late_at = 0, 0.0, 0.0
 
     def reset_underruns(self):
         """Azzera i contatori dei buchi audio (XRUN) di tutte le schede."""
@@ -802,6 +811,20 @@ class AudioEngine:
         txt = f"{where}: {type(e).__name__}: {e}"
         if not self.errors or self.errors[-1][1] != txt:
             self.errors.append((time.time(), txt))
+
+    @staticmethod
+    def _note_timing(o, frames):
+        """Ritardo fra un blocco e il successivo oltre la durata del blocco: il thread audio è partito tardi.
+        Se il ritardo supera la latenza della scheda, l'audio si interrompe anche senza «underrun»."""
+        now = time.perf_counter()
+        prev, o._cb_prev = o._cb_prev, now
+        if not prev:
+            return
+        late = (now - prev) - frames / SR
+        if late > max(0.010, 0.5 * frames / SR):
+            o.late += 1
+            o.late_at = time.time()
+            o.late_max = max(o.late_max, late)
 
     def _callback(self, o, outdata, frames):
         t0 = time.perf_counter()
