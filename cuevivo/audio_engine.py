@@ -2,6 +2,7 @@
 contemporaneamente e matrice di routing (canali sorgente × canali della scheda) per ogni voce."""
 from .i18n import tr
 import re
+import sys
 import threading
 import time
 
@@ -15,11 +16,32 @@ try:
 except Exception:  # PortAudio mancante
     sd = None
 
-# PortAudio non regge chiamate contemporanee da thread diversi (su Linux/ALSA un errore di apertura può
-# perdersi e il programma si chiude con «assertion … nfds»): aperture, chiusure ed elenchi delle schede
-# passano tutti da qui, uno alla volta.
+# PortAudio non regge aperture e chiusure contemporanee da thread diversi (su Linux/ALSA un errore di apertura
+# può perdersi e il programma si chiude con «assertion … nfds»): passano tutte da qui, una alla volta.
+# Gli elenchi delle schede no: leggono dati già pronti (solo la rilettura delle schede, che li rifà, tiene il lock).
 PA_LOCK = threading.RLock()
 PA_WAIT_MAIN = 3.0          # il thread dell'interfaccia non aspetta oltre una scheda che non risponde
+
+
+def alsa_no_busy_wait(lib_path=None):
+    """Linux: una scheda occupata (es. da PipeWire) dà subito errore invece di essere ritentata da PortAudio per
+    circa 1 s a ogni apertura (100 tentativi da 10 ms), che bloccava l'interfaccia. True se impostato."""
+    if IS_WIN or sys.platform == "darwin":
+        return False
+    try:
+        import ctypes
+        lib = ctypes.CDLL(lib_path or getattr(sd, "_libname", None) or "libportaudio.so.2")
+        fn = getattr(lib, "PaAlsa_SetRetriesBusy", None)
+        if fn is None:
+            return False
+        fn(ctypes.c_int(0))
+        return True
+    except Exception:  # noqa: BLE001 - è solo un'ottimizzazione
+        return False
+
+
+if sd is not None:
+    alsa_no_busy_wait()
 
 
 class pa_lock:
@@ -182,9 +204,8 @@ def list_devices():
     if sd is None:
         return []
     try:
-        with pa_lock():
-            apis = sd.query_hostapis()
-            devs = sd.query_devices()
+        apis = sd.query_hostapis()       # elenchi: dati già letti da PortAudio, senza lock (non aprono nulla)
+        devs = sd.query_devices()
         out = []
         for i, d in enumerate(devs):
             if d.get("max_output_channels", 0) <= 0:
@@ -247,9 +268,8 @@ def busy_devices():
         return []
     out = []
     try:
-        with pa_lock():
-            apis = sd.query_hostapis()
-            devs = sd.query_devices()
+        apis = sd.query_hostapis()
+        devs = sd.query_devices()
         for d in devs:
             if d.get("max_output_channels", 0) > 0 or apis[d["hostapi"]]["name"] != "ALSA":
                 continue
@@ -315,8 +335,7 @@ def system_output_name():
     if sd is None:
         return ""
     try:
-        with pa_lock():
-            return str(sd.query_devices(kind="output")["name"])
+        return str(sd.query_devices(kind="output")["name"])
     except Exception:  # noqa: BLE001
         return ""
 
@@ -571,8 +590,7 @@ class AudioEngine:
                 o.stream.start()
             if dev is None:
                 try:
-                    with pa_lock():
-                        o.name = tr("Sistema ({0})", sd.query_devices(o.stream.device)['name'])
+                    o.name = tr("Sistema ({0})", sd.query_devices(o.stream.device)['name'])
                 except Exception:
                     pass
                 self._apply_keepalive(o)            # col nome vero della scheda del sistema

@@ -50,14 +50,13 @@ def lin_to_db(x):
 
 def list_input_devices():
     """Schede con ingressi: [{id, name, hostapi, index, max_ch}] (stesso formato degli id delle uscite)."""
-    from .audio_engine import WIN_APIS, _base_name, pa_lock, sd
+    from .audio_engine import WIN_APIS, _base_name, sd
     from .system import IS_WIN
     if sd is None:
         return []
     try:
-        with pa_lock():
-            apis = sd.query_hostapis()
-            devs = sd.query_devices()
+        apis = sd.query_hostapis()           # dati già letti da PortAudio: senza lock
+        devs = sd.query_devices()
         out = []
         for i, d in enumerate(devs):
             if d.get("max_input_channels", 0) <= 0:

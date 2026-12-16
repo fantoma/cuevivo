@@ -8887,7 +8887,8 @@ def t_portaudio_serial():
         @staticmethod
         def query_devices(*a, **kw):
             busy(0.005)
-            return {"name": "x", "max_input_channels": 2}
+            d = {"name": "x", "max_input_channels": 2, "max_output_channels": 2, "hostapi": 0}
+            return d if (a or kw) else [d]
 
         @staticmethod
         def query_hostapis():
@@ -8908,6 +8909,20 @@ def t_portaudio_serial():
         inputs[0].open()
         tm.sleep(0.3)
         assert state["max"] == 1, state
+        # gli elenchi delle schede (finestre dei bus, ducking…) non aspettano un'apertura lenta in corso
+        from cuevivo import ducking
+        held = th.Event()
+
+        def hold():
+            with ae.PA_LOCK:
+                held.set()
+                tm.sleep(1.0)
+        th.Thread(target=hold).start()
+        held.wait(1)
+        t0 = tm.monotonic()
+        ducking.list_input_devices()
+        ae.list_devices()
+        assert tm.monotonic() - t0 < 0.3, tm.monotonic() - t0
     finally:
         ae.sd = real
 
