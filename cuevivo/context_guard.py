@@ -9,7 +9,6 @@ Un menu contestuale dal mouse vale solo per il widget (o un suo antenato/discend
 premuto l'ultimo tasto destro; gli altri si scartano. Quelli da tastiera passano sempre."""
 from PySide6.QtCore import QEvent, QObject, Qt
 from PySide6.QtGui import QContextMenuEvent
-from PySide6.QtWidgets import QApplication
 
 try:
     from shiboken6 import isValid as _valid
@@ -32,8 +31,10 @@ class ContextMenuGuard(QObject):
     def eventFilter(self, obj, ev):
         t = ev.type()
         if t == QEvent.MouseButtonPress and ev.button() == Qt.RightButton and obj.isWidgetType():
-            # il widget più interno sotto il puntatore (l'evento poi risale ai genitori se ignorato)
-            self.press = QApplication.widgetAt(ev.globalPosition().toPoint()) or obj
+            # il widget più interno sotto il puntatore (l'evento poi risale ai genitori se ignorato), cercato con
+            # le coordinate locali: con Wayland quelle globali non valgono (ogni finestra parte da 0,0 e il
+            # puntatore fuori dalle finestre di Cuevivo non si conosce), e il destro restava senza menu
+            self.press = obj.childAt(ev.position().toPoint()) or obj
         elif t == QEvent.ContextMenu and obj.isWidgetType() and isinstance(ev, QContextMenuEvent) \
                 and ev.reason() == QContextMenuEvent.Mouse and not self._related(obj):
             ev.accept()

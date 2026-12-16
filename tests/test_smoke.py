@@ -7773,13 +7773,34 @@ def t_context_ghost(w):
         pr = QMouseEvent(QEvent.MouseButtonPress, QPointF(5, 5), QPointF(vp.mapToGlobal(QPoint(5, 5))),
                          Qt.RightButton, Qt.RightButton, Qt.NoModifier)
         g.eventFilter(vp, pr)
-        assert g.press is not None, "tasto destro non registrato"
-        g.press = vp                                  # (offscreen widgetAt non è affidabile)
+        # coordinate locali (con Wayland le globali non valgono): il widget premuto è la lista
+        assert g.press is vp or vp.isAncestorOf(g.press), g.press
         app.sendEvent(vp, QContextMenuEvent(QContextMenuEvent.Mouse, QPoint(5, 5), vp.mapToGlobal(QPoint(5, 5))))
         assert len(got) == 2, "menu del widget premuto scartato"
     finally:
         w.table.customContextMenuRequested.disconnect(got.append)
         w.table.customContextMenuRequested.connect(w._table_menu)
+    # il menu della lista si apre anche se il puntatore «globale» è altrove (Wayland), e non se il destro è
+    # stato premuto su un altro widget
+    from PySide6.QtWidgets import QMenu
+    from cuevivo.window import lists as L
+    shown = []
+
+    class FakeMenu(QMenu):
+        def exec(self, *a):
+            shown.append([x.text() for x in self.actions()])
+    orig = L.QMenu
+    L.QMenu = FakeMenu
+    try:
+        g.press = vp
+        w._table_menu(QPoint(10, max(1, vp.height() - 5)))
+        assert shown and any("Nuova cue" in t for t in shown[0]), shown
+        g.press = w.statusBar()
+        w._table_menu(QPoint(10, max(1, vp.height() - 5)))
+        assert len(shown) == 1
+    finally:
+        L.QMenu = orig
+        g.press = None
 
 
 def t_live_network(w):
