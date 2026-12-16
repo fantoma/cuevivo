@@ -305,7 +305,10 @@ class SettingsDialog(QDialog):
         gl.addWidget(pn, 99, 0, 1, 3)
         self.map_edits = {}
         mm = self.s.get("midi_map", {})
-        for r, (key, label) in enumerate(MIDI_ACTIONS, start=1):
+        self.ctl_edits = {}
+        r = 0
+        for key, label in MIDI_ACTIONS:
+            r += 1
             gl.addWidget(QLabel(label), r, 0)
             le = QLineEdit(mm.get(key, ""))
             le.setPlaceholderText(tr("es. note 1 60 · cc 1 64 · pc 1 0 (canale 0 = tutti)"))
@@ -314,9 +317,21 @@ class SettingsDialog(QDialog):
             b.clicked.connect(lambda _=False, le=le: self._learn(le, "trigger"))
             gl.addWidget(b, r, 2)
             self.map_edits[key] = le
+            if key == "go":                      # subito dopo il GO: il volume master da un fader
+                r += 1
+                gl.addWidget(QLabel(tr("Volume master")), r, 0)
+                lm = QLineEdit((self.s.get("midi_controls") or {}).get("master", ""))
+                lm.setPlaceholderText(tr("fader o potenziometro, es. cc 1 7 · pb 1 (pitch bend)"))
+                lm.setToolTip(tr("Muove il cursore «Volume master» della finestra principale: in basso −∞, "
+                                 "a circa il 70% della corsa 0 dB, in cima +6 dB."))
+                gl.addWidget(lm, r, 1)
+                bm = QPushButton(tr("Impara"))
+                bm.clicked.connect(lambda _=False, le=lm: self._learn(le, "control"))
+                gl.addWidget(bm, r, 2)
+                self.ctl_edits["master"] = lm
         note = QLabel(tr("Ogni cue può avere anche un proprio trigger MIDI (scheda «Base»)."))
         note.setStyleSheet("color:#888;")
-        gl.addWidget(note, len(MIDI_ACTIONS) + 1, 0, 1, 3)
+        gl.addWidget(note, r + 1, 0, 1, 3)
         pages[2].addWidget(gm)
 
         go_ = QGroupBox(tr("MIDI in uscita"))
@@ -338,7 +353,6 @@ class SettingsDialog(QDialog):
 
         gc = QGroupBox(tr("MIDI in ingresso · controlli continui (fader, potenziometri)"))
         gcl = QGridLayout(gc)
-        self.ctl_edits = {}
         mc = self.s.get("midi_controls", {})
         for r, (key, label) in enumerate(MIDI_CONTROLS):
             gcl.addWidget(QLabel(label), r, 0)

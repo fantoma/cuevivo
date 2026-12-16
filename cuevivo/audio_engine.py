@@ -9,6 +9,7 @@ import time
 import numpy as np
 
 from .media import SR, fade_value
+from .appinfo import APP_NAME
 from .system import IS_WIN
 
 try:
@@ -253,30 +254,39 @@ def _extra_settings(dev):
 ASOUND = "/proc/asound"
 
 
-def alsa_pcm_owner(card, dev, direction="p"):
-    """Chi tiene aperta l'uscita («p») o l'ingresso («c») ALSA hw:card,dev (nome del programma), "" se è libera
-    o la tiene Cuevivo stesso, None se non si sa."""
+def alsa_pcm_state(card, dev, direction="p"):
+    """Stato dell'uscita («p») o dell'ingresso («c») ALSA hw:card,dev: ("closed" | "self" | "other", programma)
+    oppure (None, "") se non si sa (niente /proc/asound, altro sistema)."""
     import os
     base = f"{ASOUND}/card{card}/pcm{dev}{direction}"
     if not os.path.isdir(base):
-        return None
+        return None, ""
     try:
         with open(f"{base}/sub0/status", encoding="utf-8", errors="replace") as f:
             st = f.read()
     except OSError:
-        return None
+        return None, ""
     if st.strip() == "closed":
-        return ""
+        return "closed", ""
     m = re.search(r"owner_pid\s*:\s*(\d+)", st)
     if not m:
-        return tr("un altro programma")
+        return "other", tr("un altro programma")
     if int(m.group(1)) == os.getpid():
-        return ""
+        return "self", APP_NAME
     try:
         with open(f"/proc/{m.group(1)}/comm", encoding="utf-8") as f:
-            return tr("{0} (pid {1})", f.read().strip(), m.group(1))
+            return "other", tr("{0} (pid {1})", f.read().strip(), m.group(1))
     except OSError:
-        return f"pid {m.group(1)}"
+        return "other", f"pid {m.group(1)}"
+
+
+def alsa_pcm_owner(card, dev, direction="p"):
+    """Chi tiene aperta hw:card,dev (nome del programma), "" se è libera o la tiene Cuevivo stesso, None se non
+    si sa."""
+    state, who = alsa_pcm_state(card, dev, direction)
+    if state is None:
+        return None
+    return who if state == "other" else ""
 
 
 def _alsa_card_names():
@@ -354,6 +364,52 @@ def busy_devices(kind="output"):
     except Exception:
         return []
     return out
+
+
+def device_report(engine=None):
+    """Per la Diagnostica: ogni scheda vista, con lo stato. {"output": [...], "input": [...]}, ogni voce
+    (nome, host API, canali, stato, grave): grave = True se la scheda è occupata da un altro programma."""
+    from .audio_input import _CARDS
+    from .ducking import list_input_devices
+    ours_out = set()
+    if engine is not None:
+        for o in list(getattr(engine, "outputs", {}).values()):
+            if o.stream is not None and not o.null:
+                ours_out.add(o.key)
+    ours_in = {i for i, c in list(_CARDS.items()) if c.stream is not None}
+    asio_open = any(k.startswith("ASIO|") for k in ours_out) or any(
+        d["index"] in ours_in and d["hostapi"] == "ASIO" for d in list_input_devices())
+    rep = {}
+    for kind, devs in (("output", list_devices()), ("input", list_input_devices())):
+        rows = []
+        for d in devs:
+            mine = d["id"] in ours_out if kind == "output" else d["index"] in ours_in
+            m = re.search(r"\(hw:(\d+),(\d+)\)", d["name"])
+            state, who = alsa_pcm_state(m.group(1), m.group(2), "p" if kind == "output" else "c") \
+                if (m and d["hostapi"] == "ALSA") else (None, "")
+            bad = False
+            if state == "self" or (state is None and mine):
+                txt = tr("in uso da {0}", APP_NAME)
+            elif state == "other":
+                txt, bad = tr("occupata da {0}", who), True
+            elif state == "closed":
+                txt = tr("libera")
+            elif d.get("system"):
+                txt = tr("passa dal server audio del sistema")
+            elif d.get("virtual"):
+                txt = tr("voce virtuale di ALSA")
+            elif d["hostapi"] == "ASIO" and asio_open:
+                txt = tr("non apribile ora: con ASIO si può aprire un solo flusso alla volta")
+                bad = True
+            else:
+                txt = tr("disponibile")
+            rows.append((device_label(d), d["hostapi"], d["max_ch"], txt, bad))
+        for b in busy_devices(kind):
+            if not any(f"({b['hw']})" in r[0] for r in rows):
+                rows.append((f"{b['name']} ({b['hw']})", "ALSA", 0,
+                             tr("occupata da {0}: non elencata da PortAudio", b["owner"]), True))
+        rep[kind] = rows
+    return rep
 
 
 SYSTEM_LABELS = {"default": tr("Sistema — uscita predefinita (ALSA «default»)"),

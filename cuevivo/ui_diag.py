@@ -486,7 +486,30 @@ class DiagnosticsDialog(QDialog):
                      indent=pre)
         except Exception as e:  # noqa: BLE001
             row(tr("Analisi"), esc(str(e)))
+        self._devices_part(head, line, sp, esc)
         return "<br>".join(lines) if html else "\n".join(lines)
+
+    def _devices_part(self, head, line, sp, esc):
+        """In fondo: tutte le schede audio viste, libere, in uso da Cuevivo o occupate da altri programmi."""
+        from .audio_engine import device_report
+        now = time.monotonic()
+        cache = getattr(self, "_dev_cache", None)
+        if cache is None or now - cache[0] > 3.0:           # la finestra si aggiorna spesso: basta ogni 3 s
+            try:
+                cache = self._dev_cache = (now, device_report(self.mw.ctrl.audio))
+            except Exception as e:  # noqa: BLE001
+                cache = self._dev_cache = (now, {"error": str(e)})
+        rep = cache[1]
+        head(tr("Schede audio"))
+        if "error" in rep:
+            line((tr("Analisi"), esc(rep["error"])))
+            return
+        for kind, title in (("output", tr("Uscite")), ("input", tr("Ingressi"))):
+            rows = rep.get(kind) or []
+            line((title, tr("{0} schede", len(rows)) if rows else tr("nessuna")))
+            for name, api, ch, state, bad in rows:
+                line(("", esc(name)), (tr("canali"), ch) if ch else None,
+                     ("", esc(state), "#d33" if bad else None), indent=sp)
 
     def refresh(self):
         self._sample_cpu()

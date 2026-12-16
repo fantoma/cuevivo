@@ -139,6 +139,8 @@ class MidiFeedback:
                 add(normalize_control(mc["vol_selected"]), level(cur))
             if mc.get("op_selected") and cur.type in ("video", "image", "pdf", "live"):
                 add(normalize_control(mc["op_selected"]), opacity(cur))
+        if mc.get("master"):
+            add(normalize_control(mc["master"]), db_to_fader(float(s.get("master_db", 0.0) or 0.0)))
         if mc.get("xfade") and ctrl.xf_manual is None:
             add(normalize_control(mc["xfade"]), float(ctrl.xf_rest or 0.0))
         mm = s.get("midi_map") or {}

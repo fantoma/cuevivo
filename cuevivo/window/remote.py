@@ -280,6 +280,10 @@ class RemoteMixin:
         if mc.get("xfade") and control_matches(mc["xfade"], spec, port):
             self.ctrl.set_crossfader(v)
             msgs.append(tr("crossfader {0:.0f}%", v * 100))
+        if mc.get("master") and control_matches(mc["master"], spec, port):
+            db = self.fader_db(v)
+            self.master_slider.setValue(int(round(db * 10)))     # come muovere il cursore: anche salvato
+            msgs.append(tr("volume master {0}", "-∞ dB" if db <= MIN_DB else f"{db:+.1f} dB"))
         cue = self._current_cue()
         if cue is not None:
             for key, what in (("vol_selected", "vol"), ("op_selected", "op")):

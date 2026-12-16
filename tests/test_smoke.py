@@ -3970,6 +3970,7 @@ def t_rt_gc(w):
     d.refresh()
     from cuevivo.i18n import tr as _tr
     assert _tr("Garbage collector") in d.info.text()
+    assert _tr("Schede audio") in d.text() and _tr("Ingressi") in d.text()     # in fondo: tutte le schede
     # scheda Stato: versione di Cuevivo, sistema operativo con la sua versione (anche nel testo copiato)
     import cuevivo
     from cuevivo.appinfo import APP_NAME
@@ -5486,8 +5487,10 @@ def t_menus_osc_profiles(w):
     from cuevivo.ui_dialogs import SettingsDialog
     d = SettingsDialog(w.show_data.settings, w.learn_midi, w, only=("audio", "osc", "midi"))
     assert [d.tabs.tabText(i) for i in range(d.tabs.count())] == [tr("Audio"), "OSC", "MIDI"]
+    d.ctl_edits["master"].setText("cc 1 7")              # MIDI › Comandi: Volume master, subito dopo il GO
     s2 = d.result_settings()
     assert s2["web_port"] == w.show_data.settings.get("web_port", s2["web_port"])     # schede nascoste: invariate
+    assert s2["midi_controls"]["master"] == "cc 1 7", s2["midi_controls"]
     d.close()
     dw = SettingsDialog(w.show_data.settings, w.learn_midi, w, only=("web",))
     assert dw.tabs.count() == 1 and dw.tabs.tabBar().isHidden()
@@ -9053,6 +9056,15 @@ def t_busy_hidden_devices():
         last = cb2.model().item(cb2.count() - 1)
         assert "HDMI 1" in last.text() and "occupata" in last.text() and not last.isEnabled(), last.text()
         assert cb2.currentIndex() == 0
+        # Diagnostica: tutte le schede con lo stato
+        rep = ae.device_report(None)
+        st = {r[0]: (r[3], r[4]) for r in rep["output"]}
+        assert st["HDA Intel PCH: HDMI 0 (hw:0,3)  [ALSA]"] == ("libera", False), st
+        assert st["HDA Intel PCH: HDMI 2 (hw:0,8)  [ALSA]"][0].startswith("in uso da"), st
+        hidden = [k for k in st if "HDMI 1" in k]
+        assert hidden and st[hidden[0]][1] and "occupata" in st[hidden[0]][0], st
+        assert any("server audio" in v[0] for v in st.values()) and any("virtuale" in v[0] for v in st.values())
+        assert any("occupata" in r[3] and "hw:2,0" in r[0] for r in rep["input"]), rep["input"]
     finally:
         ae.sd, ae.ASOUND = real_sd, real_root
 
@@ -9675,7 +9687,8 @@ def t_midi_feedback(w):
                 midi="cc 1 20 @ BCR2000 Port 1")
         b = Cue("wait", number="2", name="Attesa", duration=10)
         sh.cues = [a, b]
-        sh.settings["midi_controls"] = {"vol_selected": "cc 1 8", "op_selected": "", "xfade": ""}
+        sh.settings["midi_controls"] = {"vol_selected": "cc 1 8", "op_selected": "", "xfade": "", "master": "cc 1 9"}
+        sh.settings["master_db"] = -12.0
         sh.settings["midi_map"]["dim"] = "note 1 40"
         sh.settings["midi_feedback"] = {"BCR2000 Port 1": "auto"}
         w._set_show(sh)
@@ -9684,6 +9697,10 @@ def t_midi_feedback(w):
         v10 = round(db_to_fader(-10.0) * 127)
         assert (0xB0, 7, v10) in got and (0xB0, 20, 0) in got and (0xB0, 8, v10) in got, got
         assert (0x90, 40, 0) in got, got
+        assert (0xB0, 9, round(db_to_fader(-12.0) * 127)) in got, got       # fader del volume master
+        w._midi_control("cc 1 9", db_to_fader(-6.0), "BCR2000 Port 1")     # mosso sul controller
+        assert abs(sh.settings["master_db"] + 6.0) < 0.15 and abs(w.master_slider.value() + 60) <= 1, \
+            (sh.settings["master_db"], w.master_slider.value())
         del got[:]
         a.level_db = 0.0                                   # cambiato da Cuevivo: l'anello si aggiorna
         run(0.2)
