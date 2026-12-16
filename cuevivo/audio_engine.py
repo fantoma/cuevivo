@@ -268,16 +268,59 @@ def alsa_pcm_state(card, dev, direction="p"):
         return None, ""
     if st.strip() == "closed":
         return "closed", ""
+    path = f"/dev/snd/pcmC{card}D{dev}{direction}"
+    # owner_pid di ALSA è il thread che ha aperto la scheda (spesso già finito, es. le aperture in sottofondo di
+    # Cuevivo): conta chi ha davvero aperto il file della scheda, e per un thread il suo processo
+    if os.getpid() in pcm_holders(path, only=os.getpid()):
+        return "self", APP_NAME
     m = re.search(r"owner_pid\s*:\s*(\d+)", st)
-    if not m:
+    pid = _tgid(int(m.group(1))) if m else None
+    if pid is None or not os.path.isdir(f"{PROC}/{pid}"):
+        holders = pcm_holders(path)
+        pid = holders[0] if holders else pid
+    if pid is None:
         return "other", tr("un altro programma")
-    pid = int(m.group(1))
     if pid == os.getpid():
         return "self", APP_NAME
     name, is_app = proc_name(pid)
     if is_app:
         return "other", tr("{0} (un'altra istanza, pid {1})", APP_NAME, pid)
     return "other", tr("{0} (pid {1})", name, pid) if name else tr("un altro programma (pid {0})", pid)
+
+
+def _tgid(tid):
+    """Processo a cui appartiene il thread tid (lo stesso numero se è già un processo o non si legge)."""
+    try:
+        with open(f"{PROC}/{tid}/status", encoding="utf-8", errors="replace") as f:
+            for line in f:
+                if line.startswith("Tgid:"):
+                    return int(line.split()[1])
+    except (OSError, ValueError, IndexError):
+        pass
+    return tid
+
+
+def pcm_holders(path, only=None):
+    """Processi che hanno aperto il file path (es. /dev/snd/pcmC2D0c), come fa «fuser»; only = guarda solo quel
+    processo. Si vedono i processi dello stesso utente (gli altri non si possono leggere)."""
+    import os
+    pids = [only] if only is not None else [int(p) for p in os.listdir(PROC) if p.isdigit()] \
+        if os.path.isdir(PROC) else []
+    out = []
+    for pid in pids:
+        fd_dir = f"{PROC}/{pid}/fd"
+        try:
+            fds = os.listdir(fd_dir)
+        except OSError:
+            continue
+        for fd in fds:
+            try:
+                if os.readlink(f"{fd_dir}/{fd}") == path:
+                    out.append(pid)
+                    break
+            except OSError:
+                continue
+    return out
 
 
 PROC = "/proc"
@@ -349,7 +392,7 @@ def _alsa_pcms(direction):
         except OSError:
             pass
         out.append((card, dev, f"{names.get(card, tr('Scheda {0}', card))}: {pname or dev} (hw:{card},{dev})"))
-    return out
+    return sorted(out)                       # per numero: hw:0,7 prima di hw:0,10
 
 
 def busy_devices(kind="output"):

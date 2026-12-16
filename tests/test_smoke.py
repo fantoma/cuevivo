@@ -9015,6 +9015,8 @@ def t_busy_hidden_devices():
     pcm(0, 3, "p", "HDMI 0")
     pcm(0, 7, "p", "HDMI 1", owner=1520)              # PulseAudio
     pcm(0, 9, "p", "HDMI 3", owner=4242)              # un'altra istanza di Cuevivo (python3 -m cuevivo)
+    pcm(0, 10, "p", "HDMI 4", owner=1521)             # aperta da un thread di PulseAudio
+    pcm(0, 0, "c", "ALC269VB Analog", owner=777)      # aperta da un thread di Cuevivo ormai finito
     for pid, comm, cmd in ((1520, "pulseaudio", b"/usr/bin/pulseaudio\0--daemonize=no\0"),
                            (4242, "python3", b"python3\0-m\0cuevivo\0")):
         _os.makedirs(_os.path.join(root, "proc", str(pid)))
@@ -9022,6 +9024,11 @@ def t_busy_hidden_devices():
             f.write(comm + "\n")
         with open(_os.path.join(root, "proc", str(pid), "cmdline"), "wb") as f:
             f.write(cmd)
+    _os.makedirs(_os.path.join(root, "proc", "1521"))
+    with open(_os.path.join(root, "proc", "1521", "status"), "w") as f:
+        f.write("Name:\tpulseaudio\nTgid:\t1520\nPid:\t1521\n")
+    _os.makedirs(_os.path.join(root, "proc", str(_os.getpid()), "fd"))
+    _os.symlink("/dev/snd/pcmC0D0c", _os.path.join(root, "proc", str(_os.getpid()), "fd", "17"))
     pcm(0, 8, "p", "HDMI 2", owner=_os.getpid())      # Cuevivo stesso: non è «occupata»
     pcm(2, 0, "p", "USB Audio")
     pcm(2, 0, "c", "USB Audio", owner=1)              # ingresso della Scarlett occupato da un altro
@@ -9044,9 +9051,13 @@ def t_busy_hidden_devices():
     try:
         busy = ae.busy_devices()
         assert [(b["name"], b["hw"]) for b in busy] == [("HDA Intel PCH: HDMI 1", "hw:0,7"),
-                                                       ("HDA Intel PCH: HDMI 3", "hw:0,9")], busy
+                                                       ("HDA Intel PCH: HDMI 3", "hw:0,9"),
+                                                       ("HDA Intel PCH: HDMI 4", "hw:0,10")], busy
         assert busy[0]["owner"] == "pulseaudio (pid 1520)", busy[0]                 # nome del programma e pid
         assert busy[1]["owner"].startswith("Cuevivo") and "4242" in busy[1]["owner"], busy[1]
+        assert busy[2]["owner"] == "pulseaudio (pid 1520)", busy[2]                 # aperta da un suo thread
+        # ingresso aperto da un thread di Cuevivo già finito: è di Cuevivo (ha il file della scheda aperto)
+        assert ae.alsa_pcm_state(0, 0, "c") == ("self", "Cuevivo")
         busy_in = ae.busy_devices("input")
         assert [b["hw"] for b in busy_in] == ["hw:2,0"], busy_in
         devs = ae.list_devices()
