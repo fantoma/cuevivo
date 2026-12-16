@@ -97,6 +97,11 @@ class LiveInput:
             self.error = tr("l'ingresso non risponde: si riprova in sottofondo")
 
     def _open_now(self, gen):
+        from .audio_engine import PA_LOCK
+        with PA_LOCK:                           # una sola chiamata a PortAudio alla volta
+            self._open_locked(gen)
+
+    def _open_locked(self, gen):
         from .audio_engine import sd
         from .ducking import find_input
         if sd is None:
@@ -205,8 +210,10 @@ class LiveInput:
 
 
 def _close(st):
+    from .audio_engine import pa_lock
     try:
-        st.stop()
-        st.close()
+        with pa_lock():
+            st.stop()
+            st.close()
     except Exception:
         pass

@@ -15,6 +15,28 @@ try:
 except Exception:  # PortAudio mancante
     sd = None
 
+# PortAudio non regge chiamate contemporanee da thread diversi (su Linux/ALSA un errore di apertura può
+# perdersi e il programma si chiude con «assertion … nfds»): aperture, chiusure ed elenchi delle schede
+# passano tutti da qui, uno alla volta.
+PA_LOCK = threading.RLock()
+PA_WAIT_MAIN = 3.0          # il thread dell'interfaccia non aspetta oltre una scheda che non risponde
+
+
+class pa_lock:
+    """«with pa_lock():» attorno a ogni chiamata a PortAudio che non sia il flusso dei campioni.
+    Dal thread principale si aspetta al più PA_WAIT_MAIN secondi (poi si prosegue comunque, per non
+    bloccare l'interfaccia se un'apertura in sottofondo è appesa a una scheda che non risponde)."""
+
+    def __enter__(self):
+        main = threading.current_thread() is threading.main_thread()
+        self.got = PA_LOCK.acquire(timeout=PA_WAIT_MAIN) if main else PA_LOCK.acquire()
+        return self
+
+    def __exit__(self, *exc):
+        if self.got:
+            PA_LOCK.release()
+        return False
+
 BLOCK = 512
 # dimensione del buffer audio: (campioni per blocco, latenza richiesta in s). Più grande = meno rischio di
 # «underrun» (buchi nell'audio quando il computer è impegnato, es. col video), ma partenza un po' più lenta.
@@ -160,9 +182,11 @@ def list_devices():
     if sd is None:
         return []
     try:
-        apis = sd.query_hostapis()
+        with pa_lock():
+            apis = sd.query_hostapis()
+            devs = sd.query_devices()
         out = []
-        for i, d in enumerate(sd.query_devices()):
+        for i, d in enumerate(devs):
             if d.get("max_output_channels", 0) <= 0:
                 continue
             api = apis[d["hostapi"]]["name"]
@@ -223,8 +247,10 @@ def busy_devices():
         return []
     out = []
     try:
-        apis = sd.query_hostapis()
-        for d in sd.query_devices():
+        with pa_lock():
+            apis = sd.query_hostapis()
+            devs = sd.query_devices()
+        for d in devs:
             if d.get("max_output_channels", 0) > 0 or apis[d["hostapi"]]["name"] != "ALSA":
                 continue
             m = re.search(r"\(hw:(\d+),(\d+)\)", d["name"])
@@ -289,7 +315,8 @@ def system_output_name():
     if sd is None:
         return ""
     try:
-        return str(sd.query_devices(kind="output")["name"])
+        with pa_lock():
+            return str(sd.query_devices(kind="output")["name"])
     except Exception:  # noqa: BLE001
         return ""
 
@@ -451,8 +478,9 @@ class AudioEngine:
         for o in {id(x): x for x in self.outputs.values()}.values():
             if o.stream is not None:
                 try:
-                    o.stream.stop()
-                    o.stream.close()
+                    with pa_lock():
+                        o.stream.stop()
+                        o.stream.close()
                 except Exception:
                     pass
         self.outputs = {}
@@ -536,13 +564,15 @@ class AudioEngine:
                     o.underruns += 1
                 self._note_timing(o, frames)
                 self._callback(o, outdata, frames)
-            o.stream = sd.OutputStream(
-                samplerate=SR, channels=ch, dtype="float32", blocksize=block,
-                device=dev["index"] if dev else None, latency=lat, callback=cb, **_extra_settings(dev))
-            o.stream.start()
+            with pa_lock():
+                o.stream = sd.OutputStream(
+                    samplerate=SR, channels=ch, dtype="float32", blocksize=block,
+                    device=dev["index"] if dev else None, latency=lat, callback=cb, **_extra_settings(dev))
+                o.stream.start()
             if dev is None:
                 try:
-                    o.name = tr("Sistema ({0})", sd.query_devices(o.stream.device)['name'])
+                    with pa_lock():
+                        o.name = tr("Sistema ({0})", sd.query_devices(o.stream.device)['name'])
                 except Exception:
                     pass
                 self._apply_keepalive(o)            # col nome vero della scheda del sistema
@@ -595,8 +625,9 @@ class AudioEngine:
         self.stop()
         if sd is not None:
             try:
-                sd._terminate()
-                sd._initialize()
+                with PA_LOCK:                     # attende anche le aperture e chiusure in sottofondo
+                    sd._terminate()
+                    sd._initialize()
             except Exception as e:
                 self.messages.append(tr("Rilettura schede audio non riuscita: {0}", e))
         self.start(self.default_id, self.channel_overrides)

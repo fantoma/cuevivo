@@ -50,14 +50,16 @@ def lin_to_db(x):
 
 def list_input_devices():
     """Schede con ingressi: [{id, name, hostapi, index, max_ch}] (stesso formato degli id delle uscite)."""
-    from .audio_engine import WIN_APIS, _base_name, sd
+    from .audio_engine import WIN_APIS, _base_name, pa_lock, sd
     from .system import IS_WIN
     if sd is None:
         return []
     try:
-        apis = sd.query_hostapis()
+        with pa_lock():
+            apis = sd.query_hostapis()
+            devs = sd.query_devices()
         out = []
-        for i, d in enumerate(sd.query_devices()):
+        for i, d in enumerate(devs):
             if d.get("max_input_channels", 0) <= 0:
                 continue
             api = apis[d["hostapi"]]["name"]
@@ -72,9 +74,11 @@ def list_input_devices():
 
 
 def _close_stream(st):
+    from .audio_engine import pa_lock
     try:
-        st.stop()
-        st.close()
+        with pa_lock():
+            st.stop()
+            st.close()
     except Exception:
         pass
 
@@ -210,6 +214,11 @@ class Ducker:
         return res[0]
 
     def _open_now(self, gen):
+        from .audio_engine import PA_LOCK
+        with PA_LOCK:                                 # una sola chiamata a PortAudio alla volta
+            return self._open_locked(gen)
+
+    def _open_locked(self, gen):
         from .audio_engine import sd
         if sd is None:
             self.error = tr("PortAudio non installato")

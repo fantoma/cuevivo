@@ -8848,6 +8848,70 @@ def t_audio_late_blocks():
     assert o.late == 1 and 0.1 < o.late_max < 0.3 and o.late_at > 0, (o.late, o.late_max)
 
 
+
+def t_portaudio_serial():
+    """Aperture e chiusure delle schede (ingressi dei bus, ducking, uscite) non si sovrappongono mai:
+    PortAudio su ALSA, con due aperture contemporanee, può chiudere il programma («assertion … nfds»)."""
+    import threading as th
+    import time as tm
+    from cuevivo import audio_engine as ae, audio_input as ai
+    state = {"now": 0, "max": 0}
+    guard = th.Lock()
+
+    def busy(sec=0.03):
+        with guard:
+            state["now"] += 1
+            state["max"] = max(state["max"], state["now"])
+        tm.sleep(sec)
+        with guard:
+            state["now"] -= 1
+
+    class FakeStream:
+        latency = 0.01
+
+        def __init__(self, **kw):
+            busy()
+
+        def start(self):
+            busy(0.01)
+
+        def stop(self):
+            busy(0.01)
+
+        def close(self):
+            busy(0.01)
+
+    class FakeSd:
+        InputStream = FakeStream
+
+        @staticmethod
+        def query_devices(*a, **kw):
+            busy(0.005)
+            return {"name": "x", "max_input_channels": 2}
+
+        @staticmethod
+        def query_hostapis():
+            return [{"name": "ALSA"}]
+
+    real = ae.sd
+    ae.sd = FakeSd
+    try:
+        inputs = [ai.LiveInput() for _ in range(4)]
+        threads = [th.Thread(target=li.open) for li in inputs]
+        for x in threads:
+            x.start()
+        for x in threads:
+            x.join(5)
+        assert all(li.stream is not None for li in inputs), [li.error for li in inputs]
+        for li in inputs:                       # chiusure in sottofondo mentre se ne apre un altro
+            li.close()
+        inputs[0].open()
+        tm.sleep(0.3)
+        assert state["max"] == 1, state
+    finally:
+        ae.sd = real
+
+
 def make_pdf(name, n=4):
     """PDF di prova: n pagine A4 orizzontali, ognuna di un colore diverso con il suo numero."""
     from PySide6.QtCore import QMarginsF, QRectF
@@ -9918,6 +9982,7 @@ if __name__ == "__main__":
     check("Anteprima: pulsante «Video in movimento»", lambda: t_preview_live(w))
     check("File a 6 canali (6.0): le tracce restano nel loro ordine", t_audio_channel_order)
     check("Diagnostica: blocchi audio chiesti in ritardo", t_audio_late_blocks)
+    check("PortAudio: aperture e chiusure delle schede una alla volta", t_portaudio_serial)
     check("Video senza traccia audio: scorre (precaricato e no)", lambda: t_video_no_audio(w))
     check("Normalizza: LUFS delle cue, correzione relativa del volume, misuratore in tempo reale", lambda: t_normalize(w))
     check("durante il play: ispettore fermo sulla cue scelta, marker creati e spostati, «Ricomincia da qui»", lambda: t_markers_live(w))
