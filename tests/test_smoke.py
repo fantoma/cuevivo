@@ -9136,6 +9136,107 @@ def t_asio_note():
     assert cb.toolTip() == ""
 
 
+
+def t_asio_duplex(w):
+    """ASIO (un solo flusso per programma): l'uscita su una scheda ASIO con ingressi si apre in full duplex e
+    l'ingresso dei bus e il ducking sulla stessa scheda si agganciano a quel flusso. Vale anche se l'ingresso era
+    già aperto da solo: si chiude e passa al flusso duplex."""
+    import numpy as _np
+    from cuevivo import audio_engine as ae, audio_input as ai, ducking as dk
+    opened = []
+
+    class FakeBase:
+        latency = 0.01
+
+        def start(self):
+            pass
+
+        def stop(self):
+            pass
+
+        def close(self):
+            self.open = False
+
+    def one_at_a_time():
+        if any(x.open for x in opened):                  # come PortAudio con ASIO
+            raise RuntimeError("Device unavailable [PaErrorCode -9985]")
+
+    class FakeStream(FakeBase):                          # duplex
+        latency = (0.004, 0.006)
+
+        def __init__(self, channels, device, callback, **kw):
+            one_at_a_time()
+            self.channels, self.device, self.callback, self.open = channels, device, callback, True
+            opened.append(self)
+
+    class FakeIn(FakeBase):
+        def __init__(self, channels, device, callback, **kw):
+            one_at_a_time()
+            self.channels, self.device, self.callback, self.open = channels, device, callback, True
+            opened.append(self)
+
+    class FakeOut(FakeIn):
+        pass
+
+    class St:
+        output_underflow = False
+
+    class FakeSd:
+        Stream, InputStream, OutputStream = FakeStream, FakeIn, FakeOut
+
+        @staticmethod
+        def query_devices(i=None, **kw):
+            return {"name": "Fireface", "max_input_channels": 4, "max_output_channels": 6}
+    dev = {"id": "ASIO|Fireface", "name": "Fireface", "hostapi": "ASIO", "index": 5, "max_ch": 6, "virtual": False}
+    eng = w.ctrl.audio
+    real_sd, real_find = ae.sd, dk.find_input
+    ae.sd, dk.find_input = FakeSd, lambda i: (dict(dev, max_ch=4) if i == dev["id"] else None)
+    try:
+        for input_first in (False, True):
+            del opened[:]
+            li = ai.LiveInput(dev["id"], 3, 4)
+            if input_first:
+                li._open_now(li._gen)
+                assert li.error == "" and isinstance(opened[0], FakeIn), (li.error, opened)
+            o = eng._open(dev["id"], dev)
+            assert not o.null and o.duplex and isinstance(o.stream, FakeStream), (o.null, eng.messages[-1:])
+            assert o.stream.channels == (4, 6), o.stream.channels
+            if not input_first:
+                li._open_now(li._gen)
+            d = dk.Ducker()
+            d.cfg = dict(d.cfg, device=dev["id"], channel=1)
+            d._gen = 1
+            assert d._open_now(1), d.error
+            assert li.error == "" and [x for x in opened if x.open] == [o.stream], (li.error, opened)
+            ind = _np.zeros((256, 4), _np.float32)
+            ind[:, 2], ind[:, 0] = 0.25, 0.9
+            outd = _np.zeros((256, 6), _np.float32)
+            o.stream.callback(ind, outd, 256, None, St())       # un blocco della scheda
+            assert abs(float(li.buf[-1, 0]) - 0.25) < 1e-6, li.buf[-1:]
+            assert d.level_db > -3, d.level_db
+            assert abs(ae.out_latency(o.stream) - 0.006) < 1e-9 and abs(li.in_latency - 0.004) < 1e-9
+            ai._close(li.stream)
+            dk._close_stream(d.stream)
+            assert o.stream.open                                  # l'ingresso chiuso non chiude l'uscita
+            with ae.pa_lock():
+                o.stream.close()
+            ai.unbind_duplex(dev["index"], o.stream)
+            assert dev["index"] not in ai._CARDS
+        # driver che non accetta il duplex: si apre lo stesso l'uscita, con un avviso
+        del opened[:]
+
+        def no_duplex(*a, **kw):
+            raise RuntimeError("Invalid number of channels")
+        FakeSd.Stream = staticmethod(no_duplex)
+        o = eng._open(dev["id"], dev)
+        assert not o.null and not o.duplex and isinstance(o.stream, FakeOut), (o.null, eng.messages[-2:])
+        assert any("solo" in m and "Fireface" in m for m in eng.messages[-2:]), eng.messages[-2:]
+        o.stream.close()
+    finally:
+        ae.sd, dk.find_input = real_sd, real_find
+        ai._CARDS.pop(dev["index"], None)
+
+
 def make_pdf(name, n=4):
     """PDF di prova: n pagine A4 orizzontali, ognuna di un colore diverso con il suo numero."""
     from PySide6.QtCore import QMarginsF, QRectF
@@ -10216,6 +10317,7 @@ if __name__ == "__main__":
     check("Schede occupate da altri programmi: visibili anche se PortAudio non le elenca", t_busy_hidden_devices)
     check("Bus su un'altra scheda: le mandate arrivano", lambda: t_bus_other_card(w))
     check("ASIO: avviso del limite di un flusso, consiglio WASAPI", t_asio_note)
+    check("ASIO: uscita e ingressi della stessa scheda in un solo flusso (full duplex)", lambda: t_asio_duplex(w))
     check("Video senza traccia audio: scorre (precaricato e no)", lambda: t_video_no_audio(w))
     check("Normalizza: LUFS delle cue, correzione relativa del volume, misuratore in tempo reale", lambda: t_normalize(w))
     check("durante il play: ispettore fermo sulla cue scelta, marker creati e spostati, «Ricomincia da qui»", lambda: t_markers_live(w))

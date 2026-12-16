@@ -26,6 +26,7 @@ class _SharedCard:
         self.stream = None
         self.channels = 0
         self.subs = ()
+        self.borrowed = False       # ingresso di un flusso full duplex dell'uscita (ASIO): non è nostro da chiudere
 
     def cb(self, indata, frames, t, st):
         for s in self.subs:
@@ -48,7 +49,10 @@ class InputShare:
     @property
     def latency(self):
         st = self.card.stream
-        return st.latency if st is not None else 0.0
+        if st is None:
+            return 0.0
+        lat = st.latency
+        return lat[0] if isinstance(lat, (tuple, list)) else lat   # flusso duplex: (ingresso, uscita)
 
     @property
     def device(self):
@@ -65,7 +69,7 @@ class InputShare:
         with PA_LOCK:
             card = self.card
             card.subs = tuple(s for s in card.subs if s is not self)
-            if card.subs:
+            if card.subs or card.borrowed:        # il flusso duplex lo chiude l'uscita
                 return
             if _CARDS.get(card.index) is card:
                 del _CARDS[card.index]
@@ -87,7 +91,12 @@ def open_shared(index, channels, callback):
         if card is None:
             card = _CARDS[index] = _SharedCard(index)
         need = max([int(channels)] + [s.channels for s in card.subs])
-        if card.stream is None or card.channels < need:
+        if card.borrowed and card.stream is not None:
+            # ingresso dell'uscita ASIO in full duplex: ci si aggancia (ASIO non aprirebbe un secondo flusso)
+            if card.channels < need:
+                raise RuntimeError(tr("la scheda ha {0} canali in ingresso: il canale {1} non esiste",
+                                      card.channels, need))
+        elif card.stream is None or card.channels < need:
             old, old_ch = card.stream, card.channels
             card.stream = None
             if old is not None:
@@ -113,6 +122,47 @@ def open_shared(index, channels, callback):
         share = InputShare(card, int(channels), callback)
         card.subs = card.subs + (share,)
         return share
+
+
+def release_for_duplex(index):
+    """Prima di aprire l'uscita ASIO in full duplex: chiude l'eventuale flusso di solo ingresso della stessa
+    scheda (ASIO ne permette uno solo); chi lo usava resta agganciato e riceverà dal flusso duplex."""
+    from .audio_engine import pa_lock
+    with pa_lock():    # anche dal thread dell'interfaccia (uscite): non resta appeso
+        card = _CARDS.get(index)
+        if card is None or card.borrowed or card.stream is None:
+            return
+        st, card.stream = card.stream, None
+        try:
+            st.stop()
+            st.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def bind_duplex(index, stream, channels):
+    """L'uscita ASIO ha aperto il flusso duplex: il suo ingresso diventa la scheda condivisa. Restituisce la
+    scheda: il callback dell'uscita le passa i campioni in ingresso (card.cb)."""
+    from .audio_engine import pa_lock
+    with pa_lock():    # anche dal thread dell'interfaccia (uscite): non resta appeso
+        card = _CARDS.get(index)
+        if card is None:
+            card = _CARDS[index] = _SharedCard(index)
+        card.stream, card.channels, card.borrowed = stream, int(channels), True
+        return card
+
+
+def unbind_duplex(index, stream):
+    """L'uscita ASIO si chiude: il suo ingresso non c'è più (chi lo usava resta agganciato e riprende quando
+    l'uscita si riapre)."""
+    from .audio_engine import pa_lock
+    with pa_lock():    # anche dal thread dell'interfaccia (uscite): non resta appeso
+        card = _CARDS.get(index)
+        if card is None or card.stream is not stream:
+            return
+        card.stream, card.borrowed = None, False
+        if not card.subs:
+            del _CARDS[index]
 
 
 def reset_shared():
@@ -168,6 +218,23 @@ class LiveInput:
         self.taps = []              # altri lettori (LiveTap)
         self.listeners = []         # funzione(blocco, istante di acquisizione del primo campione): misure
         self.in_latency = 0.0       # latenza d'ingresso della scheda (s, da PortAudio)
+
+    @property
+    def in_latency(self):
+        """Latenza d'ingresso della scheda (s), dal flusso in uso: cambia se l'ingresso passa al flusso duplex
+        dell'uscita ASIO."""
+        st = self.stream
+        if st is not None:
+            try:
+                lat = st.latency
+                return float(lat[0] if isinstance(lat, (tuple, list)) else lat)
+            except (AttributeError, TypeError, ValueError):
+                pass
+        return self._in_lat
+
+    @in_latency.setter
+    def in_latency(self, v):
+        self._in_lat = float(v or 0.0)
 
     def tap(self):
         t = LiveTap()

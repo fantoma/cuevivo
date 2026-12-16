@@ -391,9 +391,30 @@ def busy_devices(kind="output"):
     return out
 
 
-ASIO_NOTE = tr("Con ASIO un programma può aprire una sola scheda e un solo flusso alla volta: insieme all'uscita ASIO "
-               "non si aprono l'ingresso dei bus, il ducking, l'audio delle cue dal vivo né una seconda scheda ASIO. "
-               "Usa la stessa scheda con WASAPI: ha anch'essa una latenza bassa e non ha questo limite.")
+ASIO_NOTE = tr("Con ASIO un programma può usare una sola scheda alla volta: Cuevivo apre insieme uscita e ingressi "
+               "della scheda ASIO (ingresso dei bus, ducking, audio delle cue dal vivo), ma non una seconda scheda "
+               "ASIO. Per usare più schede insieme scegli WASAPI: ha anch'essa una latenza bassa e non ha questo "
+               "limite.")
+
+
+def asio_inputs(dev):
+    """Ingressi di una scheda ASIO (0 per le altre o senza ingressi): con ASIO l'uscita si apre in full duplex,
+    perché un secondo flusso (solo ingresso) non si aprirebbe."""
+    if not dev or dev.get("hostapi") != "ASIO" or sd is None:
+        return 0
+    try:
+        return max(0, min(64, int(sd.query_devices(dev["index"]).get("max_input_channels") or 0)))
+    except Exception:  # noqa: BLE001
+        return 0
+
+
+def out_latency(st):
+    """Latenza d'uscita di un flusso (s); per un flusso duplex PortAudio dà (ingresso, uscita)."""
+    try:
+        lat = st.latency
+        return float(lat[1] if isinstance(lat, (tuple, list)) else lat)
+    except Exception:  # noqa: BLE001
+        return 0.0
 
 
 def asio_hint(dev):
@@ -434,7 +455,7 @@ def device_report(engine=None):
             elif d.get("virtual"):
                 txt = tr("voce virtuale di ALSA")
             elif d["hostapi"] == "ASIO" and asio_open:
-                txt = tr("non apribile ora: con ASIO si può aprire un solo flusso alla volta")
+                txt = tr("non apribile ora: con ASIO si può usare una sola scheda alla volta")
                 bad = True
             else:
                 txt = tr("disponibile")
@@ -471,6 +492,8 @@ class Output:
         self.name = name
         self.channels = channels
         self.stream = None
+        self.duplex = False        # ASIO: flusso con anche l'ingresso della scheda (vedi asio_inputs)
+        self.in_card = None        # audio_input._SharedCard che riceve quell'ingresso
         self.meter = np.zeros(channels, np.float32)
         self.null = False
         self.underruns = 0
@@ -726,6 +749,9 @@ class AudioEngine:
                         o.stream.close()
                 except Exception:
                     pass
+                if o.duplex and o.in_card is not None:
+                    from .audio_input import unbind_duplex
+                    unbind_duplex(o.in_card.index, o.stream)
         self.outputs = {}
         if self.null_thread is not None:
             self.null_thread.join(timeout=1)
@@ -807,10 +833,34 @@ class AudioEngine:
                     o.underruns += 1
                 self._note_timing(o, frames)
                 self._callback(o, outdata, frames)
+            n_in = asio_inputs(dev)
             with pa_lock():
-                o.stream = sd.OutputStream(
-                    samplerate=SR, channels=ch, dtype="float32", blocksize=block,
-                    device=dev["index"] if dev else None, latency=lat, callback=cb, **_extra_settings(dev))
+                if n_in:
+                    # ASIO apre un solo flusso per programma: uscita e ingresso della scheda insieme (full
+                    # duplex); l'ingresso va alla scheda condivisa (bus, ducking, cue dal vivo)
+                    from .audio_input import bind_duplex, release_for_duplex
+                    release_for_duplex(dev["index"])
+
+                    def cbd(indata, outdata, frames, t, st, o=o):
+                        card = o.in_card
+                        if card is not None:
+                            card.cb(indata, frames, t, st)
+                        cb(outdata, frames, t, st)
+                    try:
+                        o.stream = sd.Stream(
+                            samplerate=SR, channels=(n_in, ch), dtype="float32", blocksize=block,
+                            device=(dev["index"], dev["index"]), latency=lat, callback=cbd)
+                    except Exception as e:  # noqa: BLE001 - driver che non accetta il duplex: solo uscita
+                        n_in = 0
+                        self.messages.append(tr("«{0}»: ingresso e uscita insieme non riusciti ({1}): apro solo "
+                                                "l'uscita", name, e))
+                    else:
+                        o.in_card = bind_duplex(dev["index"], o.stream, n_in)
+                        o.duplex = True
+                if not n_in:
+                    o.stream = sd.OutputStream(
+                        samplerate=SR, channels=ch, dtype="float32", blocksize=block,
+                        device=dev["index"] if dev else None, latency=lat, callback=cb, **_extra_settings(dev))
                 o.stream.start()
             if dev is None:
                 try:
@@ -819,8 +869,12 @@ class AudioEngine:
                     pass
                 self._apply_keepalive(o)            # col nome vero della scheda del sistema
         except Exception as e:
+            if o.duplex and o.stream is not None:
+                from .audio_input import unbind_duplex
+                unbind_duplex(dev["index"], o.stream)
             o.stream = None
             o.null = True
+            o.duplex, o.in_card = False, None
             self.messages.append(tr("Impossibile aprire «{0}» con {1} canali ({2}): uscita silenziosa", name, ch, e)
                                  + asio_hint(dev))
         return o
@@ -884,10 +938,7 @@ class AudioEngine:
             blk = (o.cb_frames or BLOCK) / SR
             lat = 0.0
             if o.stream is not None:
-                try:
-                    lat = float(o.stream.latency)
-                except Exception:
-                    lat = 0.0
+                lat = out_latency(o.stream)
             out.append({"name": o.name, "channels": o.channels, "null": o.null, "frames": o.cb_frames,
                         "block_ms": blk * 1000, "latency_ms": lat * 1000, "last_ms": o.cb_last * 1000,
                         "avg_ms": o.cb_avg * 1000, "max_ms": o.cb_max * 1000,
@@ -916,7 +967,7 @@ class AudioEngine:
         if o is None or o.stream is None:
             return 0.0
         try:
-            return float(o.stream.latency)
+            return out_latency(o.stream)
         except Exception:
             return 0.0
 
