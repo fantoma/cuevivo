@@ -9013,7 +9013,15 @@ def t_busy_hidden_devices():
         f.write(" 0 [PCH            ]: HDA-Intel - HDA Intel PCH\n                      HDA Intel PCH at 0x1\n"
                 " 2 [USB            ]: USB-Audio - Scarlett 18i20 USB\n                      Focusrite\n")
     pcm(0, 3, "p", "HDMI 0")
-    pcm(0, 7, "p", "HDMI 1", owner=1)                 # PulseAudio (qui: il processo 1)
+    pcm(0, 7, "p", "HDMI 1", owner=1520)              # PulseAudio
+    pcm(0, 9, "p", "HDMI 3", owner=4242)              # un'altra istanza di Cuevivo (python3 -m cuevivo)
+    for pid, comm, cmd in ((1520, "pulseaudio", b"/usr/bin/pulseaudio\0--daemonize=no\0"),
+                           (4242, "python3", b"python3\0-m\0cuevivo\0")):
+        _os.makedirs(_os.path.join(root, "proc", str(pid)))
+        with open(_os.path.join(root, "proc", str(pid), "comm"), "w") as f:
+            f.write(comm + "\n")
+        with open(_os.path.join(root, "proc", str(pid), "cmdline"), "wb") as f:
+            f.write(cmd)
     pcm(0, 8, "p", "HDMI 2", owner=_os.getpid())      # Cuevivo stesso: non è «occupata»
     pcm(2, 0, "p", "USB Audio")
     pcm(2, 0, "c", "USB Audio", owner=1)              # ingresso della Scarlett occupato da un altro
@@ -9031,12 +9039,14 @@ def t_busy_hidden_devices():
             return [dv("HDA Intel PCH: HDMI 0 (hw:0,3)", 8), dv("HDA Intel PCH: HDMI 2 (hw:0,8)", 8),
                     dv("Scarlett 18i20 USB: Audio (hw:2,0)", 20, 0), dv("pulse", 32, 32), dv("dmix", 2),
                     dv("default", 32, 32)]
-    real_sd, real_root = ae.sd, ae.ASOUND
-    ae.sd, ae.ASOUND = FakeSd, root
+    real_sd, real_root, real_proc = ae.sd, ae.ASOUND, ae.PROC
+    ae.sd, ae.ASOUND, ae.PROC = FakeSd, root, _os.path.join(root, "proc")
     try:
         busy = ae.busy_devices()
-        assert [(b["name"], b["hw"]) for b in busy] == [("HDA Intel PCH: HDMI 1", "hw:0,7")], busy
-        assert busy[0]["owner"]
+        assert [(b["name"], b["hw"]) for b in busy] == [("HDA Intel PCH: HDMI 1", "hw:0,7"),
+                                                       ("HDA Intel PCH: HDMI 3", "hw:0,9")], busy
+        assert busy[0]["owner"] == "pulseaudio (pid 1520)", busy[0]                 # nome del programma e pid
+        assert busy[1]["owner"].startswith("Cuevivo") and "4242" in busy[1]["owner"], busy[1]
         busy_in = ae.busy_devices("input")
         assert [b["hw"] for b in busy_in] == ["hw:2,0"], busy_in
         devs = ae.list_devices()
@@ -9053,8 +9063,8 @@ def t_busy_hidden_devices():
         cb2 = QComboBox()
         cb2.addItem("progetto", "")
         ud.select(cb2, "")
-        last = cb2.model().item(cb2.count() - 1)
-        assert "HDMI 1" in last.text() and "occupata" in last.text() and not last.isEnabled(), last.text()
+        last = next(cb2.model().item(k) for k in range(cb2.count()) if "HDMI 1" in cb2.itemText(k))
+        assert "occupata da pulseaudio (pid 1520)" in last.text() and not last.isEnabled(), last.text()
         assert cb2.currentIndex() == 0
         # Diagnostica: tutte le schede con lo stato
         rep = ae.device_report(None)
@@ -9066,7 +9076,7 @@ def t_busy_hidden_devices():
         assert any("server audio" in v[0] for v in st.values()) and any("virtuale" in v[0] for v in st.values())
         assert any("occupata" in r[3] and "hw:2,0" in r[0] for r in rep["input"]), rep["input"]
     finally:
-        ae.sd, ae.ASOUND = real_sd, real_root
+        ae.sd, ae.ASOUND, ae.PROC = real_sd, real_root, real_proc
 
 
 

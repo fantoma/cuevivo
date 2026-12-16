@@ -271,13 +271,38 @@ def alsa_pcm_state(card, dev, direction="p"):
     m = re.search(r"owner_pid\s*:\s*(\d+)", st)
     if not m:
         return "other", tr("un altro programma")
-    if int(m.group(1)) == os.getpid():
+    pid = int(m.group(1))
+    if pid == os.getpid():
         return "self", APP_NAME
+    name, is_app = proc_name(pid)
+    if is_app:
+        return "other", tr("{0} (un'altra istanza, pid {1})", APP_NAME, pid)
+    return "other", tr("{0} (pid {1})", name, pid) if name else tr("un altro programma (pid {0})", pid)
+
+
+PROC = "/proc"
+
+
+def proc_name(pid):
+    """(nome del programma, è Cuevivo) del processo pid, da /proc (nome del comando; Cuevivo si riconosce anche
+    dalla riga di comando, es. «python3 -m cuevivo»); ("", False) se non si legge."""
+    import os
+    comm, args = "", []
     try:
-        with open(f"/proc/{m.group(1)}/comm", encoding="utf-8") as f:
-            return "other", tr("{0} (pid {1})", f.read().strip(), m.group(1))
+        with open(f"{PROC}/{pid}/comm", encoding="utf-8", errors="replace") as f:
+            comm = f.read().strip()
     except OSError:
-        return "other", f"pid {m.group(1)}"
+        pass
+    try:
+        with open(f"{PROC}/{pid}/cmdline", "rb") as f:
+            args = [a.decode("utf-8", "replace") for a in f.read().split(b"\0") if a]
+    except OSError:
+        pass
+    low = " ".join(args).lower() + " " + comm.lower()
+    if "cuevivo" in low or "cuestage" in low:
+        return APP_NAME, True
+    # solo il nome del programma: niente script né percorsi (la diagnostica non contiene nomi di file)
+    return comm or (os.path.basename(args[0]) if args else ""), False
 
 
 def alsa_pcm_owner(card, dev, direction="p"):
