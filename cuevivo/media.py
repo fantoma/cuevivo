@@ -230,7 +230,8 @@ def audio_cache_dir():
 def _cache_key(path, sr, ch):
     import hashlib
     st = os.stat(path)
-    raw = f"{os.path.abspath(path)}|{st.st_size}|{st.st_mtime_ns}|{sr}|{ch}"
+    # «|2»: canali nell'ordine del file (prima «-ac» rimescolava per esempio un 6.0 in 5.1)
+    raw = f"{os.path.abspath(path)}|{st.st_size}|{st.st_mtime_ns}|{sr}|{ch}|2"
     return hashlib.sha1(raw.encode("utf-8", "surrogatepass")).hexdigest()
 
 
@@ -288,16 +289,20 @@ def decode_audio_cached(path, sr=SR, channels=None):
             return np.zeros((0, 2), np.int16)
         channels = info["channels"]
     ch = int(channels or 0)
+    # i canali del file così come sono: «-ac» li rimescolerebbe secondo la disposizione surround (un 6.0
+    # diventa 5.1: il canale 4 finiva nei canali 5 e 6); solo oltre MAX_SRC_CHANNELS si riduce a stereo
+    remix = []
     if not (1 <= ch <= MAX_SRC_CHANNELS):
         ch = 2
+        remix = ["-ac", "2"]
     try:
         key = _cache_key(path, sr, ch)
         d = audio_cache_dir()
         raw, meta = os.path.join(d, key + ".f32"), os.path.join(d, key + ".json")
         if not (os.path.isfile(raw) and os.path.isfile(meta)):
             tmp = raw + f".{os.getpid()}.tmp"
-            args = [FFMPEG, "-v", "error", "-nostdin", "-y", "-i", path, "-vn", "-ac", str(ch), "-ar", str(sr),
-                    "-f", "f32le", tmp]
+            args = [FFMPEG, "-v", "error", "-nostdin", "-y", "-i", path, "-vn"] + remix + ["-ar", str(sr),
+                                                                                        "-f", "f32le", tmp]
             p = subprocess.run(args, capture_output=True, check=False, **subprocess_flags())
             if p.returncode != 0 or not os.path.isfile(tmp) or os.path.getsize(tmp) < 4 * ch:
                 try:

@@ -8807,6 +8807,31 @@ def t_preview_live(w):
         w.set_preview_live(True)
 
 
+def t_audio_channel_order():
+    """File a 6 canali con disposizione surround 6.0: ogni traccia resta al suo posto (prima «-ac 6» la
+    rimescolava in 5.1 e il canale 4 finiva nei canali 5 e 6)."""
+    import subprocess
+    import numpy as np
+    from cuevivo.media import FFMPEG, decode_audio, decode_audio_cached
+    path = os.path.join(TMP, "sei_canali_60.wav")
+    ins = []
+    for f in (100, 200, 300, 400, 500, 600):
+        ins += ["-f", "lavfi", "-i", f"sine=f={f}:d=1:sample_rate=48000"]
+    subprocess.run([FFMPEG, "-v", "error", "-y"] + ins + [
+        "-filter_complex", "[0][1][2][3][4][5]join=inputs=6:channel_layout=6.0[a]", "-map", "[a]",
+        "-c:a", "pcm_s16le", path], check=True, capture_output=True)
+    import wave
+    with wave.open(path) as wf:                         # l'ordine vero delle tracce nel file
+        ref = np.frombuffer(wf.readframes(48000), dtype=np.int16).reshape(-1, 6).astype(np.float32)
+    want = [int(np.argmax(np.abs(np.fft.rfft(ref[:, c])))) for c in range(6)]
+    assert sorted(want) == [100, 200, 300, 400, 500, 600], want
+    for dec in (decode_audio_cached, decode_audio):
+        a = np.asarray(dec(path, 48000, 6), dtype=np.float32)
+        assert a.shape[1] == 6, a.shape
+        peaks = [int(np.argmax(np.abs(np.fft.rfft(a[:48000, c])))) for c in range(6)]
+        assert peaks == want, (dec.__name__, peaks, want)
+
+
 def make_pdf(name, n=4):
     """PDF di prova: n pagine A4 orizzontali, ognuna di un colore diverso con il suo numero."""
     from PySide6.QtCore import QMarginsF, QRectF
@@ -9875,6 +9900,7 @@ if __name__ == "__main__":
     check("Fade di un valore OSC tra due cue (da, Stop, nuova cue, interi)", lambda: t_osc_fade(w))
     check("Anteprime dei video: meno conversioni su un computer lento", t_preview_budget)
     check("Anteprima: pulsante «Video in movimento»", lambda: t_preview_live(w))
+    check("File a 6 canali (6.0): le tracce restano nel loro ordine", t_audio_channel_order)
     check("Video senza traccia audio: scorre (precaricato e no)", lambda: t_video_no_audio(w))
     check("Normalizza: LUFS delle cue, correzione relativa del volume, misuratore in tempo reale", lambda: t_normalize(w))
     check("durante il play: ispettore fermo sulla cue scelta, marker creati e spostati, «Ricomincia da qui»", lambda: t_markers_live(w))
