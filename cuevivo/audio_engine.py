@@ -366,6 +366,16 @@ def busy_devices(kind="output"):
     return out
 
 
+ASIO_NOTE = tr("Con ASIO un programma può aprire una sola scheda e un solo flusso alla volta: insieme all'uscita ASIO "
+               "non si aprono l'ingresso dei bus, il ducking, l'audio delle cue dal vivo né una seconda scheda ASIO. "
+               "Usa la stessa scheda con WASAPI: ha anch'essa una latenza bassa e non ha questo limite.")
+
+
+def asio_hint(dev):
+    """Il limite di ASIO, da aggiungere a un errore di apertura di una scheda ASIO ("" per le altre)."""
+    return " " + ASIO_NOTE if dev and dev.get("hostapi") == "ASIO" else ""
+
+
 def device_report(engine=None):
     """Per la Diagnostica: ogni scheda vista, con lo stato. {"output": [...], "input": [...]}, ogni voce
     (nome, host API, canali, stato, grave): grave = True se la scheda è occupata da un altro programma."""
@@ -786,7 +796,8 @@ class AudioEngine:
         except Exception as e:
             o.stream = None
             o.null = True
-            self.messages.append(tr("Impossibile aprire «{0}» con {1} canali ({2}): uscita silenziosa", name, ch, e))
+            self.messages.append(tr("Impossibile aprire «{0}» con {1} canali ({2}): uscita silenziosa", name, ch, e)
+                                 + asio_hint(dev))
         return o
 
     def _apply_keepalive(self, o):

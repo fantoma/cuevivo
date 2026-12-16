@@ -30,6 +30,17 @@ def add_busy(combo, kind="output", skip="", busy=None):
             it.setToolTip(BUSY_TIP)
 
 
+def mark_asio(combo):
+    """Schede ASIO: suggerimento con il limite di ASIO (un solo flusso alla volta) e l'invito a usare WASAPI."""
+    from PySide6.QtCore import Qt
+    from .audio_engine import ASIO_NOTE
+    for i in range(combo.count()):
+        if str(combo.itemData(i) or "").startswith("ASIO|"):
+            combo.setItemData(i, ASIO_NOTE, Qt.ToolTipRole)
+    cur = str(combo.currentData() or "")
+    combo.setToolTip(ASIO_NOTE if cur.startswith("ASIO|") else "")
+
+
 def select(combo, dev_id, kind="output"):
     """Seleziona dev_id; se non è nell'elenco lo aggiunge come «non collegata» / «occupata da …»;
     poi le schede occupate (una volta sola)."""
@@ -44,3 +55,7 @@ def select(combo, dev_id, kind="output"):
         i = combo.count() - 1
     add_busy(combo, kind, skip=dev_id if i == combo.count() - 1 else "", busy=busy)
     combo.setCurrentIndex(max(0, i))
+    mark_asio(combo)
+    if not combo.property("asio_hint"):
+        combo.setProperty("asio_hint", True)
+        combo.currentIndexChanged.connect(lambda _i, c=combo: mark_asio(c))

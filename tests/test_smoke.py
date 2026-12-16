@@ -9106,6 +9106,26 @@ def t_bus_other_card(w):
         eng.outputs.pop(other.key, None)
 
 
+
+def t_asio_note():
+    """ASIO: un errore di apertura di una scheda ASIO dice il limite (un solo flusso) e suggerisce WASAPI; nelle
+    caselle le schede ASIO hanno lo stesso suggerimento."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QComboBox
+    from cuevivo import audio_engine as ae, ui_devices as ud
+    assert ae.asio_hint({"hostapi": "ASIO"}).strip() == ae.ASIO_NOTE and "WASAPI" in ae.ASIO_NOTE
+    assert ae.asio_hint({"hostapi": "Windows WASAPI"}) == "" and ae.asio_hint(None) == ""
+    cb = QComboBox()
+    cb.addItem("progetto", "")
+    cb.addItem("RME [ASIO]", "ASIO|ASIO Fireface USB")
+    cb.addItem("RME [WASAPI]", "Windows WASAPI|Fireface")
+    ud.select(cb, "ASIO|ASIO Fireface USB")
+    assert cb.itemData(1, Qt.ToolTipRole) == ae.ASIO_NOTE and not cb.itemData(2, Qt.ToolTipRole)
+    assert cb.toolTip() == ae.ASIO_NOTE
+    cb.setCurrentIndex(2)
+    assert cb.toolTip() == ""
+
+
 def make_pdf(name, n=4):
     """PDF di prova: n pagine A4 orizzontali, ognuna di un colore diverso con il suo numero."""
     from PySide6.QtCore import QMarginsF, QRectF
@@ -10185,6 +10205,7 @@ if __name__ == "__main__":
     check("Ingresso audio: una scheda, un solo flusso condiviso (bus, ducking)", t_input_shared_card)
     check("Schede occupate da altri programmi: visibili anche se PortAudio non le elenca", t_busy_hidden_devices)
     check("Bus su un'altra scheda: le mandate arrivano", lambda: t_bus_other_card(w))
+    check("ASIO: avviso del limite di un flusso, consiglio WASAPI", t_asio_note)
     check("Video senza traccia audio: scorre (precaricato e no)", lambda: t_video_no_audio(w))
     check("Normalizza: LUFS delle cue, correzione relativa del volume, misuratore in tempo reale", lambda: t_normalize(w))
     check("durante il play: ispettore fermo sulla cue scelta, marker creati e spostati, «Ricomincia da qui»", lambda: t_markers_live(w))

@@ -258,7 +258,8 @@ class Ducker:
             raise err
         except Exception as e:
             if gen == self._gen:
-                self.error = tr("Impossibile aprire l'ingresso «{0}»: {1}", self.name, e)
+                from .audio_engine import asio_hint
+                self.error = tr("Impossibile aprire l'ingresso «{0}»: {1}", self.name, e) + asio_hint(dev)
             return False
 
     def close(self):

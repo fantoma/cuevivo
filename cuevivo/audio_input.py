@@ -244,7 +244,8 @@ class LiveInput:
             raise err
         except Exception as e:
             if gen == self._gen:
-                self.error = tr("Impossibile aprire l'ingresso: {0}", e)
+                from .audio_engine import asio_hint
+                self.error = tr("Impossibile aprire l'ingresso: {0}", e) + asio_hint(dev)
 
     def close(self):
         self._gen += 1

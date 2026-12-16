@@ -523,6 +523,11 @@ class SettingsDialog(QDialog):
         # schede che un altro programma (di solito PipeWire/PulseAudio) tiene aperte: visibili ma non sceglibili
         add_busy(self.dev, skip=cur or "", busy=busy)
         self.dev.setCurrentIndex(max(0, i))
+        from .ui_devices import mark_asio
+        mark_asio(self.dev)                     # ASIO: un solo flusso alla volta (suggerimento: WASAPI)
+        if not self.dev.property("asio_hint"):
+            self.dev.setProperty("asio_hint", True)
+            self.dev.currentIndexChanged.connect(lambda _i: mark_asio(self.dev))
         # canali per scheda (0 = automatico)
         while self.ch_grid.count():
             it = self.ch_grid.takeAt(0)
