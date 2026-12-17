@@ -111,30 +111,74 @@ def probe(path):
 LAST_PROBE_ERROR = ""      # ultimo errore di ffprobe (diagnostica)
 
 
-def _probe_wav(path):
-    """Informazioni di un WAV PCM letto con il modulo wave di Python (None se non è un WAV leggibile)."""
-    import wave
+def read_wav(path, frames=None):
+    """Legge un WAV PCM o float senza ffmpeg: (canali, byte per campione, frequenza, float?, n. fotogrammi,
+    dati grezzi) oppure None. Legge anche l'intestazione WAVE_FORMAT_EXTENSIBLE (più di 2 canali, molti file
+    a 24 bit), che il modulo «wave» di Python prima della 3.12 rifiuta. frames=0: solo le informazioni."""
+    import struct
     try:
-        with wave.open(path, "rb") as w:
-            ch, sr, n = w.getnchannels(), w.getframerate(), w.getnframes()
-    except Exception:
+        with open(path, "rb") as f:
+            head = f.read(12)
+            if len(head) < 12 or head[:4] not in (b"RIFF", b"RF64") or head[8:12] != b"WAVE":
+                return None
+            fmt = None
+            while True:
+                ck = f.read(8)
+                if len(ck) < 8:
+                    return None
+                cid, size = ck[:4], struct.unpack("<I", ck[4:])[0]
+                if cid == b"fmt ":
+                    body = f.read(size + (size & 1))
+                    tag, ch, rate = struct.unpack("<HHI", body[:8])
+                    bits = struct.unpack("<H", body[14:16])[0]
+                    if tag == 0xFFFE and len(body) >= 26:          # EXTENSIBLE: il formato vero è nel GUID
+                        tag = struct.unpack("<H", body[24:26])[0]
+                    if tag not in (1, 3) or ch <= 0 or rate <= 0 or bits % 8:
+                        return None
+                    fmt = (ch, bits // 8, rate, tag == 3)
+                elif cid == b"data":
+                    if fmt is None:
+                        return None
+                    ch, width, rate, is_float = fmt
+                    if size in (0, 0xFFFFFFFF):                    # RF64 / scritto in diretta: fino alla fine
+                        pos = f.tell()
+                        f.seek(0, 2)
+                        size = f.tell() - pos
+                        f.seek(pos)
+                    n = size // (ch * width)
+                    if frames == 0:
+                        return ch, width, rate, is_float, n, b""
+                    want = n if frames is None else min(n, frames)
+                    return ch, width, rate, is_float, n, f.read(want * ch * width)
+                else:
+                    f.seek(size + (size & 1), 1)
+    except (OSError, struct.error):
         return None
-    if ch <= 0 or sr <= 0:
+
+
+def _probe_wav(path):
+    """Informazioni di un WAV PCM letto senza ffmpeg (None se non è un WAV leggibile)."""
+    w = read_wav(path, 0)
+    if w is None:
         return None
+    ch, _width, sr, _fl, n, _raw = w
     return {"duration": n / float(sr), "has_audio": True, "has_video": False, "width": 0, "height": 0,
             "channels": ch, "layout": "mono" if ch == 1 else ("stereo" if ch == 2 else "")}
 
 
 def _decode_wav(path, sr=SR):
-    """Decodifica un WAV PCM (8/16/24/32 bit) in int16 (n, canali), ricampionato a sr. None se non riesce."""
-    import wave
-    try:
-        with wave.open(path, "rb") as w:
-            ch, width, rate, n = w.getnchannels(), w.getsampwidth(), w.getframerate(), w.getnframes()
-            raw = w.readframes(n)
-    except Exception:
+    """Decodifica un WAV PCM (8/16/24/32 bit) o float (32/64 bit) in int16 (n, canali), ricampionato a sr. None
+    se non riesce."""
+    w = read_wav(path)
+    if w is None:
         return None
-    if width == 1:
+    ch, width, rate, is_float, _n, raw = w
+    raw = raw[: len(raw) // (ch * width) * (ch * width)]      # solo fotogrammi interi
+    if is_float:
+        if width not in (4, 8):
+            return None
+        x = np.frombuffer(raw, "<f4" if width == 4 else "<f8").astype(np.float32)
+    elif width == 1:
         x = (np.frombuffer(raw, np.uint8).astype(np.float32) - 128.0) / 128.0
     elif width == 2:
         x = np.frombuffer(raw, "<i2").astype(np.float32) / 32768.0

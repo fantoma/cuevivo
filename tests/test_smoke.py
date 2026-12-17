@@ -8823,9 +8823,20 @@ def t_audio_channel_order():
     subprocess.run([FFMPEG, "-v", "error", "-y"] + ins + [
         "-filter_complex", "[0][1][2][3][4][5]join=inputs=6:channel_layout=6.0[a]", "-map", "[a]",
         "-c:a", "pcm_s16le", path], check=True, capture_output=True)
-    import wave
-    with wave.open(path) as wf:                         # l'ordine vero delle tracce nel file
-        ref = np.frombuffer(wf.readframes(48000), dtype=np.int16).reshape(-1, 6).astype(np.float32)
+    # l'ordine vero delle tracce nel file, letto a mano: il modulo «wave» di Python prima della 3.12 non legge
+    # l'intestazione WAVE_FORMAT_EXTENSIBLE (65534) che ffmpeg scrive per più di 2 canali
+    import struct
+    with open(path, "rb") as f:
+        raw = f.read()
+    pos, data = 12, b""
+    while pos + 8 <= len(raw):
+        cid, size = raw[pos:pos + 4], struct.unpack("<I", raw[pos + 4:pos + 8])[0]
+        if cid == b"data":
+            data = raw[pos + 8:pos + 8 + size]
+            break
+        pos += 8 + size + (size & 1)
+    assert data, "data chunk"
+    ref = np.frombuffer(data[:48000 * 12], dtype=np.int16).reshape(-1, 6).astype(np.float32)
     want = [int(np.argmax(np.abs(np.fft.rfft(ref[:, c])))) for c in range(6)]
     assert sorted(want) == [100, 200, 300, 400, 500, 600], want
     for dec in (decode_audio_cached, decode_audio):
@@ -8833,6 +8844,20 @@ def t_audio_channel_order():
         assert a.shape[1] == 6, a.shape
         peaks = [int(np.argmax(np.abs(np.fft.rfft(a[:48000, c])))) for c in range(6)]
         assert peaks == want, (dec.__name__, peaks, want)
+    # senza ffmpeg: Cuevivo legge da sé anche i WAV «extensible» (6 canali, 24 bit, float), qualunque Python
+    from cuevivo import media as _m
+    for codec in ("pcm_s16le", "pcm_s24le", "pcm_f32le"):
+        p2 = os.path.join(TMP, f"sei_{codec}.wav")
+        subprocess.run([FFMPEG, "-v", "error", "-y", "-i", path, "-c:a", codec, p2], check=True, capture_output=True)
+        with open(p2, "rb") as f:
+            assert f.read(22)[20:22] == b"\xfe\xff", codec            # intestazione WAVE_FORMAT_EXTENSIBLE
+        info = _m._probe_wav(p2)
+        assert info and info["channels"] == 6 and abs(info["duration"] - 1.0) < 0.01, (codec, info)
+        a = _m._decode_wav(p2, 48000).astype(np.float32)
+        assert a.shape == (48000, 6), (codec, a.shape)
+        peaks = [int(np.argmax(np.abs(np.fft.rfft(a[:, c])))) for c in range(6)]
+        assert peaks == want, (codec, peaks, want)
+        assert abs(float(np.abs(a).max()) / 32767 - float(np.abs(ref).max()) / 32768) < 0.01, codec
 
 
 def t_audio_late_blocks():
