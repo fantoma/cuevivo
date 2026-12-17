@@ -3,7 +3,7 @@
 ; Prende la cartella creata da PyInstaller (dist\Cuevivo) e produce dist\Cuevivo-<versione>-windows-setup.exe
 
 #ifndef AppVersion
-  #define AppVersion "1.0.53"
+  #define AppVersion "1.0.54"
 #endif
 #define Root "..\.."
 
