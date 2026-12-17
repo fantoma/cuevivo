@@ -9053,7 +9053,8 @@ def t_busy_hidden_devices():
     with open(_os.path.join(root, "proc", "1521", "status"), "w") as f:
         f.write("Name:\tpulseaudio\nTgid:\t1520\nPid:\t1521\n")
     _os.makedirs(_os.path.join(root, "proc", str(_os.getpid()), "fd"))
-    _os.symlink("/dev/snd/pcmC0D0c", _os.path.join(root, "proc", str(_os.getpid()), "fd", "17"))
+    if sys.platform.startswith("linux"):              # su Windows i collegamenti simbolici chiedono permessi
+        _os.symlink("/dev/snd/pcmC0D0c", _os.path.join(root, "proc", str(_os.getpid()), "fd", "17"))
     pcm(0, 8, "p", "HDMI 2", owner=_os.getpid())      # Cuevivo stesso: non è «occupata»
     pcm(2, 0, "p", "USB Audio")
     pcm(2, 0, "c", "USB Audio", owner=1)              # ingresso della Scarlett occupato da un altro
@@ -9073,6 +9074,21 @@ def t_busy_hidden_devices():
                     dv("default", 32, 32)]
     real_sd, real_root, real_proc = ae.sd, ae.ASOUND, ae.PROC
     ae.sd, ae.ASOUND, ae.PROC = FakeSd, root, _os.path.join(root, "proc")
+    if not sys.platform.startswith("linux"):
+        # /proc/asound c'è solo su Linux: altrove nessuna scheda «occupata», ma le voci del sistema restano in cima
+        try:
+            assert ae.busy_devices() == [] and ae.busy_devices("input") == []
+            from cuevivo.system import IS_WIN
+            if not IS_WIN:                               # Windows tiene solo WASAPI/ASIO se ci sono: qui no
+                assert [d["name"] for d in ae.list_devices()[:2]] == ["default", "pulse"]
+            cb = QComboBox()
+            cb.addItem("progetto", "")
+            ud.select(cb, "ALSA|HDA Intel PCH: HDMI 1")
+            assert cb.currentData() == "ALSA|HDA Intel PCH: HDMI 1" and "HDMI 1" in cb.currentText()
+            assert "output" in ae.device_report(None)
+        finally:
+            ae.sd, ae.ASOUND, ae.PROC = real_sd, real_root, real_proc
+        return
     try:
         busy = ae.busy_devices()
         assert [(b["name"], b["hw"]) for b in busy] == [("HDA Intel PCH: HDMI 1", "hw:0,7"),
