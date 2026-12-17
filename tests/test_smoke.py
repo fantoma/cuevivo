@@ -8837,12 +8837,17 @@ def t_audio_channel_order():
         pos += 8 + size + (size & 1)
     assert data, "data chunk"
     ref = np.frombuffer(data[:48000 * 12], dtype=np.int16).reshape(-1, 6).astype(np.float32)
-    want = [int(np.argmax(np.abs(np.fft.rfft(ref[:, c])))) for c in range(6)]
+    def hz(x):
+        """Frequenza principale (Hz, arrotondata a 10) dalla lunghezza vera: ffmpeg di alcuni sistemi (macOS su
+        GitHub) scrive un po' meno di 1 s, e la posizione nella FFT non vale più 1 Hz."""
+        k = int(np.argmax(np.abs(np.fft.rfft(x))))
+        return int(round(k * 48000.0 / len(x) / 10.0)) * 10
+    want = [hz(ref[:, c]) for c in range(6)]
     assert sorted(want) == [100, 200, 300, 400, 500, 600], want
     for dec in (decode_audio_cached, decode_audio):
         a = np.asarray(dec(path, 48000, 6), dtype=np.float32)
         assert a.shape[1] == 6, a.shape
-        peaks = [int(np.argmax(np.abs(np.fft.rfft(a[:48000, c])))) for c in range(6)]
+        peaks = [hz(a[:48000, c]) for c in range(6)]
         assert peaks == want, (dec.__name__, peaks, want)
     # senza ffmpeg: Cuevivo legge da sé anche i WAV «extensible» (6 canali, 24 bit, float), qualunque Python
     from cuevivo import media as _m
@@ -8852,10 +8857,10 @@ def t_audio_channel_order():
         with open(p2, "rb") as f:
             assert f.read(22)[20:22] == b"\xfe\xff", codec            # intestazione WAVE_FORMAT_EXTENSIBLE
         info = _m._probe_wav(p2)
-        assert info and info["channels"] == 6 and abs(info["duration"] - 1.0) < 0.01, (codec, info)
+        assert info and info["channels"] == 6 and abs(info["duration"] - len(ref) / 48000.0) < 0.01, (codec, info)
         a = _m._decode_wav(p2, 48000).astype(np.float32)
-        assert a.shape == (48000, 6), (codec, a.shape)
-        peaks = [int(np.argmax(np.abs(np.fft.rfft(a[:, c])))) for c in range(6)]
+        assert a.shape == (len(ref), 6), (codec, a.shape, len(ref))
+        peaks = [hz(a[:, c]) for c in range(6)]
         assert peaks == want, (codec, peaks, want)
         assert abs(float(np.abs(a).max()) / 32767 - float(np.abs(ref).max()) / 32768) < 0.01, codec
 
