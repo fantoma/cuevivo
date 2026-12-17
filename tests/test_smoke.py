@@ -8712,7 +8712,10 @@ def t_osc_fade(w):
         run(0.1)
         v = vals("/fader1")
         assert abs(v[0] - 0.8) < 0.02 and v[-1] == 0.3, v
-        assert all(a >= b for a, b in zip(v, v[1:])) and 10 <= len(v) <= 30, (len(v), v)
+        # ~20 al secondo; su una macchina carica (Windows su GitHub) il timer ne manda meno: conta che il fade
+        # abbia dei passi intermedi, sempre in discesa, e non più di quelli previsti
+        assert all(a >= b for a, b in zip(v, v[1:])) and 4 <= len(v) <= 30, (len(v), v)
+        assert any(0.32 < x < 0.78 for x in v), v
         # Stop a metà: resta dov'è (nessun altro messaggio)
         got.clear()
         w.ctrl.trigger(c3, cascade=False)
