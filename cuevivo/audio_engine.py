@@ -440,6 +440,9 @@ ASIO_NOTE = tr("Con ASIO un programma può usare una sola scheda alla volta: Cue
                "limite.")
 
 
+TIMING_CLOCK = time.perf_counter     # orologio dei «blocchi in ritardo» (i test lo sostituiscono)
+
+
 def asio_inputs(dev):
     """Ingressi di una scheda ASIO (0 per le altre o senza ingressi): con ASIO l'uscita si apre in full duplex,
     perché un secondo flusso (solo ingresso) non si aprirebbe."""
@@ -1186,7 +1189,7 @@ class AudioEngine:
     def _note_timing(o, frames):
         """Ritardo fra un blocco e il successivo oltre la durata del blocco: il thread audio è partito tardi.
         Se il ritardo supera la latenza della scheda, l'audio si interrompe anche senza «underrun»."""
-        now = time.perf_counter()
+        now = TIMING_CLOCK()
         prev, o._cb_prev = o._cb_prev, now
         if not prev:
             return

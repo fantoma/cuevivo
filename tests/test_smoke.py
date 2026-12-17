@@ -8867,18 +8867,28 @@ def t_audio_channel_order():
 
 def t_audio_late_blocks():
     """Diagnostica: blocchi chiesti in ritardo dalla scheda (thread audio partito tardi), contati e misurati."""
-    import time as _t
+    # orologio simulato: con sleep() veri, su una macchina carica (macOS su GitHub) anche il blocco «puntuale»
+    # arrivava in ritardo di oltre 10 ms
     from types import SimpleNamespace
-    from cuevivo.audio_engine import SR, AudioEngine
-    o = SimpleNamespace(late=0, late_max=0.0, late_at=0.0, _cb_prev=0.0)
-    blk = 1024
-    AudioEngine._note_timing(o, blk)                  # il primo blocco: solo il riferimento
-    _t.sleep(blk / SR)
-    AudioEngine._note_timing(o, blk)                  # puntuale
-    assert o.late == 0, o.late
-    _t.sleep(blk / SR + 0.12)                         # 120 ms di ritardo
-    AudioEngine._note_timing(o, blk)
-    assert o.late == 1 and 0.1 < o.late_max < 0.3 and o.late_at > 0, (o.late, o.late_max)
+    from cuevivo import audio_engine as ae
+    SR, blk = ae.SR, 1024
+    clock = {"t": 1000.0}
+    real = ae.TIMING_CLOCK
+    ae.TIMING_CLOCK = lambda: clock["t"]
+    try:
+        o = SimpleNamespace(late=0, late_max=0.0, late_at=0.0, _cb_prev=0.0)
+        ae.AudioEngine._note_timing(o, blk)               # il primo blocco: solo il riferimento
+        clock["t"] += blk / SR + 0.004                    # puntuale (4 ms di scarto normale)
+        ae.AudioEngine._note_timing(o, blk)
+        assert o.late == 0, o.late
+        clock["t"] += blk / SR + 0.12                     # 120 ms di ritardo
+        ae.AudioEngine._note_timing(o, blk)
+        assert o.late == 1 and abs(o.late_max - 0.12) < 1e-6 and o.late_at > 0, (o.late, o.late_max)
+        clock["t"] += blk / SR                            # di nuovo puntuale: il conto non cresce
+        ae.AudioEngine._note_timing(o, blk)
+        assert o.late == 1, o.late
+    finally:
+        ae.TIMING_CLOCK = real
 
 
 
