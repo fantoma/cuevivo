@@ -49,7 +49,7 @@ class BusView:
 
     def __getattr__(self, k):
         d = self.__dict__["d"]
-        if k in ("matrix", "out_levels", "fx"):
+        if k in ("matrix", "out_levels", "fx", "phase_inv"):
             v = d.get(k)
             if not isinstance(v, list):
                 v = d[k] = []

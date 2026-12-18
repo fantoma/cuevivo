@@ -999,11 +999,12 @@ class RoutedVoice(_CurvesMixin):
             return preview_matrix(n_src, n_out, int(pv.get("ch_l", 1)), int(pv.get("ch_r", 2))) * trim
         ov = self._aud_override(n_out) if self._aud_override else None
         if ov is None:
-            return build_gains(c.matrix, c.out_levels, n_src, n_out) * trim
+            return build_gains(c.matrix, c.out_levels, n_src, n_out, c.phase_inv) * trim
         lvl, mat, lev = ov
         base = db_to_lin(c.level_db)
         # il livello base è già nell'inviluppo della voce: qui va solo il rapporto
-        return build_gains(mat, lev, n_src, n_out) * (db_to_lin(lvl) / base if base > 1e-6 else 0.0) * trim
+        return build_gains(mat, lev, n_src, n_out, c.phase_inv) * \
+            (db_to_lin(lvl) / base if base > 1e-6 else 0.0) * trim
 
     def _start_voice(self, data, silent=False, paused=False, voice=None):
         c = self.cue
@@ -1038,7 +1039,8 @@ class RoutedVoice(_CurvesMixin):
             r = lambda x: None if x is None else round(x, 2)
             ov = repr((r(lvl), [[r(x) for x in row] for row in mat], [r(x) for x in lev]))
         pv = repr(sorted(self.ctrl.audio.preview.items())) if self.pfl else ""
-        return (c.audio_device, repr(c.matrix), repr(c.out_levels), c.level_db, ov, round(self.trim_gain, 4), pv)
+        return (c.audio_device, repr(c.matrix), repr(c.out_levels), repr(getattr(c, "phase_inv", [])), c.level_db, ov,
+                round(self.trim_gain, 4), pv)
 
     def _update_route(self):
         if self.voice is not None:

@@ -29,17 +29,17 @@ TYPE_ICONS = {
 
 # campi salvati nei preset (per tipo di preset)
 PRESET_KINDS = {
-    "audio": ["level_db", "fade_in", "fade_out", "matrix", "out_levels", "curve", "fx", "sends"],
+    "audio": ["level_db", "fade_in", "fade_out", "matrix", "out_levels", "phase_inv", "curve", "fx", "sends"],
     "visual": ["crop_l", "crop_t", "crop_r", "crop_b", "rotation", "off_x", "off_y", "scale", "scale_x", "scale_y", "warp",
                "opacity", "fit", "mask", "mask_space", "mask_invert", "op_curve"],
     # bus effetti (vedi buses.py): rack, matrice d'uscita, volume e mute
-    "bus": ["fx", "matrix", "out_levels", "level_db", "mute", "trims", "input"],
+    "bus": ["fx", "matrix", "out_levels", "phase_inv", "level_db", "mute", "trims", "input"],
     # cue Orologio: tutti i suoi parametri (anche il tipo di orologio) — riempito sotto, dopo Cue.FIELDS
     "clock": [],
 }
 # «Copia da un'altra cue»: campi delle schede Audio e Video / Immagine dell'ispettore, e tipi che le hanno
 COPY_TABS = {
-    "audio": {"fields": ["level_db", "audio_device", "matrix", "out_levels", "out_trim_db", "duck_db",
+    "audio": {"fields": ["level_db", "audio_device", "matrix", "out_levels", "phase_inv", "out_trim_db", "duck_db",
                          "video_audio"],
               "types": ("audio", "video", "live")},
     "visual": {"fields": ["layer", "opacity", "fit", "crop_l", "crop_t", "crop_r", "crop_b", "rotation", "off_x",
@@ -157,7 +157,7 @@ class Cue:
         "markers": [],
         # uscita audio (audio e video): scheda ("" = predefinita), matrice sorgente×uscita in dB
         # (None = incrocio spento; lista vuota = routing predefinito), volume per uscita in dB
-        "audio_device": "", "matrix": [], "out_levels": [],
+        "audio_device": "", "matrix": [], "out_levels": [], "phase_inv": [],
         "video_audio": "engine",   # video: "engine" = motore Cuevivo, "system" = lettore di sistema
         # video: tenuto pronto in anticipo (file aperto, fermo sul primo fotogramma) e loop senza attesa
         "preload": True,

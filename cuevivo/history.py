@@ -257,7 +257,7 @@ def _field_labels():
         "fade_in": tr("fade in"), "fade_out": tr("fade out"), "curve": tr("curva"),
         "start": tr("inizio"), "end": tr("fine"), "loop": tr("loop"), "loop_start": tr("loop"),
         "loop_end": tr("loop"), "loop_count": tr("loop"), "audio_device": tr("scheda audio"),
-        "matrix": tr("matrice"), "out_levels": tr("livelli delle uscite"), "duck_db": "ducking",
+        "matrix": tr("matrice"), "out_levels": tr("livelli delle uscite"), "phase_inv": tr("fase dei canali"), "duck_db": "ducking",
         "pfl": "PFL", "preload": tr("precarica"), "layer": "layer", "opacity": tr("opacità"),
         "fit": tr("adattamento"), "duration": tr("durata"), "crop_l": "crop", "crop_t": "crop",
         "crop_r": "crop", "crop_b": "crop", "off_x": tr("posizione"), "off_y": tr("posizione"),

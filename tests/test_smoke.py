@@ -9569,6 +9569,52 @@ def t_fs_blank_freeze(w):
     run(0.2)
 
 
+
+def t_matrix_phase(w):
+    """Matrice audio: fase invertita dei singoli canali d'ingresso (colonna «Ø»), nelle cue e nei bus; segue
+    preset e «Copia da un'altra cue»; cambiata durante la riproduzione vale subito."""
+    import numpy as _np
+    from PySide6.QtCore import QPointF, Qt
+    from PySide6.QtGui import QMouseEvent
+    from cuevivo.audio_engine import build_gains, BusRuntime
+    from cuevivo.model import COPY_TABS, PRESET_KINDS, copy_tab
+    from cuevivo.ui_matrix import MatrixEditor
+    g = build_gains(None, None, 2, 2, [1])
+    assert g[0, 0] > 0.9 and g[1, 1] < -0.9 and abs(g[0, 1]) < 1e-6, g      # solo il canale 2 cambia segno
+    assert (build_gains(None, None, 2, 2) >= 0).all()
+    assert "phase_inv" in PRESET_KINDS["audio"] and "phase_inv" in PRESET_KINDS["bus"]
+    assert "phase_inv" in COPY_TABS["audio"]["fields"]
+    sh = Show()
+    sh.settings["output_fullscreen"] = False
+    c = Cue("audio", number="1", name="Tono", file=tone("fase.wav", sec=3))       # mono: 1 canale → 2 uscite
+    d = Cue("audio", number="2", name="Altra", file=c.file)
+    sh.cues = [c, d]
+    w._set_show(sh)
+    run(0.2)
+    me = MatrixEditor(c, 1, ["M"], 2)                         # clic su «Ø» del canale
+    pos = me._phase_rect(0).center()
+    me.mousePressEvent(QMouseEvent(QMouseEvent.MouseButtonPress, pos, me.mapToGlobal(pos.toPoint()),
+                                   Qt.LeftButton, Qt.LeftButton, Qt.NoModifier))
+    assert c.phase_inv == [0], c.phase_inv
+    assert me._cell_at(QPointF(pos.x(), pos.y())) is None     # la colonna «Ø» non è una cella della matrice
+    me.repaint()
+    w.ctrl.start_cue(c, cascade=False)
+    run(0.3)
+    inst = w.ctrl.instances[c.id]
+    mtx = _np.asarray(inst.voice.mtx)
+    assert mtx.max() <= 0 and mtx.min() < -0.5, mtx                   # verso tutte e due le uscite
+    c.phase_inv = []                                          # cambiata mentre suona: subito
+    inst._update_route()
+    run(0.1)
+    assert (_np.asarray(inst.voice.mtx) >= 0).all()
+    w.ctrl.stop_all(0)
+    c.phase_inv = [0]
+    copy_tab(c, d, "audio")
+    assert d.phase_inv == [0] and d.phase_inv is not c.phase_inv
+    rt = BusRuntime({"id": "b", "fx": [], "matrix": [], "out_levels": [], "phase_inv": [0]}, None)
+    assert rt.gains(2)[0, 0] < 0 < rt.gains(2)[1, 1]
+
+
 def make_pdf(name, n=4):
     """PDF di prova: n pagine A4 orizzontali, ognuna di un colore diverso con il suo numero."""
     from PySide6.QtCore import QMarginsF, QRectF
@@ -10655,6 +10701,7 @@ if __name__ == "__main__":
     check("Anteprima: pagina del PDF selezionato sul totale del file", lambda: t_pdf_preview_badge(w))
     check("Cue con file: crearla vuota e scegliere il file dopo", lambda: t_empty_media_cue(w))
     check("Schermo intero: Blank e Freeze in uscita", lambda: t_fs_blank_freeze(w))
+    check("Matrice audio: fase invertita dei canali d\u2019ingresso", lambda: t_matrix_phase(w))
     check("Video senza traccia audio: scorre (precaricato e no)", lambda: t_video_no_audio(w))
     check("Normalizza: LUFS delle cue, correzione relativa del volume, misuratore in tempo reale", lambda: t_normalize(w))
     check("durante il play: ispettore fermo sulla cue scelta, marker creati e spostati, «Ricomincia da qui»", lambda: t_markers_live(w))

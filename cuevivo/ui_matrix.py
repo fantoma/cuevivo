@@ -22,6 +22,7 @@ class MatrixEditor(QWidget):
     changed = Signal()
     CW, CH = 46, 26          # cella
     LW, HH = 58, 24          # colonna etichette, riga intestazione
+    PW = 24                  # colonna «Ø»: fase invertita del canale d'ingresso
     GAP = 8                  # spazio prima della riga dei volumi d'uscita
 
     def __init__(self, cue, n_src, labels, n_out, parent=None):
@@ -39,7 +40,7 @@ class MatrixEditor(QWidget):
         return self.locked_fn() if self.locked_fn else None
 
     def _fix_size(self):
-        w = self.LW + self.n_out * self.CW + 2
+        w = self.LW + self.PW + self.n_out * self.CW + 2
         h = self.HH + (self.n_src + 1) * self.CH + self.GAP + 2
         self.setFixedSize(w, h)
 
@@ -56,6 +57,26 @@ class MatrixEditor(QWidget):
         m, lv = self._eff()
         self.cue.matrix = [list(r) for r in m]
         self.cue.out_levels = list(lv)
+
+    def _inv(self):
+        """Canali d'ingresso (da 0) con la fase invertita."""
+        return [int(x) for x in (getattr(self.cue, "phase_inv", None) or [])]
+
+    def _toggle_phase(self, r):
+        inv = set(self._inv())
+        inv ^= {r}
+        self.cue.phase_inv = sorted(inv)
+        self.update()
+        self.changed.emit()
+
+    def _phase_rect(self, r):
+        return QRectF(self.LW + 1, self.HH + r * self.CH + 1, self.PW - 2, self.CH - 2)
+
+    def _phase_at(self, pos):
+        x, y = pos.x() - self.LW, pos.y() - self.HH
+        if 0 <= x < self.PW and 0 <= y < self.n_src * self.CH:
+            return int(y // self.CH)
+        return None
 
     def _get(self, cell):
         m, lv = self._eff()
@@ -76,12 +97,12 @@ class MatrixEditor(QWidget):
 
     # ------------------------------------------------ geometria
     def _cell_rect(self, r, o):
-        x = self.LW + o * self.CW
+        x = self.LW + self.PW + o * self.CW
         y = self.HH + (self.n_src * self.CH + self.GAP if r == "out" else r * self.CH)
         return QRectF(x + 1, y + 1, self.CW - 2, self.CH - 2)
 
     def _cell_at(self, pos):
-        x, y = pos.x() - self.LW, pos.y() - self.HH
+        x, y = pos.x() - self.LW - self.PW, pos.y() - self.HH
         if x < 0 or y < 0:
             return None
         o = int(x // self.CW)
@@ -107,10 +128,20 @@ class MatrixEditor(QWidget):
         p.setFont(fb)
         p.setPen(QColor(170, 170, 185))
         for o in range(self.n_out):
-            p.drawText(QRectF(self.LW + o * self.CW, 0, self.CW, self.HH), Qt.AlignCenter, tr("Out {0}", o + 1))
+            p.drawText(QRectF(self.LW + self.PW + o * self.CW, 0, self.CW, self.HH), Qt.AlignCenter,
+                       tr("Out {0}", o + 1))
+        p.drawText(QRectF(self.LW, 0, self.PW, self.HH), Qt.AlignCenter, "Ø")
+        inv = set(self._inv())
         for r in range(self.n_src):
             p.drawText(QRectF(4, self.HH + r * self.CH, self.LW - 8, self.CH),
                        Qt.AlignVCenter | Qt.AlignLeft, self.labels[r] if r < len(self.labels) else str(r + 1))
+        for r in range(self.n_src):                     # fase: arancione = invertita
+            rect = self._phase_rect(r)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(210, 110, 30) if r in inv else QColor(38, 40, 48))
+            p.drawRoundedRect(rect, 3, 3)
+            p.setPen(QColor(255, 255, 255) if r in inv else QColor(90, 92, 105))
+            p.drawText(rect, Qt.AlignCenter, "Ø")
         p.setPen(QColor(255, 200, 90))
         p.drawText(QRectF(4, self.HH + self.n_src * self.CH + self.GAP, self.LW - 8, self.CH),
                    Qt.AlignVCenter | Qt.AlignLeft, tr("Vol. out"))
@@ -140,7 +171,7 @@ class MatrixEditor(QWidget):
                 p.drawText(rect, Qt.AlignCenter, fmt_db(db))
         p.setPen(QPen(QColor(70, 72, 84), 1))
         y = self.HH + self.n_src * self.CH + self.GAP / 2
-        p.drawLine(int(self.LW), int(y), int(self.width() - 2), int(y))
+        p.drawLine(int(self.LW + self.PW), int(y), int(self.width() - 2), int(y))
         if self._locked():
             p.fillRect(self.rect(), QColor(80, 160, 255, 28))
             p.setPen(QPen(QColor(80, 200, 255), 2))
@@ -157,6 +188,13 @@ class MatrixEditor(QWidget):
         QToolTip.showText(e.globalPosition().toPoint(), tr("{0}: {1} dB", what, fmt_db(db, tr('spento'))), self)
 
     def mousePressEvent(self, e):
+        ph = self._phase_at(e.position())
+        if ph is not None and e.button() == Qt.LeftButton:
+            if self._locked():
+                QToolTip.showText(e.globalPosition().toPoint(), self._locked(), self)
+                return
+            self._toggle_phase(ph)                     # clic su «Ø»: fase invertita sì / no
+            return
         cell = self._cell_at(e.position())
         if cell is None:
             return
@@ -174,7 +212,13 @@ class MatrixEditor(QWidget):
     def mouseMoveEvent(self, e):
         cell = self._cell_at(e.position())
         if not self.drag:
-            if cell is not None:
+            ph = self._phase_at(e.position())
+            if ph is not None:
+                name = self.labels[ph] if ph < len(self.labels) else ph + 1
+                QToolTip.showText(e.globalPosition().toPoint(),
+                                  tr("Fase del canale {0}: {1} (clic per cambiare)", name,
+                                     tr("invertita") if ph in self._inv() else tr("normale")), self)
+            elif cell is not None:
                 self._tip(e, cell)
             return
         c0, y0, db0, moved = self.drag

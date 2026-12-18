@@ -180,14 +180,17 @@ def effective_levels(levels, n_out):
     return [float(lv[o]) if o < len(lv) and lv[o] is not None else 0.0 for o in range(n_out)]
 
 
-def build_gains(matrix, levels, n_src, n_out):
-    """Matrice di guadagni lineari (n_src × n_out) pronta per il mixer."""
+def build_gains(matrix, levels, n_src, n_out, phase_inv=None):
+    """Matrice di guadagni lineari (n_src × n_out) pronta per il mixer. phase_inv: canali d'ingresso (indici da
+    0) con la fase invertita: la loro riga cambia di segno, verso tutte le uscite."""
     m = effective_matrix(matrix, n_src, n_out)
     lv = effective_levels(levels, n_out)
+    inv = set(int(x) for x in (phase_inv or ()) if str(x).lstrip("-").isdigit())
     g = np.zeros((max(1, n_src), max(1, n_out)), np.float32)
     for s in range(n_src):
+        sign = -1.0 if s in inv else 1.0
         for o in range(n_out):
-            g[s, o] = db_lin(m[s][o]) * db_lin(lv[o])
+            g[s, o] = sign * db_lin(m[s][o]) * db_lin(lv[o])
     return g
 
 
@@ -677,7 +680,7 @@ class BusRuntime:
     def gains(self, C):
         g = self._gcache.get(C)
         if g is None:
-            g = build_gains(self.spec.get("matrix"), self.spec.get("out_levels"), 2, C)
+            g = build_gains(self.spec.get("matrix"), self.spec.get("out_levels"), 2, C, self.spec.get("phase_inv"))
             self._gcache[C] = g
         return g
 
