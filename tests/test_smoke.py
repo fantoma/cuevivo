@@ -9420,6 +9420,52 @@ def _tr2(*a):
     return tr(*a)
 
 
+
+def t_empty_media_cue(w):
+    """Nuova cue con file (audio, video, immagine, PDF) senza sceglierlo: si può crearla vuota e scegliere il file
+    dopo nell'ispettore; Annulla non crea nulla; il GO su una cue senza file non si blocca."""
+    from cuevivo.model import Show
+    from cuevivo.window import editing
+    sh = Show()
+    sh.settings["output_fullscreen"] = False
+    w._set_show(sh)
+    run(0.2)
+    real_dlg, real_ask = editing.QFileDialog.getOpenFileNames, type(w)._ask_empty_cue
+    answer = {"v": False}
+    editing.QFileDialog.getOpenFileNames = staticmethod(lambda *a, **k: ([], ""))
+    type(w)._ask_empty_cue = lambda self, ctype: answer["v"]
+    try:
+        w.add_cue("audio")
+        assert w.show_data.cues == []                                   # Annulla: nessuna cue
+        answer["v"] = True
+        for t in ("audio", "video", "image", "pdf"):
+            w.add_cue(t)
+        assert [c.type for c in w.show_data.cues] == ["audio", "video", "image", "pdf"]
+        assert all(c.file == "" for c in w.show_data.cues)
+    finally:
+        editing.QFileDialog.getOpenFileNames = real_dlg
+        type(w)._ask_empty_cue = real_ask
+    c = w.show_data.cues[0]
+    w.ctrl.set_playhead(0)
+    w.go()                                                              # senza file: avviso, nessun errore
+    run(0.2)
+    assert c.id not in w.ctrl.instances
+    w._select_row(0)
+    run(0.2)
+    w.inspector._set_file(tone("dopo.wav", sec=1), reset=True)          # il file scelto dopo («Sfoglia…»)
+    run(0.2)
+    assert c.file.endswith("dopo.wav") and c.name == "dopo", (c.file, c.name)
+    from PySide6.QtWidgets import QMessageBox
+    box_ok = {}
+    real_exec = QMessageBox.exec
+    QMessageBox.exec = lambda self: box_ok.setdefault("text", self.text()) and 0
+    try:
+        assert w._ask_empty_cue("video") is False                       # la domanda vera: Annulla di base
+    finally:
+        QMessageBox.exec = real_exec
+    assert "file" in box_ok.get("text", ""), box_ok
+
+
 def make_pdf(name, n=4):
     """PDF di prova: n pagine A4 orizzontali, ognuna di un colore diverso con il suo numero."""
     from PySide6.QtCore import QMarginsF, QRectF
@@ -10504,6 +10550,7 @@ if __name__ == "__main__":
     check("macOS: ⌘⌫ elimina come Canc", lambda: t_mac_delete_key(w))
     check("Presenter: PagSu nel PDF = pagina precedente, dalla prima la cue precedente", lambda: t_pdf_presenter_prev(w))
     check("Anteprima: pagina del PDF selezionato sul totale del file", lambda: t_pdf_preview_badge(w))
+    check("Cue con file: crearla vuota e scegliere il file dopo", lambda: t_empty_media_cue(w))
     check("Video senza traccia audio: scorre (precaricato e no)", lambda: t_video_no_audio(w))
     check("Normalizza: LUFS delle cue, correzione relativa del volume, misuratore in tempo reale", lambda: t_normalize(w))
     check("durante il play: ispettore fermo sulla cue scelta, marker creati e spostati, «Ricomincia da qui»", lambda: t_markers_live(w))

@@ -616,9 +616,13 @@ class MediaTabsMixin:
             for k in kinds:
                 exts |= MEDIA_EXT[k]
             pat = " ".join("*" + e for e in sorted(exts))
-            start = os.path.dirname(cue.file) if cue.file else os.path.expanduser("~")
+            from ..appinfo import settings as app_settings
+            qs = app_settings()
+            # cue senza file (creata vuota): si parte dall'ultima cartella usata per le nuove cue
+            start = os.path.dirname(cue.file) if cue.file else qs.value("last_dir", os.path.expanduser("~"))
             path, _ = QFileDialog.getOpenFileName(self, tr("Scegli file"), start, tr("Media ({0});;Tutti (*)", pat))
             if path:
+                qs.setValue("last_dir", os.path.dirname(path))
                 self._set_file(path, reset=True)
 
         def typed():

@@ -2904,6 +2904,8 @@
   "⚠ {0}: master «{1}» perso — clic per promuovere": "⚠ {0}: glavna instanca »{1}« izgubljena — klik za povišanje",
   " · ⚠ {0} differenze hardware": " · ⚠ {0} razlik v strojni opremi",
   "◎ {0} di «{1}» ♥": "◎ {0} od »{1}« ♥",
+  "Nessun file scelto. Creare la cue {0} senza file e sceglierlo dopo nell'ispettore («Sfoglia…»)?": "Nobena datoteka ni izbrana. Ustvarim iztočnico {0} brez datoteke in jo izberem pozneje v inšpektorju (»Prebrskaj…«)?",
+  "Crea senza file": "Ustvari brez datoteke",
   "{0} cue duplicate": "{0} cue-jev podvojenih",
   "Cue con collegamenti": "Iztočnice s povezavami",
   "{0} ha {1} collegamenti nella scaletta. Cosa ne faccio?": "{0} ima v seznamu {1} povezav. Kaj naj naredim z njimi?",

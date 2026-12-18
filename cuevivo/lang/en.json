@@ -2904,6 +2904,8 @@
   "⚠ {0}: master «{1}» perso — clic per promuovere": "⚠ {0}: master “{1}” lost — click to promote",
   " · ⚠ {0} differenze hardware": " · ⚠ {0} hardware differences",
   "◎ {0} di «{1}» ♥": "◎ {0} of “{1}” ♥",
+  "Nessun file scelto. Creare la cue {0} senza file e sceglierlo dopo nell'ispettore («Sfoglia…»)?": "No file chosen. Create the {0} cue without a file and choose it later in the inspector (“Browse…”)?",
+  "Crea senza file": "Create without file",
   "{0} cue duplicate": "{0} cues duplicated",
   "Cue con collegamenti": "Cues with links",
   "{0} ha {1} collegamenti nella scaletta. Cosa ne faccio?": "{0} has {1} links in the cue list. What should I do with them?",

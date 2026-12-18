@@ -2904,6 +2904,8 @@
   "⚠ {0}: master «{1}» perso — clic per promuovere": "⚠ {0}: master «{1}» perso — clic per promuovere",
   " · ⚠ {0} differenze hardware": " · ⚠ {0} differenze hardware",
   "◎ {0} di «{1}» ♥": "◎ {0} di «{1}» ♥",
+  "Nessun file scelto. Creare la cue {0} senza file e sceglierlo dopo nell'ispettore («Sfoglia…»)?": "Nessun file scelto. Creare la cue {0} senza file e sceglierlo dopo nell'ispettore («Sfoglia…»)?",
+  "Crea senza file": "Crea senza file",
   "{0} cue duplicate": "{0} cue duplicate",
   "Cue con collegamenti": "Cue con collegamenti",
   "{0} ha {1} collegamenti nella scaletta. Cosa ne faccio?": "{0} ha {1} collegamenti nella scaletta. Cosa ne faccio?",

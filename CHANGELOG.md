@@ -130,3 +130,4 @@
 - macOS: deleting cues (Edit › Delete) also responds to ⌘⌫ (Cmd+Backspace), since Mac keyboards have no Delete (Canc) key.
 - Presenter mode: Page Up (and the presenter's "previous" key or mouse button) during a PDF cue goes to the previous page; on the first page it moves the playhead to the cue before the PDF. Without a running PDF it still moves the playhead back.
 - Output preview: when the selected cue is a PDF that is playing, the preview shows the page on screen over the total pages of the file, chosen or not (e.g. "p. 5 / 12"). Only in the preview, never on the output.
+- New audio, video, image or PDF cue: if no file is chosen in the file dialog, Cuevivo offers to create the cue without a file; the file can be chosen later in the inspector ("Browse…", which starts from the last folder used and also names the cue). Cancel creates nothing, as before.
