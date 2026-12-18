@@ -9383,6 +9383,43 @@ def t_pdf_presenter_prev(w):
     assert w.input_action("prev", "presenter") and w.ctrl.playhead_of(w.ctrl.go_list()) == 1   # senza PDF
 
 
+
+def t_pdf_preview_badge(w):
+    """Anteprima: con la cue PDF selezionata in riproduzione, la pagina mostrata sul totale del file (anche le
+    pagine non scelte), solo nell'anteprima."""
+    from cuevivo import pdf_doc
+    if not pdf_doc.available():
+        return
+    path = make_pdf("badge.pdf", 5)
+    sh = Show()
+    sh.settings["output_fullscreen"] = False
+    c = Cue("pdf", number="1", name="Slide", file=path)
+    c.pdf_pages, c.pdf_fade = [1, 3], 0.0                      # pagine scelte: 2 e 4 di 5
+    m = Cue("memo", number="2", name="Altro")
+    sh.cues = [c, m]
+    w._set_show(sh)
+    run(0.2)
+    w._select_row(0)
+    assert w._preview_badge() == ""                            # non in riproduzione: niente
+    w.ctrl.set_playhead(0)
+    w.go()
+    run(0.3)
+    assert w._preview_badge() == _tr2("pag. {0} / {1}", 2, 5), w._preview_badge()
+    w.go()
+    run(0.2)
+    assert w._preview_badge() == _tr2("pag. {0} / {1}", 4, 5), w._preview_badge()
+    w.preview.repaint()                                        # disegnata senza errori
+    w._select_row(1)
+    assert w._preview_badge() == ""                            # selezionata un'altra cue: niente
+    w.ctrl.stop_all(0)
+    run(0.2)
+
+
+def _tr2(*a):
+    from cuevivo.i18n import tr
+    return tr(*a)
+
+
 def make_pdf(name, n=4):
     """PDF di prova: n pagine A4 orizzontali, ognuna di un colore diverso con il suo numero."""
     from PySide6.QtCore import QMarginsF, QRectF
@@ -10466,6 +10503,7 @@ if __name__ == "__main__":
     check("ASIO: uscita e ingressi della stessa scheda in un solo flusso (full duplex)", lambda: t_asio_duplex(w))
     check("macOS: ⌘⌫ elimina come Canc", lambda: t_mac_delete_key(w))
     check("Presenter: PagSu nel PDF = pagina precedente, dalla prima la cue precedente", lambda: t_pdf_presenter_prev(w))
+    check("Anteprima: pagina del PDF selezionato sul totale del file", lambda: t_pdf_preview_badge(w))
     check("Video senza traccia audio: scorre (precaricato e no)", lambda: t_video_no_audio(w))
     check("Normalizza: LUFS delle cue, correzione relativa del volume, misuratore in tempo reale", lambda: t_normalize(w))
     check("durante il play: ispettore fermo sulla cue scelta, marker creati e spostati, «Ricomincia da qui»", lambda: t_markers_live(w))

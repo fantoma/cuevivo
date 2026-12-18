@@ -947,6 +947,7 @@
   "nessuna immagine dal flusso entro {0:.0f} s": "no picture from the stream within {0:.0f} s",
   "Misura {0} di {1}…": "Measurement {0} of {1}…",
   "file non trovato": "file not found",
+  "pag. {0} / {1}": "p. {0} / {1}",
   "La nuova lingua sarà usata al prossimo avvio di Cuevivo.": "The new language will be used the next time Cuevivo starts.",
   "📽 Proiettori ▾": "📽 Projectors ▾",
   "Controllo diretto dei proiettori configurati": "Direct control of the configured projectors",

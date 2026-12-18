@@ -977,6 +977,7 @@ class OutputPreview(QWidget):
         self.aspect_fn = aspect_fn
         self.selected_fn = lambda: None     # -> cue visiva selezionata o None
         self.size_fn = lambda cue: None     # -> (larghezza, altezza) del sorgente
+        self.badge_fn = lambda: ""          # -> scritta nell'angolo (es. la pagina del PDF selezionato), solo qui
         self.drag = None
         self.setMinimumSize(160, 90)
         self.setMouseTracking(True)
@@ -1028,6 +1029,22 @@ class OutputPreview(QWidget):
             p.setPen(QPen(QColor(255, 180, 40), 1.5, Qt.DashLine))
             p.setBrush(Qt.NoBrush)
             p.drawPolygon(poly)
+        try:
+            badge = self.badge_fn() or ""
+        except Exception:  # noqa: BLE001 - una scritta non deve fermare l'anteprima
+            badge = ""
+        if badge:                                # solo nell'anteprima: l'uscita non la mostra
+            f = p.font()
+            f.setBold(True)
+            p.setFont(f)
+            fm = p.fontMetrics()
+            r = QRectF(ox + w - fm.horizontalAdvance(badge) - 16, oy + 4, fm.horizontalAdvance(badge) + 12,
+                       fm.height() + 4)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(0, 0, 0, 170))
+            p.drawRoundedRect(r, 4, 4)
+            p.setPen(QColor(255, 180, 40))
+            p.drawText(r, Qt.AlignCenter, badge)
         p.end()
 
     def _to_canvas(self, pos):

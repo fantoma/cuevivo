@@ -541,6 +541,7 @@ class MainWindow(HardwareMixin, ClusterMixin, PlaybackMixin, EditingMixin, Group
         self.preview = OutputPreview(self.comp, self._output_aspect)
         self.preview.selected_fn = self._current_cue
         self.preview.size_fn = self._visual_size
+        self.preview.badge_fn = self._preview_badge
         self.preview.edited.connect(self._preview_edited)
         rv.addWidget(self.preview, 1)
 
@@ -930,6 +931,21 @@ class MainWindow(HardwareMixin, ClusterMixin, PlaybackMixin, EditingMixin, Group
                                  else "open")
             return True
         return False
+
+    def _preview_badge(self):
+        """Anteprima: per la cue PDF selezionata in riproduzione, la pagina mostrata sul totale delle pagine del
+        file (anche quelle non scelte), es. «pag. 5 / 12». Solo nell'anteprima, mai sull'uscita."""
+        from .engine import PdfInstance
+        from . import pdf_doc
+        c = self._current_cue()
+        if c is None or c.type != "pdf":
+            return ""
+        inst = self.ctrl.instances.get(c.id)
+        if not isinstance(inst, PdfInstance) or inst.done or not (0 <= inst.idx < len(inst.pages)):
+            return ""
+        if getattr(inst, "_total", None) is None:
+            inst._total = pdf_doc.page_count(c.file)
+        return tr("pag. {0} / {1}", inst.pages[inst.idx] + 1, inst._total or len(inst.pages))
 
     def _pdf_prev(self):
         """Presenter, PagSu con un PDF in corso nella lista del GO: pagina precedente; dalla prima pagina il

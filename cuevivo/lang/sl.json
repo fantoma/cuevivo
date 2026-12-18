@@ -947,6 +947,7 @@
   "nessuna immagine dal flusso entro {0:.0f} s": "v {0:.0f} s ni slike iz toka",
   "Misura {0} di {1}…": "Meritev {0} od {1}…",
   "file non trovato": "datoteke ni mogoče najti",
+  "pag. {0} / {1}": "str. {0} / {1}",
   "La nuova lingua sarà usata al prossimo avvio di Cuevivo.": "Novi jezik bo uporabljen ob naslednjem zagonu programa Cuevivo.",
   "📽 Proiettori ▾": "📽 Projektorji ▾",
   "Controllo diretto dei proiettori configurati": "Neposredno upravljanje nastavljenih projektorjev",
