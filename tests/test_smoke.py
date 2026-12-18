@@ -9352,37 +9352,65 @@ def t_mac_delete_key(w):
 
 
 def t_pdf_presenter_prev(w):
-    """Presenter: PagSu in un PDF va alla pagina precedente; dalla prima pagina il playhead va alla cue prima del
-    PDF. Senza PDF in corso PagSu resta «cue precedente»."""
+    """PagGiù/PagSu (e GO) sfogliano il PDF solo mentre è in riproduzione e il playhead è sulla sua riga: il
+    playhead resta sul PDF mentre lo si sfoglia; dalla prima pagina PagSu va alla cue precedente, dall'ultima
+    PagGiù avvia la cue seguente (il PDF non riparte). Playhead spostato altrove: i tasti vanno alle cue."""
     from cuevivo import pdf_doc
     if not pdf_doc.available():
         return
     path = make_pdf("pres.pdf", 3)
     sh = Show()
     sh.settings["output_fullscreen"] = False
-    before = Cue("memo", number="1", name="Prima")
+    before = Cue("wait", number="1", name="Prima")
     c = Cue("pdf", number="2", name="Slide", file=path)
     c.pdf_fade = 0.0
-    after = Cue("memo", number="3", name="Dopo")
+    after = Cue("wait", number="3", name="Dopo")
+    for x in (before, after):
+        x.duration = 30.0
     sh.cues = [before, c, after]
     w._set_show(sh)
     run(0.2)
+    ph = lambda: w.ctrl.playhead_of(w.ctrl.go_list())
     w.ctrl.set_playhead(1)
-    w.go()
+    w.input_action("go", "presenter")                                       # PagGiù: parte il PDF
     run(0.3)
     inst = w.ctrl.instances[c.id]
-    w.go()
+    assert inst.idx == 0 and ph() == 1, (inst.idx, ph())                     # il playhead resta sul PDF
+    w._last_input_go = None
+    w.input_action("go", "presenter")
     run(0.1)
-    assert inst.idx == 1, inst.idx
-    assert w.input_action("prev", "presenter") and inst.idx == 0, inst.idx       # pagina precedente
-    assert w.input_action("prev", "presenter")                                  # prima pagina: cue precedente
-    assert w.ctrl.playhead_of(w.ctrl.go_list()) == 0 and not inst.done, w.ctrl.playhead_of(w.ctrl.go_list())
+    assert inst.idx == 1 and ph() == 1, (inst.idx, ph())
+    assert w.input_action("prev", "presenter") and inst.idx == 0, inst.idx   # PagSu: pagina precedente
+    assert w.input_action("prev", "presenter")                               # prima pagina: cue precedente
+    assert ph() == 0 and not inst.done and inst.idx == 0, ph()
+    # playhead altrove (sulla cue «Prima»): PagGiù avvia quella cue, il PDF resta alla sua pagina
+    w._last_input_go = None
+    w.input_action("go", "presenter")
+    run(0.2)
+    assert before.id in w.ctrl.instances and inst.idx == 0, (list(w.ctrl.instances), inst.idx)
+    # di nuovo sul PDF: si sfoglia fino all'ultima, poi PagGiù avvia la cue seguente senza riavviare il PDF
+    w.ctrl.set_playhead(1)
+    for k in (1, 2):
+        w._last_input_go = None
+        w.input_action("go", "presenter")
+        run(0.1)
+        assert inst.idx == k and ph() == 1, (inst.idx, ph())
+    w.text_step(1)
+    run(0.1)
+    w._update_standby()
+    assert "Dopo" in w.standby.text(), w.standby.text()                       # all'ultima: GO = cue seguente
+    assert w.input_action("prev", "presenter") and inst.idx == 1                # PagSu anche dall'ultima
+    w.text_step(1)
+    run(0.1)
+    w._last_input_go = None
+    w.input_action("go", "presenter")
+    run(0.2)
+    assert after.id in w.ctrl.instances and w.ctrl.instances[c.id] is inst and inst.idx == 2, \
+        (list(w.ctrl.instances), inst.idx)
     w.ctrl.stop_all(0)
     run(0.3)
     w.ctrl.set_playhead(2)
-    assert w.input_action("prev", "presenter") and w.ctrl.playhead_of(w.ctrl.go_list()) == 1   # senza PDF
-
-
+    assert w.input_action("prev", "presenter") and ph() == 1                     # senza PDF in corso
 
 def t_pdf_preview_badge(w):
     """Anteprima: con la cue PDF selezionata in riproduzione, la pagina mostrata sul totale del file (anche le

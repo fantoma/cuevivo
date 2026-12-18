@@ -117,6 +117,17 @@ class PlaybackMixin:
             self.standby_notes.setText(tr("ESC = esci dal gruppo (poi ESC = STOP TUTTO)"))
             self.go_btn.setEnabled(True)
             return
+        pdi = self.ctrl.instances.get(cues[i].id) if 0 <= i < len(cues) else None
+        if pdi is not None and hasattr(pdi, "pages") and not pdi.done and not pdi.user_stopped:
+            # playhead sul PDF in corso, all'ultima pagina: il GO avvia la cue seguente
+            j = i + 1
+            while j < len(cues) and not self.ctrl._go_ok(cues[j], lst):
+                j += 1
+            nxt = cues[j].label() if j < len(cues) else tr("— fine della lista —")
+            self.standby.setText(tr("{0}▤ {1}: ultima pagina · GO = {2}", where, pdi.cue.label(), nxt))
+            self.standby_notes.setText(tr("PagSu / Alt+← pagina precedente · ESC = esci dal PDF"))
+            self.go_btn.setEnabled(j < len(cues))
+            return
         if 0 <= i < len(cues):
             c = cues[i]
             self.standby.setText(f"{where}{TYPE_ICONS.get(c.type, '')}  {c.label()}")

@@ -948,22 +948,15 @@ class MainWindow(HardwareMixin, ClusterMixin, PlaybackMixin, EditingMixin, Group
         return tr("pag. {0} / {1}", inst.pages[inst.idx] + 1, inst._total or len(inst.pages))
 
     def _pdf_prev(self):
-        """Presenter, PagSu con un PDF in corso nella lista del GO: pagina precedente; dalla prima pagina il
-        playhead va alla cue prima del PDF. True se il tasto è stato usato dal PDF."""
+        """Presenter, PagSu: con il playhead su una cue PDF in riproduzione, oltre la prima pagina, pagina
+        precedente (True). Altrimenti False: PagSu va alle cue (playhead indietro), anche dalla prima pagina."""
         from .engine import PdfInstance
         lst = self.ctrl.go_list()
-        pdfs = [i for i in self.ctrl.instances.values() if isinstance(i, PdfInstance) and not i.done
-                and not i.user_stopped and getattr(i, "lst", None) is lst]
-        if not pdfs:
+        pds = [x for x in self.ctrl.instances.values() if isinstance(x, PdfInstance) and not x.done
+               and not x.user_stopped and getattr(x, "lst", None) is lst and x._playhead_here()]
+        if not pds or pds[0].idx <= 0:
             return False
-        pd = max(pdfs, key=lambda i: i.started_at)
-        if pd.idx > 0:
-            pd.prev()
-            return True
-        _l, j = self.ctrl.show.list_of(pd.cue.id)
-        if j is not None and j > 0:
-            self.ctrl.set_playhead(j - 1, lst)
-        self._update_standby()
+        pds[0].prev()
         return True
 
     def inputs_dialog(self):

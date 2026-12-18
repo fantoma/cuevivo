@@ -1854,6 +1854,30 @@ class PdfInstance(ImageInstance):
         ctrl.comp.changed()
         ctrl.changed.emit()
 
+    def _playhead_here(self):
+        """Il playhead è sulla riga di questa cue PDF? (solo allora GO e PagGiù/PagSu ne sfogliano le pagine)"""
+        lst, row = self.ctrl.show.list_of(self.cue.id)
+        return lst is not None and self.ctrl.playhead_of(lst) == row
+
+    def _release_playhead(self):
+        """Fine delle pagine (o PDF fermato): se il playhead è ancora qui va alla cue successiva da eseguire."""
+        lst, row = self.ctrl.show.list_of(self.cue.id)
+        if lst is None or self.ctrl.playhead_of(lst) != row:
+            return
+        j = row + 1
+        while j < len(lst.cues) and not self.ctrl._go_ok(lst.cues[j], lst):
+            j += 1
+        self.ctrl.set_playhead(j, lst)
+
+    def stop(self, fade=0.0):
+        self._release_playhead()
+        super().stop(fade)
+
+    def finish(self):
+        if not self.done:
+            self._release_playhead()
+        super().finish()
+
     @property
     def captures_go(self):
         return not self.done and not self.user_stopped and self.idx < len(self.pages) - 1
@@ -3664,6 +3688,8 @@ class Controller(QObject):
                 return g
         t = self.text_instance(lst)
         if t is not None and t.captures_go:
+            if isinstance(t, PdfInstance) and not t._playhead_here():
+                return None                       # playhead spostato su un'altra cue: il GO va alle cue
             return t
         return None
 
@@ -3718,6 +3744,16 @@ class Controller(QObject):
         i = self.playhead_of(lst)
         if not (0 <= i < len(cues)):
             return
+        pdi = self.instances.get(cues[i].id)
+        if isinstance(pdi, PdfInstance) and not pdi.done and not pdi.user_stopped:
+            # playhead sul PDF in corso, all'ultima pagina: il GO avvia la cue seguente (il PDF non riparte)
+            j = i + 1
+            while j < len(cues) and not self._go_ok(cues[j], lst):
+                j += 1
+            self.set_playhead(j, lst)
+            if j >= len(cues):
+                return
+            i = j
         if cues[i].trigger == "trigger" or cues[i].type == "memo" or self.show.cue_disabled(cues[i], lst):
             # «Solo trigger», Memo (solo una nota) o disabilitata: il GO la salta e avvia la prossima manuale
             j = i + 1
@@ -3746,6 +3782,10 @@ class Controller(QObject):
                 j = end                            # gli altri tipi: il GO successivo esce dal gruppo
         else:
             j = i + 1
+        pd = self.instances.get(cue.id)
+        if isinstance(pd, PdfInstance) and pd.captures_go:
+            self.set_playhead(i, lst)             # PDF con più pagine: il playhead resta sul PDF mentre lo sfogli
+            return
         while j < len(cues) and not self._go_ok(cues[j], lst):
             j += 1
         self.set_playhead(j, lst)
