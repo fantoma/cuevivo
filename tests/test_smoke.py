@@ -9350,6 +9350,39 @@ def t_mac_delete_key(w):
     a.setShortcuts(system.delete_keys())
 
 
+
+def t_pdf_presenter_prev(w):
+    """Presenter: PagSu in un PDF va alla pagina precedente; dalla prima pagina il playhead va alla cue prima del
+    PDF. Senza PDF in corso PagSu resta «cue precedente»."""
+    from cuevivo import pdf_doc
+    if not pdf_doc.available():
+        return
+    path = make_pdf("pres.pdf", 3)
+    sh = Show()
+    sh.settings["output_fullscreen"] = False
+    before = Cue("memo", number="1", name="Prima")
+    c = Cue("pdf", number="2", name="Slide", file=path)
+    c.pdf_fade = 0.0
+    after = Cue("memo", number="3", name="Dopo")
+    sh.cues = [before, c, after]
+    w._set_show(sh)
+    run(0.2)
+    w.ctrl.set_playhead(1)
+    w.go()
+    run(0.3)
+    inst = w.ctrl.instances[c.id]
+    w.go()
+    run(0.1)
+    assert inst.idx == 1, inst.idx
+    assert w.input_action("prev", "presenter") and inst.idx == 0, inst.idx       # pagina precedente
+    assert w.input_action("prev", "presenter")                                  # prima pagina: cue precedente
+    assert w.ctrl.playhead_of(w.ctrl.go_list()) == 0 and not inst.done, w.ctrl.playhead_of(w.ctrl.go_list())
+    w.ctrl.stop_all(0)
+    run(0.3)
+    w.ctrl.set_playhead(2)
+    assert w.input_action("prev", "presenter") and w.ctrl.playhead_of(w.ctrl.go_list()) == 1   # senza PDF
+
+
 def make_pdf(name, n=4):
     """PDF di prova: n pagine A4 orizzontali, ognuna di un colore diverso con il suo numero."""
     from PySide6.QtCore import QMarginsF, QRectF
@@ -10432,6 +10465,7 @@ if __name__ == "__main__":
     check("ASIO: avviso del limite di un flusso, consiglio WASAPI", t_asio_note)
     check("ASIO: uscita e ingressi della stessa scheda in un solo flusso (full duplex)", lambda: t_asio_duplex(w))
     check("macOS: ⌘⌫ elimina come Canc", lambda: t_mac_delete_key(w))
+    check("Presenter: PagSu nel PDF = pagina precedente, dalla prima la cue precedente", lambda: t_pdf_presenter_prev(w))
     check("Video senza traccia audio: scorre (precaricato e no)", lambda: t_video_no_audio(w))
     check("Normalizza: LUFS delle cue, correzione relativa del volume, misuratore in tempo reale", lambda: t_normalize(w))
     check("durante il play: ispettore fermo sulla cue scelta, marker creati e spostati, «Ricomincia da qui»", lambda: t_markers_live(w))

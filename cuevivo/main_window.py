@@ -919,6 +919,8 @@ class MainWindow(HardwareMixin, ClusterMixin, PlaybackMixin, EditingMixin, Group
             self.go()
             return True
         if act == "prev":
+            if self._pdf_prev():
+                return True
             self.ctrl.step_playhead(-1)
             self._update_standby()
             return True
@@ -928,6 +930,25 @@ class MainWindow(HardwareMixin, ClusterMixin, PlaybackMixin, EditingMixin, Group
                                  else "open")
             return True
         return False
+
+    def _pdf_prev(self):
+        """Presenter, PagSu con un PDF in corso nella lista del GO: pagina precedente; dalla prima pagina il
+        playhead va alla cue prima del PDF. True se il tasto è stato usato dal PDF."""
+        from .engine import PdfInstance
+        lst = self.ctrl.go_list()
+        pdfs = [i for i in self.ctrl.instances.values() if isinstance(i, PdfInstance) and not i.done
+                and not i.user_stopped and getattr(i, "lst", None) is lst]
+        if not pdfs:
+            return False
+        pd = max(pdfs, key=lambda i: i.started_at)
+        if pd.idx > 0:
+            pd.prev()
+            return True
+        _l, j = self.ctrl.show.list_of(pd.cue.id)
+        if j is not None and j > 0:
+            self.ctrl.set_playhead(j - 1, lst)
+        self._update_standby()
+        return True
 
     def inputs_dialog(self):
         from .ui_inputs import InputsDialog, save_prefs
