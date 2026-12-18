@@ -9615,6 +9615,61 @@ def t_matrix_phase(w):
     assert rt.gains(2)[0, 0] < 0 < rt.gains(2)[1, 1]
 
 
+
+def t_go_playhead_command(w):
+    """GO su una cue Comando «Stop gruppo» seguita («con la precedente») da «Sposta il playhead su 6»: il gruppo si
+    ferma e il playhead va sulla 6. Prima il GO lo rimetteva sulla cue seguente del gruppo (il video)."""
+    from PySide6.QtGui import QImage, QColor
+    img = os.path.join(TMP, "gp_img.png")
+    im = QImage(64, 36, QImage.Format_RGB32)
+    im.fill(QColor(0, 120, 0))
+    im.save(img)
+    sh = Show()
+    sh.settings["output_fullscreen"] = False
+    g = Cue("group", number="5", name="Gruppo")
+    g.group_mode = "sequence"
+    a = Cue("image", number="11", name="Immagine", file=img, group=g.id)
+    stop = Cue("control", number="12", group=g.id, action="stop", target="5", target_scope="group")
+    jump = Cue("control", number="13", group=g.id, action="playhead", target="6", trigger="with_prev")
+    vid = Cue("wait", number="1", name="Video", group=g.id)
+    vid.duration = 30.0
+    six = Cue("memo", number="6", name="Sei")
+    after = Cue("wait", number="7", name="Sette")
+    after.duration = 30.0
+    sh.cues = [g, a, stop, jump, vid, six, after]
+    w._set_show(sh)
+    run(0.2)
+    ph = lambda: sh.cues[w.ctrl.playhead_of(w.ctrl.go_list())].number
+    w.ctrl.set_playhead(0)
+    w.go()                                                      # parte il gruppo: l'immagine 11
+    run(0.3)
+    assert a.id in w.ctrl.instances and ph() == "12", ph()
+    w.go()                                                      # 12 ferma il gruppo, 13 porta il playhead sulla 6
+    run(0.3)
+    assert ph() == "6", ph()
+    assert vid.id not in w.ctrl.instances
+    assert a.id not in w.ctrl.instances or w.ctrl.instances[a.id].done
+    w.ctrl.stop_all(0)
+    run(0.2)
+    # con una sola cue «Esci dal gruppo» al posto delle due: il gruppo si chiude e il GO continua dopo il gruppo
+    ex = Cue("groupexit", number="12", group=g.id, target="5")
+    sh.cues = [g, a, ex, vid, six, after]
+    w._set_show(sh)
+    run(0.2)
+    w.ctrl.set_playhead(0)
+    w.go()
+    run(0.3)
+    assert ph() == "12", ph()
+    w.go()                                                      # esce dal gruppo: playhead sulla 7 (la 6 è un Memo)
+    run(0.3)
+    assert ph() == "7" and vid.id not in w.ctrl.instances, ph()
+    w.go()
+    run(0.2)
+    assert after.id in w.ctrl.instances
+    w.ctrl.stop_all(0)
+    run(0.2)
+
+
 def make_pdf(name, n=4):
     """PDF di prova: n pagine A4 orizzontali, ognuna di un colore diverso con il suo numero."""
     from PySide6.QtCore import QMarginsF, QRectF
@@ -10702,6 +10757,7 @@ if __name__ == "__main__":
     check("Cue con file: crearla vuota e scegliere il file dopo", lambda: t_empty_media_cue(w))
     check("Schermo intero: Blank e Freeze in uscita", lambda: t_fs_blank_freeze(w))
     check("Matrice audio: fase invertita dei canali d\u2019ingresso", lambda: t_matrix_phase(w))
+    check("GO su «Stop gruppo» + «Sposta il playhead»: il playhead resta dove l\u2019ha messo il comando", lambda: t_go_playhead_command(w))
     check("Video senza traccia audio: scorre (precaricato e no)", lambda: t_video_no_audio(w))
     check("Normalizza: LUFS delle cue, correzione relativa del volume, misuratore in tempo reale", lambda: t_normalize(w))
     check("durante il play: ispettore fermo sulla cue scelta, marker creati e spostati, «Ricomincia da qui»", lambda: t_markers_live(w))

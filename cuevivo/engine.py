@@ -3211,7 +3211,8 @@ class MidiOutInstance(Instance):
 
 
 class GroupExitInstance(Instance):
-    """«Esci dal gruppo»: chiude il gruppo indicato (utile per i random loop avanzati col GO)."""
+    """«Esci dal gruppo»: chiude il gruppo indicato (utile per i random loop avanzati col GO) e, se il playhead
+    è dentro il gruppo, lo porta sulla prima cue da eseguire dopo il gruppo: il GO seguente continua da lì."""
 
     def start(self, silent=False):
         c = self.cue
@@ -3221,11 +3222,28 @@ class GroupExitInstance(Instance):
         inst = self.ctrl.instances.get(tg.id) if tg is not None else None
         if tg is None:
             self.ctrl.message.emit(tr("'{0}': gruppo non trovato", c.label()))
-        elif isinstance(inst, GroupInstance):
-            inst.exit()
-            self.ctrl.message.emit(tr("Uscita dal gruppo «{0}»", tg.label()))
+        else:
+            if isinstance(inst, GroupInstance):
+                inst.exit()
+                self.ctrl.message.emit(tr("Uscita dal gruppo «{0}»", tg.label()))
+            self._after_group(tg)
         self.cascade = False
         self.finish()
+
+    def _after_group(self, tg):
+        from .groups import block_end
+        ctrl = self.ctrl
+        lst, hi = ctrl.show.list_of(tg.id)
+        if lst is None:
+            return
+        end = block_end(lst.cues, hi)
+        if not (hi <= ctrl.playhead_of(lst) < end):
+            return                                  # playhead già fuori dal gruppo: lo si lascia dov'è
+        j = end
+        while j < len(lst.cues) and not ctrl._go_ok(lst.cues[j], lst):
+            j += 1
+        ctrl._ph_moves += 1                         # il GO che l'ha avviata non lo rimette nel gruppo
+        ctrl.set_playhead(j, lst)
 
 
 def stop_panel_targets(show, cue):
@@ -3776,7 +3794,12 @@ class Controller(QObject):
             if g.timed and g.cue is not cues[i]:
                 g.exit()
         cue = cues[i]
+        moves = self._ph_moves
         self.trigger(cue, cascade=True)
+        if self._ph_moves != moves:
+            # una cue Comando «Sposta il playhead» partita con questo GO (anche «con la precedente») ha già
+            # deciso dove va il playhead: il GO non lo rimette sulla cue seguente
+            return
         if len(cues) == 1:
             # una sola cue: resta in standby, così ogni GO la riavvia
             self.playheadChanged.emit(i)
@@ -3974,7 +3997,10 @@ class Controller(QObject):
         lst = self.go_list()
         self.set_playhead(self.playhead_of(lst) + delta, lst)
 
+    _ph_moves = 0                                 # spostamenti del playhead chiesti da cue Comando o OSC
+
     def playhead_to(self, cue):
+        self._ph_moves += 1
         lst, i = self.show.list_of(cue.id)
         if lst is not None:
             self.set_playhead(i, lst)
