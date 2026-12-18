@@ -2279,12 +2279,19 @@ class FullscreenInstance(Instance):
     """Schermo intero della finestra di uscita: Apri (la mostra a schermo intero), Apri e porta in primo piano
     (anche davanti alle finestre degli altri programmi) o Chiudi (la nasconde: sul
     proiettore non resta una finestra; con «resta aperta in finestra» la riporta in finestra). Chiudi non apre
-    mai l'uscita se non è visibile."""
+    mai l'uscita se non è visibile. Blank / Togli blank: uscita nera; Freeze / Unfreeze: immagine bloccata."""
 
     def start(self, silent=False):
         c = self.cue
         act = getattr(c, "fs_action", "open") or "open"
-        if act in ("open", "front"):
+        comp = self.ctrl.comp
+        if act in ("blank", "unblank"):            # uscita nera / di nuovo visibile
+            comp.set_blank(act == "blank")
+        elif act == "freeze":                      # immagine bloccata: il resto non si vede fino a Unfreeze
+            comp.freeze()
+        elif act == "unfreeze":
+            comp.unfreeze()
+        elif act in ("open", "front"):
             self.ctrl.outputRequest.emit(act)
         else:
             self.ctrl.outputRequest.emit("windowed" if getattr(c, "fs_window", False) else "hide")

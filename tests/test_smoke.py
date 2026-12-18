@@ -9503,6 +9503,72 @@ def t_empty_media_cue(w):
     run(0.2)
     assert c.file.endswith("dopo.wav") and c.name == "dopo", (c.file, c.name)
 
+
+def t_fs_blank_freeze(w):
+    """Cue «Schermo intero» Blank / Togli blank (uscita nera) e Freeze / Unfreeze (immagine bloccata: le cue che
+    partono dopo non si vedono sull'uscita finché non c'è Unfreeze); l'anteprima mostra le cue e lo stato."""
+    from PySide6.QtGui import QImage, QPainter, QColor
+    from cuevivo.video_output import render
+
+    def solid(name, rgb):
+        path = os.path.join(TMP, name)
+        im = QImage(160, 90, QImage.Format_RGB32)
+        im.fill(QColor(*rgb))
+        im.save(path)
+        return path
+
+    def out_px():
+        W, H = w.comp.out_size
+        im = QImage(W, H, QImage.Format_RGB32)
+        im.fill(QColor(0, 0, 0))
+        p = QPainter(im)
+        render(p, w.comp, W, H, output=True)
+        p.end()
+        return im.pixelColor(W // 2, H // 2)
+    sh = Show()
+    sh.settings["output_fullscreen"] = False
+    red = Cue("image", number="1", name="Rosso", file=solid("fs_red.png", (220, 0, 0)))
+    blue = Cue("image", number="2", name="Blu", file=solid("fs_blue.png", (0, 0, 220)))
+    for c in (red, blue):
+        c.fit = "fill"
+    cues = {a: Cue("fullscreen", number=str(10 + k), name=a, fs_action=a)
+            for k, a in enumerate(("blank", "unblank", "freeze", "unfreeze"))}
+    sh.cues = [red, blue] + list(cues.values())
+    w._set_show(sh)
+    run(0.2)
+    w.ctrl.start_cue(red, cascade=False)
+    run(0.3)
+    assert out_px().red() > 150
+    w.ctrl.start_cue(cues["blank"], cascade=False)
+    run(0.1)
+    assert w.comp.output_layers() == [] and out_px().red() < 10 and w.comp.out_state() == "BLANK"
+    assert w.comp.sorted_layers()                                     # sotto le cue ci sono (anteprima)
+    w.ctrl.start_cue(cues["unblank"], cascade=False)
+    run(0.1)
+    assert out_px().red() > 150 and w.comp.out_state() == ""
+    w.ctrl.start_cue(cues["freeze"], cascade=False)
+    run(0.1)
+    w.ctrl.start_cue(blue, cascade=False)                             # parte dopo il freeze: non si vede
+    run(0.3)
+    assert out_px().red() > 150 and out_px().blue() < 50, out_px().name()
+    assert w.comp.out_state() == "FREEZE" and len(w.comp.output_layers()) == 1
+    w.ctrl.stop_cue(red.id, 0.0)                                      # anche ciò che finisce non si vede
+    run(0.2)
+    assert out_px().red() > 150
+    w.preview.repaint()                                               # anteprima con la scritta, senza errori
+    w.ctrl.start_cue(cues["unfreeze"], cascade=False)
+    run(0.1)
+    assert out_px().blue() > 150 and out_px().red() < 50, out_px().name()
+    w.act_blank.setChecked(True)                                      # anche a mano dal menu Uscita video
+    w.act_blank.triggered.emit()
+    assert w.comp.blank
+    w.act_blank.setChecked(False)
+    w.act_blank.triggered.emit()
+    assert not w.comp.blank
+    w.ctrl.stop_all(0)
+    run(0.2)
+
+
 def make_pdf(name, n=4):
     """PDF di prova: n pagine A4 orizzontali, ognuna di un colore diverso con il suo numero."""
     from PySide6.QtCore import QMarginsF, QRectF
@@ -10588,6 +10654,7 @@ if __name__ == "__main__":
     check("Presenter: PagSu nel PDF = pagina precedente, dalla prima la cue precedente", lambda: t_pdf_presenter_prev(w))
     check("Anteprima: pagina del PDF selezionato sul totale del file", lambda: t_pdf_preview_badge(w))
     check("Cue con file: crearla vuota e scegliere il file dopo", lambda: t_empty_media_cue(w))
+    check("Schermo intero: Blank e Freeze in uscita", lambda: t_fs_blank_freeze(w))
     check("Video senza traccia audio: scorre (precaricato e no)", lambda: t_video_no_audio(w))
     check("Normalizza: LUFS delle cue, correzione relativa del volume, misuratore in tempo reale", lambda: t_normalize(w))
     check("durante il play: ispettore fermo sulla cue scelta, marker creati e spostati, «Ricomincia da qui»", lambda: t_markers_live(w))

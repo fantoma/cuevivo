@@ -119,6 +119,7 @@ class FilesMixin:
         if migrate_switchers(show, self.switchers.registry):     # regie video salvate tra i mixer
             show.dirty = True
         self.ctrl.set_show(show)
+        self.comp.blank, self.comp.frozen = False, None     # un altro show: uscita né nera né bloccata
         self.show_data = show
         self.model.set_show(show)
         self.inspector.set_cue(None)

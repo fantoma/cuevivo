@@ -846,8 +846,10 @@ class ControlTabsMixin:
         w = QWidget()
         f = QFormLayout(w)
         cue = self.cue
-        act = self._combo("fs_action", ["open", "front", "close"],
-                          {"open": tr("Apri"), "front": tr("Apri e porta in primo piano"), "close": tr("Chiudi")})
+        act = self._combo("fs_action", ["open", "front", "close", "blank", "unblank", "freeze", "unfreeze"],
+                          {"open": tr("Apri"), "front": tr("Apri e porta in primo piano"), "close": tr("Chiudi"),
+                           "blank": tr("Blank (tutto nero)"), "unblank": tr("Togli blank"),
+                           "freeze": tr("Freeze (blocca l'immagine)"), "unfreeze": tr("Unfreeze")})
         f.addRow(tr("Azione"), act)
         hide = self._check("fs_window", tr("Lascia aperta la finestra di uscita (in finestra)"))
         f.addRow(hide)
@@ -864,7 +866,14 @@ class ControlTabsMixin:
             "close": tr("Al GO la finestra di uscita video esce dallo schermo intero e si nasconde: sul proiettore "
                         "non resta nessuna finestra (con la spunta resta aperta in finestra sullo stesso schermo). "
                         "Se l'uscita non è visibile non succede nulla. L'impostazione «Schermo intero» del menu "
-                        "Uscita video non cambia: «Mostra finestra di uscita» la riporta a schermo intero.")}
+                        "Uscita video non cambia: «Mostra finestra di uscita» la riporta a schermo intero."),
+            "blank": tr("Al GO l'uscita diventa tutta nera; le cue continuano sotto (le vedi nell'anteprima, "
+                        "segnata «USCITA: BLANK»). «Togli blank» (o il menu Uscita video) la riporta visibile."),
+            "unblank": tr("Al GO l'uscita torna a mostrare le cue dopo un «Blank»."),
+            "freeze": tr("Al GO l'immagine in uscita si blocca così com'è: qualunque cue parta o finisca dopo non "
+                         "si vede sull'uscita finché una cue «Unfreeze» (o il menu Uscita video) non la sblocca. "
+                         "L'anteprima continua a mostrare le cue, segnata «USCITA: FREEZE»."),
+            "unfreeze": tr("Al GO l'uscita si sblocca e mostra di nuovo le cue in corso.")}
 
         def sync(_i=None):
             a = getattr(cue, "fs_action", "open") or "open"

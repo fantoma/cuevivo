@@ -150,6 +150,8 @@ class Compositor:
         self.out_size = (1920, 1080)  # risoluzione reale dell'uscita, in pixel
         self.counter = 0
         self.listeners = []
+        self.blank = False      # cue «Schermo intero» › Blank: uscita tutta nera
+        self.frozen = None      # cue «Schermo intero» › Freeze: Layer con l'immagine bloccata, fino a Unfreeze
 
     group_resolver = None   # impostato dal controller: cue → [stato dei gruppi che la contengono, dal più interno]
 
@@ -178,10 +180,51 @@ class Compositor:
         return sorted(self.layers.values(), key=lambda l: (l.z, l.order))
 
     def output_layers(self):
-        """Layer dello schermo di uscita: senza quelli «solo anteprima» (tranne su uno slave)."""
+        """Layer dello schermo di uscita: senza quelli «solo anteprima» (tranne su uno slave). Blank: nessuno
+        (nero); Freeze: solo l'immagine bloccata."""
+        if self.blank:
+            return []
+        if self.frozen is not None:
+            return [self.frozen]
+        return self._live_output_layers()
+
+    def _live_output_layers(self):
         from .outputs import secondary
         ls = self.sorted_layers()
         return ls if secondary() else [l for l in ls if not l.preview_only]
+
+    def set_blank(self, on):
+        self.blank = bool(on)
+        self.changed()
+
+    def freeze(self):
+        """Blocca sull'uscita l'immagine di questo momento (alla risoluzione dell'uscita, senza la correzione degli
+        angoli, che la finestra di uscita applica già); quello che parte dopo non si vede fino a unfreeze()."""
+        if self.frozen is not None:
+            return
+        from PySide6.QtGui import QImage
+        W, H = (int(v) for v in self.out_size)
+        img = QImage(max(1, W), max(1, H), QImage.Format_ARGB32_Premultiplied)
+        img.fill(Qt.black)
+        corners, self.corners = self.corners, [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]
+        p = QPainter(img)
+        try:
+            render(p, self, W, H, layers=self._live_output_layers(), output=True)
+        finally:
+            p.end()
+            self.corners = corners
+        lay = Layer("__frozen__", 10 ** 9, 0, "stretch", None)
+        lay.image = img
+        self.frozen = lay
+        self.changed()
+
+    def unfreeze(self):
+        self.frozen = None
+        self.changed()
+
+    def out_state(self):
+        """Per l'anteprima: «BLANK» / «FREEZE» quando l'uscita non mostra quello che c'è sotto, altrimenti ""."""
+        return "BLANK" if self.blank else ("FREEZE" if self.frozen is not None else "")
 
 
 def fit_rect(iw, ih, W, H, mode):
@@ -1029,6 +1072,19 @@ class OutputPreview(QWidget):
             p.setPen(QPen(QColor(255, 180, 40), 1.5, Qt.DashLine))
             p.setBrush(Qt.NoBrush)
             p.drawPolygon(poly)
+        state = self.comp.out_state()
+        if state:                                # uscita nera o bloccata: l'anteprima mostra ciò che c'è sotto
+            f = p.font()
+            f.setBold(True)
+            p.setFont(f)
+            fm = p.fontMetrics()
+            txt = tr("USCITA: {0}", state)
+            r = QRectF(ox + 4, oy + 4, fm.horizontalAdvance(txt) + 12, fm.height() + 4)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(200, 30, 30, 220))
+            p.drawRoundedRect(r, 4, 4)
+            p.setPen(Qt.white)
+            p.drawText(r, Qt.AlignCenter, txt)
         try:
             badge = self.badge_fn() or ""
         except Exception:  # noqa: BLE001 - una scritta non deve fermare l'anteprima

@@ -744,6 +744,15 @@ class MainWindow(HardwareMixin, ClusterMixin, PlaybackMixin, EditingMixin, Group
         self.screens_menu = m.addMenu(tr("Schermo di uscita"))
         self.screens_menu.aboutToShow.connect(self._fill_screens)
         m.addSeparator()
+        # come le cue «Schermo intero» Blank / Freeze: a mano, anche per uscirne
+        self.act_blank = add(m, tr("Blank (uscita nera)"), lambda: self.comp.set_blank(self.act_blank.isChecked()))
+        self.act_blank.setCheckable(True)
+        self.act_freeze = add(m, tr("Freeze (immagine bloccata)"),
+                              lambda: self.comp.freeze() if self.act_freeze.isChecked() else self.comp.unfreeze())
+        self.act_freeze.setCheckable(True)
+        m.aboutToShow.connect(lambda: (self.act_blank.setChecked(self.comp.blank),
+                                       self.act_freeze.setChecked(self.comp.frozen is not None)))
+        m.addSeparator()
         add(m, tr("Geometria a 4 angoli…"), self.geometry_dialog, "Ctrl+G")
         self.act_grid = add(m, tr("Griglia di test"), self.toggle_grid)
         self.act_grid.setCheckable(True)
