@@ -1085,10 +1085,14 @@ class MediaTabsMixin:
             cue.pdf_pages = sel
             changed()
 
+        tiles = []
         for i in range(min(n, 500)):
             it = QListWidgetItem()
             it.setData(Qt.UserRole, i)
             tile = QWidget()
+            tile.setObjectName("pdfTile")
+            tile.setAttribute(Qt.WA_StyledBackground, True)
+            tiles.append(tile)
             tv = QVBoxLayout(tile)
             tv.setContentsMargins(2, 2, 2, 2)
             tv.setSpacing(2)
@@ -1139,6 +1143,7 @@ class MediaTabsMixin:
         row.addWidget(next_b)
         v.addLayout(row)
         self.pdf_list = lw
+        self.pdf_tiles = tiles
         self.pdf_checks = checks
         self.pdf_pages_edit = pages_ed
 
@@ -1190,12 +1195,28 @@ class MediaTabsMixin:
         prev_b.clicked.connect(lambda: step(-1))
         next_b.clicked.connect(lambda: step(1))
 
+        lit = {"page": None}
+        LIT = "QWidget#pdfTile { background: #c8781e; border-radius: 4px; }"
+
+        def light(page):
+            """Pagina in uscita colorata nella lista (e portata in vista); le altre normali."""
+            if page == lit["page"]:
+                return
+            old = lit["page"]
+            lit["page"] = page
+            if old is not None and 0 <= old < len(tiles):
+                tiles[old].setStyleSheet("")
+            if page is not None and 0 <= page < len(tiles):
+                tiles[page].setStyleSheet(LIT)
+                lw.scrollToItem(lw.item(page))
+
         def poll():
             i = inst()
             try:
                 live.setText(i.page_label() if i is not None else tr("non in uscita"))
                 prev_b.setEnabled(i is not None and i.idx > 0)
                 next_b.setEnabled(i is not None and i.idx < len(i.pages) - 1)
+                light(i.pages[i.idx] if i is not None and 0 <= i.idx < len(i.pages) else None)
             except RuntimeError:
                 timer.stop()
         timer = QTimer(w)

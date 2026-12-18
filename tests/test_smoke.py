@@ -9433,9 +9433,16 @@ def t_pdf_preview_badge(w):
     w.go()
     run(0.3)
     assert w._preview_badge() == _tr2("pag. {0} / {1}", 2, 5), w._preview_badge()
+    ins = w.inspector                                          # scheda Pagine: la pagina in uscita è colorata
+    ins.set_cue(None)
+    ins.set_cue(c)
+    ins.tabs.setCurrentIndex(ins._tab_keys.index("Pagine"))
+    lit = lambda: [k for k, t in enumerate(ins.pdf_tiles) if t.styleSheet()]
+    assert wait_until(lambda: lit() == [1], 2), lit()          # pagina 2 del file
     w.go()
     run(0.2)
     assert w._preview_badge() == _tr2("pag. {0} / {1}", 4, 5), w._preview_badge()
+    assert wait_until(lambda: lit() == [3], 2), lit()          # pagina 4: la 2 torna normale
     w.preview.repaint()                                        # disegnata senza errori
     w._select_row(1)
     assert w._preview_badge() == ""                            # selezionata un'altra cue: niente
