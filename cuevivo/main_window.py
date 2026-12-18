@@ -18,6 +18,7 @@ from .media import MediaLoader
 from .model import (
     CUE_TYPES, MIN_DB, TYPE_LABELS, Show, db_to_lin, )
 from .remote import MidiInput, OscServer
+from .system import delete_keys
 from .ui_crop import EDIT_KEY
 from .ui_cuelist import C_PFL, C_STATE, CueTableModel, PflDelegate, StateDelegate
 from .ui_dialogs import HelpDialog, SettingsDialog
@@ -695,7 +696,8 @@ class MainWindow(HardwareMixin, ClusterMixin, PlaybackMixin, EditingMixin, Group
         add(m, tr("Sottotitoli SRT per la cue selezionata…"), self.add_subtitles)
         add(m, tr("Abilita / disabilita le selezionate"), self.toggle_disabled, "Ctrl+Shift+D")
         add(m, tr("Trova e modifica…"), self.find_edit_dialog, "Ctrl+Shift+F")
-        add(m, tr("Elimina"), self.delete_cues, "Delete")
+        a_del = add(m, tr("Elimina"), self.delete_cues, "Delete")
+        a_del.setShortcuts(delete_keys())             # macOS: anche ⌘⌫ (Cmd+Backspace), il «Canc» dei Mac
         add(m, tr("Sposta su"), lambda: self.move_selected(-1), "Ctrl+Up")
         add(m, tr("Sposta giù"), lambda: self.move_selected(1), "Ctrl+Down")
         add(m, tr("Rinumera tutte (lista visualizzata)"), self.renumber)

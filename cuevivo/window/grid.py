@@ -298,7 +298,8 @@ class GridMixin:
             if not k.isEmpty():
                 out[k.toString(QKeySequence.PortableText)] = tr("comando di Cuevivo")
         for k, why in (("Space", "GO"), ("Esc", tr("STOP / esci")), ("Return", "modifica"), ("Enter", "modifica"),
-                       ("Del", "elimina"), ("Backspace", "elimina"), ("Tab", "navigazione")):
+                       ("Del", "elimina"), ("Backspace", "elimina"), ("Ctrl+Backspace", "elimina"),
+                       ("Tab", "navigazione")):
             out.setdefault(k, why)
         from ..ui_inputs import presenter_keys
         for k in presenter_keys():                     # mappatura Presenter (Periferiche › Tastiera, presenter e mouse)

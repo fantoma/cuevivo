@@ -9307,6 +9307,49 @@ def t_asio_duplex(w):
         ai._CARDS.pop(dev["index"], None)
 
 
+
+def t_mac_delete_key(w):
+    """macOS non ha il tasto Canc: «Elimina» risponde anche a ⌘⌫ (Ctrl+Backspace in Qt); altrove solo Canc."""
+    from PySide6.QtGui import QAction, QKeySequence
+    from cuevivo import system
+    from cuevivo.i18n import tr as _tr
+    a = next(x for x in w.findChildren(QAction) if x.text() == _tr("Elimina") and x.shortcuts())
+    keys = [k.toString(QKeySequence.PortableText) for k in a.shortcuts()]
+    assert "Del" in keys, keys
+    assert ("Ctrl+Backspace" in keys) == system.IS_MAC, keys
+    real = system.IS_MAC
+    try:
+        system.IS_MAC = True
+        assert [k.toString(QKeySequence.PortableText) for k in system.delete_keys()] == ["Del", "Ctrl+Backspace"]
+        system.IS_MAC = False
+        assert [k.toString(QKeySequence.PortableText) for k in system.delete_keys()] == ["Del"]
+    finally:
+        system.IS_MAC = real
+    # con ⌘⌫ attivo (come su macOS) la cue selezionata si elimina davvero
+    from cuevivo.model import Cue, Show
+    sh = Show()
+    sh.cues = [Cue("memo", number="1", name="A"), Cue("memo", number="2", name="B")]
+    w._set_show(sh)
+    run(0.2)
+    a.setShortcuts([QKeySequence("Delete"), QKeySequence("Ctrl+Backspace")])
+    w.table.selectRow(0)
+    from PySide6.QtWidgets import QApplication
+    w.raise_()
+    w.activateWindow()
+    w.table.setFocus()
+    run(0.2)
+    from PySide6.QtTest import QTest
+    from PySide6.QtCore import Qt
+    if QApplication.activeWindow() is w:
+        QTest.keyClick(w.table, Qt.Key_Backspace, Qt.ControlModifier)
+    else:                                                    # finestra non attivabile qui: l'azione con quel tasto
+        assert QKeySequence("Ctrl+Backspace") in a.shortcuts()
+        a.trigger()
+    run(0.2)
+    assert [c.name for c in w.show_data.cues] == ["B"], [c.name for c in w.show_data.cues]
+    a.setShortcuts(system.delete_keys())
+
+
 def make_pdf(name, n=4):
     """PDF di prova: n pagine A4 orizzontali, ognuna di un colore diverso con il suo numero."""
     from PySide6.QtCore import QMarginsF, QRectF
@@ -10388,6 +10431,7 @@ if __name__ == "__main__":
     check("Bus su un'altra scheda: le mandate arrivano", lambda: t_bus_other_card(w))
     check("ASIO: avviso del limite di un flusso, consiglio WASAPI", t_asio_note)
     check("ASIO: uscita e ingressi della stessa scheda in un solo flusso (full duplex)", lambda: t_asio_duplex(w))
+    check("macOS: ⌘⌫ elimina come Canc", lambda: t_mac_delete_key(w))
     check("Video senza traccia audio: scorre (precaricato e no)", lambda: t_video_no_audio(w))
     check("Normalizza: LUFS delle cue, correzione relativa del volume, misuratore in tempo reale", lambda: t_normalize(w))
     check("durante il play: ispettore fermo sulla cue scelta, marker creati e spostati, «Ricomincia da qui»", lambda: t_markers_live(w))

@@ -7,6 +7,16 @@ import sys
 IS_WIN = sys.platform.startswith("win")
 IS_MAC = sys.platform == "darwin"
 IS_LINUX = sys.platform.startswith("linux")
+
+
+def delete_keys():
+    """Tasti che eliminano (cue, keyframe…): Canc ovunque; su macOS anche ⌘⌫, perché i Mac non hanno Canc (in Qt
+    «Ctrl» su macOS è il tasto Comando)."""
+    from PySide6.QtGui import QKeySequence
+    keys = [QKeySequence("Delete")]
+    if IS_MAC:
+        keys.append(QKeySequence("Ctrl+Backspace"))
+    return keys
 OS_NAME = tr("Windows") if IS_WIN else "macOS" if IS_MAC else tr("Linux")
 
 
