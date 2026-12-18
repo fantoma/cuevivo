@@ -427,6 +427,9 @@ class Cue:
 PRESET_KINDS["clock"][:] = [k for k in Cue.FIELDS if k.startswith("clock_")] + ["layer", "audio_device"]
 
 
+FILE_CUE_TYPES = ("audio", "video", "image", "pdf")    # cue che usano un file (si possono creare senza)
+
+
 def new_cue(ctype, **kw):
     """Nuova cue del tipo indicato (un Collegamento è una LinkCue)."""
     if ctype == "link":

@@ -7,7 +7,7 @@ from PySide6.QtWidgets import (
     QAbstractItemView, QFileDialog, QMessageBox, )
 
 from ..model import (
-    TYPE_LABELS, Cue, link_target_ok, new_cue, type_for_file,
+    FILE_CUE_TYPES, TYPE_LABELS, Cue, link_target_ok, new_cue, type_for_file,
 )
 
 FILE_FILTER = "Show Cuevivo (*.cueshow);;JSON (*.json);;Tutti i file (*)"
@@ -74,22 +74,21 @@ class EditingMixin:
         # (un gruppo Stinger può aver aggiunto PRE/POST attorno: si seleziona la cue nuova)
         self._select_row(next((k for k, x in enumerate(self.show_data.cues) if x is cues[0]), row) if cues else row)
 
-    def add_cue(self, ctype, row=None, group=None):
-        """Nuova cue (dopo la selezione). row/group: posizione e gruppo imposti (GRID, gruppo aperto)."""
-        if ctype in ("audio", "video", "image", "pdf"):
+    def add_cue(self, ctype, row=None, group=None, empty=False):
+        """Nuova cue (dopo la selezione). row/group: posizione e gruppo imposti (GRID, gruppo aperto).
+        empty: cue con file creata senza file e senza domande (il file si sceglie dopo nell'ispettore)."""
+        if ctype in FILE_CUE_TYPES and empty:
+            cues = [new_cue(ctype, number=self.show_data.next_number())]
+        elif ctype in FILE_CUE_TYPES:
             from ..model import MEDIA_EXT
             pat = " ".join("*" + e for e in sorted(MEDIA_EXT[ctype]))
             start = self.qs.value("last_dir", os.path.expanduser("~"))
             paths, _ = QFileDialog.getOpenFileNames(self, tr("Scegli file {0}", TYPE_LABELS[ctype]), start,
                                                     tr("{0} ({1});;Tutti (*)", TYPE_LABELS[ctype], pat))
-            if paths:
-                self.qs.setValue("last_dir", os.path.dirname(paths[0]))
-                cues = [self._cue_for_file(p, ctype) for p in paths]
-            elif self._ask_empty_cue(ctype):
-                # cue senza file: il file si sceglie dopo nell'ispettore («Sfoglia…»), che dà anche il nome
-                cues = [new_cue(ctype, number=self.show_data.next_number())]
-            else:
+            if not paths:
                 return
+            self.qs.setValue("last_dir", os.path.dirname(paths[0]))
+            cues = [self._cue_for_file(p, ctype) for p in paths]
         else:
             c = new_cue(ctype, number=self.show_data.next_number())
             cur = self._current_cue()
@@ -119,18 +118,6 @@ class EditingMixin:
         self._insert_cues(cues, row)
         if ctype == "video":
             self._scan_subtitles(cues)
-
-    def _ask_empty_cue(self, ctype):
-        """Nessun file scelto: creare la cue vuota e scegliere il file dopo? (Annulla = nessuna cue)"""
-        box = QMessageBox(QMessageBox.Question, tr("Nuova cue {0}", TYPE_LABELS[ctype]),
-                          tr("Nessun file scelto. Creare la cue {0} senza file e sceglierlo dopo nell'ispettore "
-                             "(«Sfoglia…»)?", TYPE_LABELS[ctype]), parent=self)
-        empty = box.addButton(tr("Crea senza file"), QMessageBox.AcceptRole)
-        cancel = box.addButton(QMessageBox.Cancel)
-        box.setDefaultButton(cancel)
-        box.setEscapeButton(cancel)
-        box.exec()
-        return box.clickedButton() is empty
 
     def _cue_for_file(self, path, ctype=None):
         ctype = ctype or type_for_file(path) or "audio"

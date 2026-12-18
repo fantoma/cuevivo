@@ -9457,29 +9457,39 @@ def _tr2(*a):
 
 
 def t_empty_media_cue(w):
-    """Nuova cue con file (audio, video, immagine, PDF) senza sceglierlo: si può crearla vuota e scegliere il file
-    dopo nell'ispettore; Annulla non crea nulla; il GO su una cue senza file non si blocca."""
+    """Cue con file (audio, video, immagine, PDF) creata senza file e senza domande (menu «Nuova cue senza
+    file», anche nel menu della lista e nel GRID): niente finestra dei file né conferme; il file si sceglie dopo
+    nell'ispettore. La creazione normale annullata non crea nulla; il GO su una cue senza file non si blocca."""
+    from PySide6.QtWidgets import QMenu
     from cuevivo.model import Show
     from cuevivo.window import editing
     sh = Show()
     sh.settings["output_fullscreen"] = False
     w._set_show(sh)
     run(0.2)
-    real_dlg, real_ask = editing.QFileDialog.getOpenFileNames, type(w)._ask_empty_cue
-    answer = {"v": False}
-    editing.QFileDialog.getOpenFileNames = staticmethod(lambda *a, **k: ([], ""))
-    type(w)._ask_empty_cue = lambda self, ctype: answer["v"]
+    real_dlg = editing.QFileDialog.getOpenFileNames
+    opened = []
+
+    def no_dialog(*a, **k):
+        opened.append(1)
+        return [], ""
+    editing.QFileDialog.getOpenFileNames = staticmethod(no_dialog)
     try:
-        w.add_cue("audio")
-        assert w.show_data.cues == []                                   # Annulla: nessuna cue
-        answer["v"] = True
+        w.add_cue("audio")                                              # normale, annullata: niente
+        assert w.show_data.cues == [] and opened == [1]
+        del opened[:]
         for t in ("audio", "video", "image", "pdf"):
-            w.add_cue(t)
-        assert [c.type for c in w.show_data.cues] == ["audio", "video", "image", "pdf"]
+            w.add_cue(t, empty=True)                                    # senza file: nessuna finestra
+        assert opened == [] and [c.type for c in w.show_data.cues] == ["audio", "video", "image", "pdf"]
         assert all(c.file == "" for c in w.show_data.cues)
+        m = QMenu()                                                     # menu della lista: la voce c'è
+        w._new_cue_menu(m)
+        sub = [a.menu() for a in m.actions() if a.menu() is not None]
+        assert sub and len(sub[0].actions()) == 4, [a.text() for a in m.actions()]
+        sub[0].actions()[3].trigger()                                   # «PDF» senza file
+        assert opened == [] and w.show_data.cues[-1].type == "pdf" and not w.show_data.cues[-1].file
     finally:
         editing.QFileDialog.getOpenFileNames = real_dlg
-        type(w)._ask_empty_cue = real_ask
     c = w.show_data.cues[0]
     w.ctrl.set_playhead(0)
     w.go()                                                              # senza file: avviso, nessun errore
@@ -9490,16 +9500,6 @@ def t_empty_media_cue(w):
     w.inspector._set_file(tone("dopo.wav", sec=1), reset=True)          # il file scelto dopo («Sfoglia…»)
     run(0.2)
     assert c.file.endswith("dopo.wav") and c.name == "dopo", (c.file, c.name)
-    from PySide6.QtWidgets import QMessageBox
-    box_ok = {}
-    real_exec = QMessageBox.exec
-    QMessageBox.exec = lambda self: box_ok.setdefault("text", self.text()) and 0
-    try:
-        assert w._ask_empty_cue("video") is False                       # la domanda vera: Annulla di base
-    finally:
-        QMessageBox.exec = real_exec
-    assert "file" in box_ok.get("text", ""), box_ok
-
 
 def make_pdf(name, n=4):
     """PDF di prova: n pagine A4 orizzontali, ognuna di un colore diverso con il suo numero."""

@@ -691,6 +691,10 @@ class MainWindow(HardwareMixin, ClusterMixin, PlaybackMixin, EditingMixin, Group
         m = mb.addMenu(tr("&Cue"))
         for t in CUE_TYPES:
             add(m, tr("Nuova cue {0}", TYPE_LABELS[t]), lambda _=False, t=t: self.add_cue(t))
+        from .model import FILE_CUE_TYPES
+        sm = m.addMenu(tr("Nuova cue senza file"))       # niente finestra dei file: il file si sceglie dopo
+        for t in FILE_CUE_TYPES:
+            add(sm, TYPE_LABELS[t], lambda _=False, t=t: self.add_cue(t, empty=True))
         m.addSeparator()
         add(m, tr("Duplica"), self.duplicate, "Ctrl+D")
         add(m, tr("Crea collegamento alla cue selezionata"), self.create_link, "Ctrl+L")

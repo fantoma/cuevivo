@@ -331,10 +331,14 @@ class ListsMixin:
             self.status((tr("Copia: ") if copy else "") + tr("{0} cue spostate in «{1}»", len(moved), dest.name))
 
     def _new_cue_menu(self, menu):
-        from ..model import CUE_TYPES, TYPE_ICONS, TYPE_LABELS
+        from ..model import CUE_TYPES, FILE_CUE_TYPES, TYPE_ICONS, TYPE_LABELS
         for t in CUE_TYPES:
             if t != "groupexit":
                 menu.addAction(f"{TYPE_ICONS.get(t, '')}  {TYPE_LABELS[t]}", lambda _=False, t=t: self.add_cue(t))
+        sm = menu.addMenu(tr("Senza file (lo scegli dopo)"))
+        for t in FILE_CUE_TYPES:
+            sm.addAction(f"{TYPE_ICONS.get(t, '')}  {TYPE_LABELS[t]}",
+                         lambda _=False, t=t: self.add_cue(t, empty=True))
 
     def eventFilter(self, obj, ev):
         """Doppio clic nello spazio vuoto della lista: menu per aggiungere una cue in fondo."""

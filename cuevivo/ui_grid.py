@@ -792,6 +792,15 @@ class GridPanel(QWidget):
             else:
                 m.addAction(f"{TYPE_ICONS.get(t, '')}  {TYPE_LABELS[t]}",
                             lambda _=False, t=t: self.mw.grid_add_cue(t, list(cell)))
+        from .model import FILE_CUE_TYPES
+        sm = m.addMenu(tr("Senza file (lo scegli dopo)"))
+        for t in FILE_CUE_TYPES:
+            if g is not None:
+                sm.addAction(f"{TYPE_ICONS.get(t, '')}  {TYPE_LABELS[t]}",
+                             lambda _=False, t=t: self.mw.grid_group_add_cue(t, g, self.cell_index(cell), True))
+            else:
+                sm.addAction(f"{TYPE_ICONS.get(t, '')}  {TYPE_LABELS[t]}",
+                             lambda _=False, t=t: self.mw.grid_add_cue(t, list(cell), True))
 
     def cell_menu(self, cell, cue, gpos):
         mw = self.mw

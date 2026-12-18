@@ -191,10 +191,10 @@ class GridMixin:
         self.show_data.dirty = True
         self._grid_sync(force=True)
 
-    def grid_add_cue(self, ctype, cell):
+    def grid_add_cue(self, ctype, cell, empty=False):
         self._grid_pending_cell = list(cell)
         self.table.clearSelection()
-        self.add_cue(ctype)
+        self.add_cue(ctype, empty=empty)
         self._grid_sync(force=True)
 
     def grid_add_files(self, paths, cell):
@@ -211,8 +211,8 @@ class GridMixin:
         members = [i for i in range(hi + 1, block_end(lst.cues, hi))]
         return members[index] if 0 <= index < len(members) else block_end(lst.cues, hi)
 
-    def grid_group_add_cue(self, ctype, group, index):
-        self.add_cue(ctype, row=self._member_row(group, index), group=group.id)
+    def grid_group_add_cue(self, ctype, group, index, empty=False):
+        self.add_cue(ctype, row=self._member_row(group, index), group=group.id, empty=empty)
         self._grid_sync(force=True)
 
     def grid_group_add_files(self, paths, group, index):
