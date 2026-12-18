@@ -9459,7 +9459,8 @@ def _tr2(*a):
 def t_empty_media_cue(w):
     """Cue con file (audio, video, immagine, PDF) creata senza file e senza domande (menu «Nuova cue senza
     file», anche nel menu della lista e nel GRID): niente finestra dei file né conferme; il file si sceglie dopo
-    nell'ispettore. La creazione normale annullata non crea nulla; il GO su una cue senza file non si blocca."""
+    nell'ispettore. Anche con Annulla nella finestra dei file la cue si crea, vuota; il GO su una cue senza file
+    non si blocca."""
     from PySide6.QtWidgets import QMenu
     from cuevivo.model import Show
     from cuevivo.window import editing
@@ -9475,8 +9476,9 @@ def t_empty_media_cue(w):
         return [], ""
     editing.QFileDialog.getOpenFileNames = staticmethod(no_dialog)
     try:
-        w.add_cue("audio")                                              # normale, annullata: niente
-        assert w.show_data.cues == [] and opened == [1]
+        w.add_cue("audio")                                              # finestra dei file annullata:
+        assert opened == [1] and [(c.type, c.file) for c in w.show_data.cues] == [("audio", "")]   # cue vuota
+        w.show_data.cues.clear()
         del opened[:]
         for t in ("audio", "video", "image", "pdf"):
             w.add_cue(t, empty=True)                                    # senza file: nessuna finestra

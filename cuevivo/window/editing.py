@@ -85,10 +85,12 @@ class EditingMixin:
             start = self.qs.value("last_dir", os.path.expanduser("~"))
             paths, _ = QFileDialog.getOpenFileNames(self, tr("Scegli file {0}", TYPE_LABELS[ctype]), start,
                                                     tr("{0} ({1});;Tutti (*)", TYPE_LABELS[ctype], pat))
-            if not paths:
-                return
-            self.qs.setValue("last_dir", os.path.dirname(paths[0]))
-            cues = [self._cue_for_file(p, ctype) for p in paths]
+            if paths:
+                self.qs.setValue("last_dir", os.path.dirname(paths[0]))
+                cues = [self._cue_for_file(p, ctype) for p in paths]
+            else:
+                # nessun file scelto (Annulla): la cue si crea lo stesso, senza file; si sceglie dopo nell'ispettore
+                cues = [new_cue(ctype, number=self.show_data.next_number())]
         else:
             c = new_cue(ctype, number=self.show_data.next_number())
             cur = self._current_cue()
