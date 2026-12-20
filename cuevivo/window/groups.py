@@ -18,7 +18,8 @@ class GroupsMixin:
         if idx.column() == C_TYPE and 0 <= r < len(cues) and cues[r].type == "group":
             self.toggle_group(r)
             return
-        self.ctrl.set_playhead(r)
+        if self.playhead_follows():        # senza «Playhead segue la selezione» lo sposta solo il doppio clic
+            self.ctrl.set_playhead(r)
 
     def _apply_collapse(self):
         """Nasconde le righe dei gruppi compattati."""

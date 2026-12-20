@@ -9691,14 +9691,18 @@ def t_playhead_follows(w):
         fb.setChecked(False)
         w.ctrl.set_playhead(0)
         w._select_row(2)
+        w._table_clicked(w.model.index(2, 2))
         assert ph() == 0, ph()                                       # clic: solo selezione
         w._row_double_clicked(w.model.index(2, 2))                   # doppio clic: sposta il playhead
         assert ph() == 2 and cs[2].id not in w.ctrl.instances
         w._row_double_clicked(w.model.index(1, C_NAME))              # sul nome: si modifica, niente playhead
         assert ph() == 2
         fb.setChecked(True)
+        w._select_row(0)
+        w._table_clicked(w.model.index(0, 2))
+        assert ph() == 0                                             # acceso: il playhead segue
         w._select_row(1)
-        assert ph() == 1                                             # acceso: il playhead segue
+        assert ph() == 1
         w._row_double_clicked(w.model.index(1, 2))                   # doppio clic: parte
         run(0.2)
         assert cs[1].id in w.ctrl.instances and ph() == 2, ph()
