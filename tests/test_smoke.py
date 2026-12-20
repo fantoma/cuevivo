@@ -9670,6 +9670,45 @@ def t_go_playhead_command(w):
     run(0.2)
 
 
+
+def t_playhead_follows(w):
+    """Pulsante «Playhead segue la selezione» (accanto a + PANEL / + GRID). Spento: il clic seleziona senza
+    spostare il playhead, il doppio clic lo sposta. Acceso: il playhead segue la selezione, il doppio clic avvia
+    la cue. Su «#» e «Nome» il doppio clic resta per modificarli."""
+    from cuevivo.ui_cuelist import C_NAME
+    sh = Show()
+    sh.settings["output_fullscreen"] = False
+    cs = [Cue("wait", number=str(k), name=f"C{k}") for k in (1, 2, 3)]
+    for c in cs:
+        c.duration = 30.0
+    sh.cues = cs
+    w._set_show(sh)
+    run(0.2)
+    fb = w.list_tabs.follow_btn
+    was = fb.isChecked()
+    ph = lambda: w.ctrl.playhead_of(w.ctrl.go_list())
+    try:
+        fb.setChecked(False)
+        w.ctrl.set_playhead(0)
+        w._select_row(2)
+        assert ph() == 0, ph()                                       # clic: solo selezione
+        w._row_double_clicked(w.model.index(2, 2))                   # doppio clic: sposta il playhead
+        assert ph() == 2 and cs[2].id not in w.ctrl.instances
+        w._row_double_clicked(w.model.index(1, C_NAME))              # sul nome: si modifica, niente playhead
+        assert ph() == 2
+        fb.setChecked(True)
+        w._select_row(1)
+        assert ph() == 1                                             # acceso: il playhead segue
+        w._row_double_clicked(w.model.index(1, 2))                   # doppio clic: parte
+        run(0.2)
+        assert cs[1].id in w.ctrl.instances and ph() == 2, ph()
+        assert w.qs.value("playhead_follows") in (True, "true")      # ricordato
+    finally:
+        fb.setChecked(was)
+        w.ctrl.stop_all(0)
+        run(0.2)
+
+
 def make_pdf(name, n=4):
     """PDF di prova: n pagine A4 orizzontali, ognuna di un colore diverso con il suo numero."""
     from PySide6.QtCore import QMarginsF, QRectF
@@ -10758,6 +10797,7 @@ if __name__ == "__main__":
     check("Schermo intero: Blank e Freeze in uscita", lambda: t_fs_blank_freeze(w))
     check("Matrice audio: fase invertita dei canali d\u2019ingresso", lambda: t_matrix_phase(w))
     check("GO su «Stop gruppo» + «Sposta il playhead»: il playhead resta dove l\u2019ha messo il comando", lambda: t_go_playhead_command(w))
+    check("Playhead segue la selezione: clic, doppio clic, pulsante", lambda: t_playhead_follows(w))
     check("Video senza traccia audio: scorre (precaricato e no)", lambda: t_video_no_audio(w))
     check("Normalizza: LUFS delle cue, correzione relativa del volume, misuratore in tempo reale", lambda: t_normalize(w))
     check("durante il play: ispettore fermo sulla cue scelta, marker creati e spostati, «Ricomincia da qui»", lambda: t_markers_live(w))

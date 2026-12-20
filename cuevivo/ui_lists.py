@@ -77,6 +77,15 @@ class ListTabs(QWidget):
         self.add_grid_btn.setFocusPolicy(Qt.NoFocus)
         self.add_grid_btn.clicked.connect(self.addGridRequested.emit)
         h.addWidget(self.add_grid_btn)
+        self.follow_btn = QToolButton()
+        self.follow_btn.setText(tr("Playhead segue la selezione"))
+        self.follow_btn.setCheckable(True)
+        self.follow_btn.setFocusPolicy(Qt.NoFocus)
+        self.follow_btn.setToolTip(tr("Spento: il clic seleziona la cue senza spostare il playhead, il doppio clic "
+                                      "sposta il playhead. Acceso: il playhead va sulla cue selezionata e il doppio "
+                                      "clic la fa partire. Nelle colonne «#» e «Nome» il doppio clic le modifica."))
+        self.follow_btn.setStyleSheet("QToolButton:checked{background:#3a4a6a;color:white;}")
+        h.addWidget(self.follow_btn)
         h.addStretch(1)
         self.kinds = []
         self.disabled = set()

@@ -2,7 +2,7 @@
 from ..i18n import tr
 import os
 
-from PySide6.QtCore import QItemSelectionModel
+from PySide6.QtCore import QItemSelectionModel, Qt
 from PySide6.QtWidgets import (
     QAbstractItemView, QFileDialog, QMessageBox, )
 
@@ -42,11 +42,29 @@ class EditingMixin:
             sm.setCurrentIndex(self.model.index(rows[0], 1), QItemSelectionModel.NoUpdate)
             self.table.scrollTo(self.model.index(rows[0], 0))
 
+    def playhead_follows(self):
+        """Pulsante «Playhead segue la selezione» (accanto a + PANEL / + GRID)."""
+        lt = getattr(self, "list_tabs", None)
+        return lt is not None and lt.follow_btn.isChecked()
+
+    def _row_double_clicked(self, idx):
+        """Doppio clic su una cue (non su «#» e «Nome», che si modificano): con «Playhead segue la selezione» la
+        fa partire (come un GO da lì), altrimenti ci sposta il playhead."""
+        if not idx.isValid() or (self.model.flags(idx) & Qt.ItemIsEditable):
+            return
+        r = idx.row()
+        if not (0 <= r < len(self.show_data.cues)):
+            return
+        self.ctrl.set_playhead(r)
+        if self.playhead_follows():
+            self.go()
+        self._update_standby()
+
     def _selection_changed(self, *a):
         cue = self._current_cue()
         self.inspector.set_cue(cue)
-        if self._select_guard:
-            return
+        if self._select_guard or not self.playhead_follows():
+            return                          # senza «Playhead segue la selezione» il playhead si sposta col doppio clic
         r = self._current_row()
         if r >= 0:
             self._select_guard = True

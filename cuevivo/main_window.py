@@ -513,6 +513,7 @@ class MainWindow(HardwareMixin, ClusterMixin, PlaybackMixin, EditingMixin, Group
         self._save_col_timer.timeout.connect(save_widths)
         hh.sectionResized.connect(lambda *_a: self._save_col_timer.start())
         self.table.selectionModel().selectionChanged.connect(self._selection_changed)
+        self.table.doubleClicked.connect(self._row_double_clicked)
         # clic su una riga (anche già selezionata) la mette in standby
         self.table.clicked.connect(self._table_clicked)
 
@@ -556,6 +557,9 @@ class MainWindow(HardwareMixin, ClusterMixin, PlaybackMixin, EditingMixin, Group
         self.list_tabs.deleteRequested.connect(self.delete_panel)
         self.list_tabs.moveRequested.connect(self.move_panel)
         self.list_tabs.addGridRequested.connect(lambda: self.add_panel("grid"))
+        fb = self.list_tabs.follow_btn
+        fb.setChecked(str(self.qs.value("playhead_follows", "false")).lower() in ("true", "1"))
+        fb.toggled.connect(lambda on: self.qs.setValue("playhead_follows", bool(on)))
         self.list_tabs.kindRequested.connect(self.set_panel_kind)
         self.list_tabs.disableRequested.connect(self.set_panel_disabled)
         self.list_tabs.cuesDropped.connect(lambda i, ids, copy: self.drop_cues(ids, i, copy=copy))
