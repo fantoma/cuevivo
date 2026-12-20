@@ -84,7 +84,7 @@ class ListTabs(QWidget):
         self.follow_btn.setToolTip(tr("Spento: il clic seleziona la cue senza spostare il playhead, il doppio clic "
                                       "sposta il playhead. Acceso: il playhead va sulla cue selezionata e il doppio "
                                       "clic la fa partire. Nelle colonne «#» e «Nome» il doppio clic le modifica."))
-        self.follow_btn.setStyleSheet("QToolButton:checked{background:#3a4a6a;color:white;}")
+        self.follow_btn.setStyleSheet("QToolButton:checked{background:#f2c200;color:black;border:1px solid #b08c00;}")
         h.addWidget(self.follow_btn)
         h.addStretch(1)
         self.kinds = []
