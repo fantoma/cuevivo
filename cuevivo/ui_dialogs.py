@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (
     QTextBrowser, QVBoxLayout, QWidget, )
 
 from .remote import MidiInput, normalize_control, normalize_spec
-from .system import IS_MAC, IS_WIN, OS_NAME, data_dir_label
+from .system import IS_MAC, IS_WIN, data_dir_label
 
 if IS_WIN:
     AUTO_CH_NOTE = (tr("«auto»: tutti i canali della scheda. Su Windows Cuevivo usa WASAPI (o ASIO, se il driver "
@@ -555,7 +555,7 @@ class SettingsDialog(QDialog):
         if isinstance(cur, int):      # show di versioni precedenti: indice numerico
             cur = None
         self.dev.clear()
-        self.dev.addItem(tr("Predefinita di sistema (quella scelta nelle impostazioni audio di {0})", OS_NAME), None)
+        self.dev.addItem(tr("Predefinita di sistema"), None)
         devs = list_devices()
         for dv in devs:
             self.dev.addItem(device_label(dv), dv["id"])

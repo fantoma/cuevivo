@@ -1996,7 +1996,6 @@
   "Le modifiche fatte su uno slave (cue, liste, file nuovi) arrivano al master e da lì a tutte le altre secondarie. Senza: l'editor delle secondarie è bloccato.": "Spremembe na podrejeni instanci (cue-ji, seznami, nove datoteke) pridejo do glavne in od tam do vseh drugih sekundarnih. Brez tega: urejevalnik sekundarnih instanc je zaklenjen.",
   "Con l'opzione attiva la porta TCP accetta istanze remote (la porta successiva, UDP, serve alla ricerca). Ogni richiesta va confermata qui. Sull'altro computer: Istanze › Diventa slave… Il master invia un heartbeat ogni 100 ms, lo show, i file e ogni modifica; in ridondanza anche ogni comando (GO, stop, playhead, crossfade, livelli…).": "Ko je možnost vklopljena, vrata TCP sprejemajo oddaljene instance (naslednja vrata, UDP, so za iskanje). Vsako zahtevo je treba potrditi tukaj. Na drugem računalniku: Instance › Postani podrejena instanca… Glavna instanca pošilja utrip vsakih 100 ms, predstavo, datoteke in vsako spremembo; pri redundanci tudi vsak ukaz (GO, stop, playhead, navzkrižni preliv, ravni…).",
   "Scheda predefinita del progetto": "Privzeta kartica projekta",
-  "Predefinita di sistema (quella scelta nelle impostazioni audio di {0})": "Privzeto v sistemu (izbrana v zvočnih nastavitvah sistema {0})",
   "Note": "Note",
   "Control change (CC)": "Control change (CC)",
   "Program change": "Program change",

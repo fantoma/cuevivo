@@ -144,3 +144,4 @@
 - Normalize (LUFS) measures the cues with their input gain. A normalized cue that is later changed (file, IN/OUT or input gain) shows "⚠ Renormalize" under its OUT TRIM knob, which opens Normalize with that cue.
 - Input gain zones: their start and end edges (and those of the selection before applying it) can be dragged on the timeline, with Snap.
 - Settings › Audio: shorter default card menu and, next to it, a **test signal** (white/pink/brown noise, sine 50 Hz…15 kHz, Dirac delta) with level (dBFS) and an on/off toggle; it plays on all channels of the chosen card and stops when the window closes.
+- Settings › Audio: the default card menu now reads just "System default".

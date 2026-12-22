@@ -1996,7 +1996,6 @@
   "Le modifiche fatte su uno slave (cue, liste, file nuovi) arrivano al master e da lì a tutte le altre secondarie. Senza: l'editor delle secondarie è bloccato.": "Changes made on a slave (cues, lists, new files) reach the master and from there all other secondaries. Without it: the editor of the secondaries is locked.",
   "Con l'opzione attiva la porta TCP accetta istanze remote (la porta successiva, UDP, serve alla ricerca). Ogni richiesta va confermata qui. Sull'altro computer: Istanze › Diventa slave… Il master invia un heartbeat ogni 100 ms, lo show, i file e ogni modifica; in ridondanza anche ogni comando (GO, stop, playhead, crossfade, livelli…).": "With the option on, the TCP port accepts remote instances (the next port, UDP, is used for discovery). Each request must be confirmed here. On the other computer: Instances › Become slave… The master sends a heartbeat every 100 ms, the show, the files and every change; in redundancy also every command (GO, stop, playhead, crossfade, levels…).",
   "Scheda predefinita del progetto": "Project default card",
-  "Predefinita di sistema (quella scelta nelle impostazioni audio di {0})": "System default (the one chosen in the {0} audio settings)",
   "Note": "Notes",
   "Control change (CC)": "Control change (CC)",
   "Program change": "Program change",
