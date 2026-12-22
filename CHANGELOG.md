@@ -145,3 +145,4 @@
 - Input gain zones: their start and end edges (and those of the selection before applying it) can be dragged on the timeline, with Snap.
 - Settings › Audio: shorter default card menu and, next to it, a **test signal** (white/pink/brown noise, sine 50 Hz…15 kHz, Dirac delta) with level (dBFS) and an on/off toggle; it plays on all channels of the chosen card and stops when the window closes.
 - Settings › Audio: the default card menu now reads just "System default".
+- Cue sheet: the PDF no longer has the Markers column (still in the CSV) and gives the notes the room; GRID PANELs get a "Button" column (Normal, Toggle, Pushbutton with the cue started on release).

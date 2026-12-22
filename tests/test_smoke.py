@@ -5079,6 +5079,31 @@ def t_cue_sheet(w):
     with open(p, "rb") as f:
         assert f.read(5) == b"%PDF-"
     assert os.path.getsize(p) > 1000
+    # PDF: niente colonna Marker (resta nel CSV), note più larghe; nei GRID il tipo di pulsante
+    head, lists = w.cue_sheet_rows()
+    htm = w._cue_sheet_html(head, lists)
+    assert "Marker" not in htm and "entra attore" not in htm and "Al buio" in htm and "Pulsante" not in htm
+    assert "width='46%'" in htm
+    g = sh.add_panel("Pad", kind="grid")
+    g.grid_click = "toggle"
+    rel = Cue("memo", number="G9", name="Dopo")
+    g.cues += [Cue("memo", number="G1", name="Di serie"), Cue("memo", number="G2", name="Normale", grid_button=""),
+               Cue("memo", number="G3", name="Spinta", grid_button="push", grid_release=rel.id),
+               Cue("memo", number="G4", name="Tog", grid_button="toggle"), rel]
+    w._set_show(sh)
+    run(0.2)
+    head, lists = w.cue_sheet_rows()
+    ib = head.index("Pulsante")
+    rows = dict((l.name, r) for l, r in lists)
+    assert [r[ib] for r in rows["Pad"]][:4] == ["Toggle", "Toggle", "Pushbutton (al rilascio: G9)", "Toggle"], rows["Pad"]
+    assert all(r[ib] == "" for r in rows["Effetti"])
+    g.grid_click = "restart"                                    # clic del PANEL «riavvia»: Normale
+    head, lists = w.cue_sheet_rows()
+    rows = dict((l.name, r) for l, r in lists)
+    assert [r[ib] for r in rows["Pad"]][:2] == ["Normale", "Normale"]
+    htm = w._cue_sheet_html(head, lists)
+    assert htm.count("Pulsante") == 1 and "Pushbutton (al rilascio: G9)" in htm and "width='40%'" in htm
+    sh.lists.remove(g)
     # leggibile: con 120 cue il testo a grandezza normale occupa più pagine (rimpicciolito stava tutto in una)
     import re as _re
     sh.main.cues[:] = [Cue("memo", number=str(i), name=f"Cue {i}") for i in range(120)]

@@ -275,7 +275,7 @@ class ToolsMixin:
         sh, m = self.show_data, self.model
         cols = (C_NUM, C_TYPE, C_NAME, C_TARGET, C_DELAY, C_DUR, C_TRIG)
         head = [m.headerData(c, Qt.Horizontal, Qt.DisplayRole) or "" for c in cols]
-        head += [tr("Note"), tr("Marker"), tr("Disabilitata")]
+        head += [tr("Pulsante"), tr("Note"), tr("Marker"), tr("Disabilitata")]
         out = []
         old = sh.view
         try:
@@ -291,13 +291,29 @@ class ToolsMixin:
                         vals[2] = "    " + vals[2]            # cue di un gruppo: rientrata
                     mk = ", ".join(f"{fmt_time(float(x.get('t', 0)))} {x.get('name') or ''}".strip()
                                    for x in (getattr(c, "markers", None) or []) if isinstance(x, dict))
-                    vals += [(c.notes or "").replace("\r", ""), mk,
+                    vals += [self._grid_button_label(c, lst), (c.notes or "").replace("\r", ""), mk,
                              "✕" if sh.cue_disabled(c, lst) else ""]
                     rows.append(vals)
                 out.append((lst, rows))
         finally:
             sh.view = old
         return head, out
+
+    def _grid_button_label(self, c, lst):
+        """Cue sheet: tipo di pulsante di una cue di un GRID (Normale, Toggle, Pushbutton con la cue al rilascio);
+        vuoto nelle liste normali. Senza un pulsante proprio vale il clic del PANEL."""
+        if not getattr(lst, "is_grid", False) or c.type == "groupexit":
+            return ""
+        btn = getattr(c, "grid_button", "") or ""
+        mode = btn or ("toggle" if getattr(lst, "grid_click", "toggle") == "toggle" else "normal")
+        if mode == "push":
+            txt = tr("Pushbutton")
+            ref = getattr(c, "grid_release", "") or ""
+            tg = (self.show_data.resolve_target(ref) or self.show_data.by_id(ref)) if ref else None
+            if tg is not None:
+                txt += " " + tr("(al rilascio: {0})", tg.number or tg.label())
+            return txt
+        return tr("Toggle") if mode == "toggle" else tr("Normale")
 
     def export_cue_sheet(self, path=None):
         """File › Esporta cue sheet: CSV (separatore «;», per Excel/LibreOffice) o PDF da stampare."""
@@ -331,24 +347,8 @@ class ToolsMixin:
         from PySide6.QtGui import QPageLayout, QPageSize, QPdfWriter, QTextDocument
         sh = self.show_data
         title = os.path.splitext(os.path.basename(sh.path))[0] if sh.path else tr("show senza titolo")
-        ver = sh.active.name if len(getattr(sh, "versions", []) or []) > 1 else ""
-        e = html.escape
-        parts = [f"<h2>{e(title)}{' — ' + e(ver) if ver else ''}</h2>",
-                 f"<p style='color:#666'>{e(tr('Cue sheet del {0}', time.strftime('%d/%m/%Y %H:%M')))}</p>"]
-        for lst, rows in lists:
-            if not rows:
-                continue
-            parts.append(f"<h3>{e(lst.name)}</h3><table border='1' cellspacing='0' cellpadding='3' width='100%'"
-                         " style='border-collapse:collapse;font-size:9pt'><thead><tr>"
-                         + "".join(f"<th style='background:#ddd'>{e(h)}</th>" for h in head) + "</tr></thead>")
-            for r in rows:
-                grey = " style='color:#999'" if r[-1] else ""
-                parts.append(f"<tr{grey}>" + "".join(
-                    f"<td>{e(v).replace(chr(10), '<br>').replace('    ', '&nbsp;&nbsp;&nbsp;&nbsp;')}</td>"
-                    for v in r) + "</tr>")
-            parts.append("</table>")
         doc = QTextDocument()
-        doc.setHtml("".join(parts))
+        doc.setHtml(self._cue_sheet_html(head, lists))
         pw = QPdfWriter(path)
         pw.setPageLayout(QPageLayout(QPageSize(QPageSize.A4), QPageLayout.Landscape, QMarginsF(10, 10, 10, 10),
                                      QPageLayout.Millimeter))
@@ -356,6 +356,39 @@ class ToolsMixin:
         # senza setPageSize: print_() impagina con la risoluzione della stampante (1200 dpi) e i caratteri in punti;
         # una pagina fissata in pixel della stampante rimpiccioliva tutto di ~12 volte (illeggibile)
         doc.print_(pw)
+
+    def _cue_sheet_html(self, head, lists):
+        """HTML del cue sheet da stampare (PDF)."""
+        sh = self.show_data
+        title = os.path.splitext(os.path.basename(sh.path))[0] if sh.path else tr("show senza titolo")
+        ver = sh.active.name if len(getattr(sh, "versions", []) or []) > 1 else ""
+        e = html.escape
+        parts = [f"<h2>{e(title)}{' — ' + e(ver) if ver else ''}</h2>",
+                 f"<p style='color:#666'>{e(tr('Cue sheet del {0}', time.strftime('%d/%m/%Y %H:%M')))}</p>"]
+        i_btn, i_notes, i_mark = len(head) - 4, len(head) - 3, len(head) - 2
+        for lst, rows in lists:
+            if not rows:
+                continue
+            # niente colonna Marker (resta nel CSV); «Pulsante» solo nei GRID; le note prendono lo spazio
+            keep = [i for i in range(len(head)) if i != i_mark and (i != i_btn or getattr(lst, "is_grid", False))]
+            width = {2: 18, i_notes: 40 if getattr(lst, "is_grid", False) else 46}
+            nowrap = {0, 1, 4, 5, 6, i_btn, len(head) - 1}
+
+            def cell(tag, i, v, extra=""):
+                w_ = f" width='{width[i]}%'" if i in width else ""
+                if i in nowrap:                         # colonne corte: mai a capo (righe basse, meno pagine)
+                    extra = extra.replace("style='", "style='white-space:nowrap;") if "style='" in extra \
+                        else extra + " style='white-space:nowrap'"
+                txt = e(v).replace(chr(10), '<br>').replace('    ', '&nbsp;&nbsp;&nbsp;&nbsp;')
+                return f"<{tag}{w_}{extra}>{txt}</{tag}>"
+            parts.append(f"<h3>{e(lst.name)}</h3><table border='1' cellspacing='0' cellpadding='3' width='100%'"
+                         " style='border-collapse:collapse;font-size:9pt'><thead><tr>"
+                         + "".join(cell("th", i, head[i], " style='background:#ddd'") for i in keep) + "</tr></thead>")
+            for r in rows:
+                grey = " style='color:#999'" if r[-1] else ""
+                parts.append(f"<tr{grey}>" + "".join(cell("td", i, r[i]) for i in keep) + "</tr>")
+            parts.append("</table>")
+        return "".join(parts)
 
     # ------------------------------------------------------------------ copie precedenti
     @staticmethod

@@ -870,9 +870,11 @@ becomes an earlier copy in its turn); **Open the folder** shows the files.
 ### Cue sheet
 
 **File › Export cue sheet (PDF / CSV)…** writes all the lists of the active version with the same columns as the
-cue list (number, type, name, file/target, delay, duration, start) plus notes, markers and disabled cues: a
-**PDF** (A4 landscape, a table per list, disabled cues in grey) to print for stage management, or a **CSV** with
-“;” separator (opens directly in Excel/LibreOffice with Italian settings).
+cue list (number, type, name, file/target, delay, duration, start) plus, for GRID PANELs, the **button** of each
+cue (Normal, Toggle, or Pushbutton with the cue started on release; without a button of its own it follows the
+PANEL's click), notes, markers and disabled cues: a **PDF** (A4 landscape, a table per list, disabled cues in grey,
+without the markers so the notes get the room) to print for stage management, or a **CSV** with “;” separator
+(opens directly in Excel/LibreOffice with Italian settings; markers included).
 
 ## Undo, redo and history
 
