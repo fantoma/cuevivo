@@ -105,15 +105,33 @@ class MediaTabsMixin:
         val = QLabel()
         val.setAlignment(Qt.AlignHCenter)
         v.addWidget(val)
+        # normalizzata e poi cambiata (file, IN/OUT, gain d'ingresso): invito a rifare Normalizza
+        renorm = QPushButton(tr("⚠ Rinormalizza"))
+        renorm.setStyleSheet("QPushButton{color:#ffb040;font-weight:bold;}")
+        renorm.setToolTip(tr("La cue è cambiata dopo la normalizzazione (file, IN/OUT o gain d'ingresso): l'OUT "
+                             "TRIM non è più giusto. Clic: apre Normalizza con questa cue"))
+        renorm.clicked.connect(lambda: self.normalize_fn(cue) if self.normalize_fn else None)
+        v.addWidget(renorm, 0, Qt.AlignHCenter)
+        self.renorm_btn = renorm
         v.addStretch(1)
 
         def show():
+            from ..loudness import needs_renormalize
             db = float(getattr(cue, "out_trim_db", 0.0) or 0.0)
             dial.blockSignals(True)
             dial.setValue(int(round(db * 10)))
             dial.blockSignals(False)
             val.setText(f"{db:+.1f} dB")
             val.setStyleSheet("color:#50c8ff;" if abs(db) > 0.05 else "color:#888;")
+            stale = needs_renormalize(cue)
+            renorm.setVisible(stale)
+            told = self.__dict__.setdefault("_renorm_told", set())
+            if stale and cue.id not in told:
+                told.add(cue.id)                       # una volta: poi resta il pulsante
+                self.ctrl.message.emit(tr("{0}: la cue è cambiata dopo la normalizzazione, rifai Normalizza",
+                                          cue.label()))
+            elif not stale:
+                told.discard(cue.id)
 
         def set_db(db):
             cue.out_trim_db = round(max(-24.0, min(24.0, float(db))), 1)

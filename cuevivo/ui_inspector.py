@@ -54,6 +54,7 @@ class Inspector(MediaTabsMixin, TextTabMixin, ClockTabMixin, ControlTabsMixin, M
         self.set_hotkey_fn = None  # (cue, tasto) -> imposta/toglie la scorciatoia
         self.color_fn = None      # (cue, "#rrggbb" o "") -> colore della cue
         self.duck_dialog_fn = None  # apre Audio › Ducking
+        self.normalize_fn = None    # cue -> apre Normalizza con la cue scelta
         self.bus_dialog_fn = None   # apre la finestra dei bus effetti
         self.live_dialog_fn = None  # apre Periferiche › Ingressi video…
         lay = QVBoxLayout(self)

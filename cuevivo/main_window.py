@@ -613,6 +613,7 @@ class MainWindow(HardwareMixin, ClusterMixin, PlaybackMixin, EditingMixin, Group
 
         self.inspector = Inspector(lambda: self.show_data, self.ctrl, self.loader)
         self.inspector.duck_dialog_fn = lambda: self.ducking_dialog()
+        self.inspector.normalize_fn = lambda cue: self.normalize_dialog().set_checked([cue.id])
         self.inspector.reveal_fn = self.reveal_cue
         self.inspector.bus_dialog_fn = lambda: self.bus_dialog()
         self.inspector.live_dialog_fn = lambda: self.video_inputs_dialog()

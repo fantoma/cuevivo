@@ -664,6 +664,14 @@ Audio and video cues have the same editor in the “Times and loop” tab (its h
   points that define it up or down together, by the same amount (before the first point or after the last one:
   only that point; with no points: the cue volume); the same works on the **orange line** of a video with opacity
   points (its stretches move their two opacity points together); wheel = zoom, Shift+wheel or middle-button drag = scroll.
+- **input gain** (clip gain): **Shift+drag** on the waveform selects a stretch (blue); right-click on it (or Enter)
+  › **Input gain on the selection…** sets a gain of −24…+24 dB with fade in/out (ms) and fade shape (S-curve, linear
+  gain, linear in dB), heard and drawn while you change it (Cancel restores). It acts on the sound read from the file,
+  first of all — before the cue's effects rack (gate, EQ, compressor), pre sends, volume, volume curve, fades, ducking
+  and OUT TRIM — and the waveform is drawn already corrected. Each zone stays as a coloured band (green raised, orange
+  lowered) with its “IN ±x dB” label: double-click the label to edit it, right-click to delete it. Overlapping zones
+  add up; zones follow the file, so they stay on the same audio when IN/OUT or the loop change; Esc clears the
+  selection. Shift+click without dragging works as a plain click.
 - changes made **while the cue is playing** take effect at once: volume and opacity curve points, the cue volume
   (**Volume** field, with a short ramp so there are no clicks) and the matrix (also with its fader) — also on the
   secondary instances. A Fade cue running on that cue is not
@@ -1181,6 +1189,9 @@ The **Normalize** menu helps all the cues play at the same perceived loudness.
   selection can be changed: **Apply OUT TRIM to selected** sets the new OUT TRIM of the ticked cues. Applying twice
   does nothing more; changing the target afterwards applies only the difference. A ⚠ marks a cue that would exceed
   +24 dB or whose expected peak (with Volume and OUT TRIM) goes above −1 dBFS. Undo works as for any other change.
+  The measure includes the cue's **input gain**. A normalized cue remembers what was measured: if its file, IN/OUT or
+  input gain change afterwards, the Audio tab shows **⚠ Renormalize** under the OUT TRIM knob (and the status bar says
+  so once); the button opens Normalize with that cue ticked.
 - **Real-time LUFS meter…** measures a cue while it plays, in the style of Youlean Loudness Meter: momentary
   (400 ms), short term (3 s), integrated, loudness range (LRA), peak and the difference from the target, with a
   history graph (short term as coloured area — green on target, blue below, yellow/red above — and momentary as a

@@ -78,7 +78,8 @@ class NormalizeDialog(QDialog):
         top.addWidget(self.target)
         top.addStretch(1)
         v.addLayout(top)
-        info = QLabel(tr("Si misura il tratto tra IN e OUT di ogni cue (senza curva di volume e fade). La correzione "
+        info = QLabel(tr("Si misura il tratto tra IN e OUT di ogni cue (con il gain d'ingresso, senza curva di volume e "
+                         "fade). La correzione "
                          "va nell'OUT TRIM della cue (manopola nella scheda Audio, accanto alla matrice): il Volume "
                          "della cue non cambia, quindi una cue abbassata apposta di 3 dB resta 3 dB sotto le altre. "
                          "Rotella del mouse sul «Nuovo OUT TRIM»: ±0,5 dB (Maiusc ±0,1) · doppio clic: torna al "
@@ -327,14 +328,27 @@ class NormalizeDialog(QDialog):
     # ---- applicazione
     def apply(self):
         n, extra = 0, []
+        fresh = 0
         for c in self.checked():
             nt = self.new_trim(c)
+            if nt is not None and self.results.get(c.id, {}).get("lufs") is not None:
+                sig = loudness.norm_signature(c)          # misurata così: se poi cambia, va rifatta
+                if getattr(c, "norm_sig", "") != sig:
+                    c.norm_sig = sig
+                    fresh += 1
             if nt is None or abs(nt - float(getattr(c, "out_trim_db", 0.0) or 0.0)) < 0.05:
                 continue
             c.out_trim_db = nt
             n += 1
             extra.append(f"{c.number or c.label()} {nt:+.1f}")
         if not n:
+            if fresh:
+                self.mw.show_data.dirty = True
+                try:
+                    if self.mw.inspector.cue is not None:
+                        self.mw.inspector.refresh_fields()
+                except Exception:
+                    pass
             self.mw.status(tr("Normalizza: niente da cambiare (OUT TRIM già applicati)"))
             return
         sh = self.mw.show_data

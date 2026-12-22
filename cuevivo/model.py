@@ -151,6 +151,11 @@ class Cue:
         # in «push» al rilascio si può avviare un'altra cue
         "grid_button": "", "grid_release": "", "grid_release_wait": False, "v_fade_in": 0.0, "v_fade_out": 0.0, "fade_link": True, "level_db": 0.0, "fade_in": 0.0,
         "fade_out": 0.0, "curve": [],
+        # gain d'ingresso (clip gain) a zone sul file, prima del rack effetti, del volume e dei fade:
+        # [{"t0", "t1": secondi del file, "db": −24…+24, "fade_in", "fade_out": secondi, "shape": FADE_SHAPES}]
+        "in_gain": [],
+        # firma della cue al momento di Normalizza (file, IN/OUT, gain d'ingresso): se cambia va rifatta
+        "norm_sig": "",
         # video: curva di opacità [[secondi del file, opacità 0…1]] (come la curva di volume)
         "op_curve": [],
         # marker dell'utente sul file: [{"t": secondi del file, "name": testo}]

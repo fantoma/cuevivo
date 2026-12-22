@@ -570,6 +570,71 @@ def fade_value(g0, g1, t, shape):
     return g0 + (g1 - g0) * f
 
 
+IN_GAIN_MAX = 24.0          # gain d'ingresso: ±24 dB
+IN_GAIN_MIN_RAMP = 0.001    # rampa minima ai bordi di una zona (s): niente click anche con fade a zero
+
+
+def in_gain_zones(zones):
+    """Zone del gain d'ingresso ripulite: [(t0, t1, dB, fade_in, fade_out, forma)] (fade ridotti se non ci stanno)."""
+    out = []
+    for z in zones or []:
+        try:
+            t0, t1 = sorted((float(z.get("t0", 0)), float(z.get("t1", 0))))
+            db = max(-IN_GAIN_MAX, min(IN_GAIN_MAX, float(z.get("db", 0))))
+            fi, fo = max(0.0, float(z.get("fade_in", 0) or 0)), max(0.0, float(z.get("fade_out", 0) or 0))
+        except (TypeError, ValueError, AttributeError):
+            continue
+        span = t1 - t0
+        if span < 2 * IN_GAIN_MIN_RAMP or abs(db) < 0.01:
+            continue
+        fi, fo = max(fi, IN_GAIN_MIN_RAMP), max(fo, IN_GAIN_MIN_RAMP)
+        if fi + fo > span:
+            k = span / (fi + fo)
+            fi, fo = fi * k, fo * k
+        shape = z.get("shape") if z.get("shape") in ("scurve", "linear", "db") else "scurve"
+        out.append((max(0.0, t0), t1, db, fi, fo, shape))
+    return out
+
+
+def _zone_gain(z, t):
+    t0, t1, db, fi, fo, shape = z
+    g = 10.0 ** (db / 20.0)
+    t = np.asarray(t, dtype=float)
+    out = np.ones_like(t)
+    a = (t > t0) & (t < t0 + fi)
+    out[a] = fade_value(1.0, g, (t[a] - t0) / fi, shape)
+    m = (t >= t0 + fi) & (t <= t1 - fo)
+    out[m] = g
+    b = (t > t1 - fo) & (t < t1) & ~a
+    out[b] = fade_value(g, 1.0, (t[b] - (t1 - fo)) / fo, shape)
+    return out
+
+
+def in_gain_arrays(zones, n=24):
+    """Gain d'ingresso come curva (tempi del file, guadagno lineare) da interpolare, o None senza zone. Le zone
+    che si sovrappongono si moltiplicano; i fade a curva sono campionati in n punti."""
+    zs = in_gain_zones(zones)
+    if not zs:
+        return None
+    ts = set()
+    for t0, t1, _db, fi, fo, shape in zs:
+        k = 2 if shape == "linear" else n
+        ts.update(np.linspace(t0, t0 + fi, k).tolist())
+        ts.update(np.linspace(t1 - fo, t1, k).tolist())
+    t = np.array(sorted(ts))
+    g = np.ones_like(t)
+    for z in zs:
+        g *= _zone_gain(z, t)
+    return t, g
+
+
+def in_gain_at(arrays, t):
+    """Guadagno lineare del gain d'ingresso al tempo t del file (scalare o array); 1 senza zone."""
+    if arrays is None:
+        return 1.0 if np.isscalar(t) else np.ones_like(np.asarray(t, dtype=float))
+    return np.interp(t, arrays[0], arrays[1])
+
+
 def curve_arrays(points):
     """Dalla lista [[t, db], ...] restituisce (tempi, dB) ordinati o None."""
     if not points:

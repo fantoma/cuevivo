@@ -8,7 +8,7 @@ from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QBrush, Q
 from PySide6.QtWidgets import QMenu, QWidget, QToolTip
 
 from .markers import COLORS as MCOL, cue_axis, cue_to_file, diamond
-from .media import PEAK_RATE, fmt_time
+from .media import PEAK_RATE, fmt_time, in_gain_arrays, in_gain_at
 from .model import MAX_DB, MIN_DB
 
 C_BG = QColor(22, 23, 28)
@@ -24,6 +24,9 @@ HANDLE_H = 16
 
 
 C_MARK = QColor(90, 220, 230)          # marker dell'utente
+C_SEL = QColor(110, 170, 255)          # selezione (Maiusc+trascina)
+C_GAIN_UP = QColor(110, 225, 140)      # gain d'ingresso: zona alzata
+C_GAIN_DOWN = QColor(240, 150, 70)     # gain d'ingresso: zona abbassata
 WAVE_H = 0.45                          # altezza massima della semionda (frazione del grafico)
 
 
@@ -53,6 +56,8 @@ class TimelineEditor(QWidget):
         self.live_fn = None
         self.point_mode = "volume"    # doppio clic / Ctrl+clic: punto di «volume» o di «opacity» (video)
         self.snap = True              # trascinando un punto si aggancia a quelli delle altre curve e ai marker
+        self.sel = None               # selezione (t0, t1) in secondi del file: Maiusc+trascina
+        self._zone_hits = []          # etichette delle zone del gain d'ingresso: [(indice, QRectF)]
         self._snap_x = None
         self.setMinimumHeight(102)
         self.setMouseTracking(True)
@@ -66,6 +71,7 @@ class TimelineEditor(QWidget):
         same = self.cue is cue
         if not same:     # video: di serie il doppio clic aggiunge punti di opacità
             self.point_mode = "opacity" if cue is not None and cue.type == "video" else "volume"
+            self.sel = None
         self.cue = cue
         self.duration = max(0.0, duration or 0.0)
         self.peaks = peaks
@@ -213,6 +219,118 @@ class TimelineEditor(QWidget):
             c.op_curve = []
         return c.op_curve
 
+    # ------------------------------------------------------------ gain d'ingresso (clip gain)
+    def _in_zones(self):
+        c = self.cue
+        if not isinstance(getattr(c, "in_gain", None), list):
+            c.in_gain = []
+        return c.in_gain
+
+    def _in_arrays(self):
+        """Curva del gain d'ingresso (cache finché le zone non cambiano)."""
+        zs = self._in_zones() if self.cue is not None else []
+        key = repr(zs)
+        if key != getattr(self, "_in_key", None):
+            self._in_key = key
+            self._in_arr = in_gain_arrays(zs)
+        return self._in_arr
+
+    def _zone_at(self, t):
+        for i, z in enumerate(self._in_zones()):
+            if min(z["t0"], z["t1"]) <= t <= max(z["t0"], z["t1"]):
+                return i
+        return None
+
+    def gain_selection(self):
+        """Nuova zona di gain d'ingresso sulla selezione: apre la finestra (Annulla: nessuna zona)."""
+        if self.cue is None or self.sel is None:
+            return
+        t0, t1 = self.sel
+        z = {"t0": round(t0, 3), "t1": round(t1, 3), "db": 0.0, "fade_in": 0.01, "fade_out": 0.01,
+             "shape": "scurve"}
+        zs = self._in_zones()
+        zs.append(z)
+        zs.sort(key=lambda a: a["t0"])
+        if self._zone_dialog(z, new=True):
+            self.sel = None
+        elif z in zs:
+            zs.remove(z)
+        self.changed.emit()
+        self.update()
+
+    def edit_zone(self, i):
+        zs = self._in_zones()
+        if 0 <= i < len(zs):
+            self._zone_dialog(zs[i])
+
+    def delete_zone(self, i):
+        zs = self._in_zones()
+        if 0 <= i < len(zs):
+            del zs[i]
+            self.changed.emit()
+            self.update()
+
+    def _zone_dialog(self, z, new=False):
+        from .ui_in_gain import InGainDialog
+        dlg = InGainDialog(z, lambda: (self.changed.emit(), self.update()), self, new=new)
+        self._gain_dlg = dlg                     # per le prove
+        ok = dlg.exec() == InGainDialog.Accepted
+        self._gain_dlg = None
+        if ok and abs(float(z.get("db", 0))) < 0.01 and z in self._in_zones():
+            self._in_zones().remove(z)           # 0 dB: la zona non serve
+        return ok
+
+    def _draw_in_gain(self, p, r):
+        """Zone del gain d'ingresso: fondo colorato, curva del guadagno ed etichetta in alto."""
+        self._zone_hits = []
+        zs = self._in_zones()
+        if not zs:
+            return
+        arr = self._in_arrays()
+        f = QFont()
+        f.setPixelSize(10)
+        f.setBold(True)
+        p.setFont(f)
+        fm = p.fontMetrics()
+        for i, z in enumerate(zs):
+            t0, t1 = sorted((float(z["t0"]), float(z["t1"])))
+            x0, x1 = self.t2x(t0), self.t2x(t1)
+            if x1 < 0 or x0 > self.width():
+                continue
+            col = C_GAIN_UP if float(z.get("db", 0)) >= 0 else C_GAIN_DOWN
+            p.fillRect(QRectF(x0, r.top(), x1 - x0, r.height()), QColor(col.red(), col.green(), col.blue(), 28))
+            path = QPainterPath()
+            x = max(x0, -2.0)
+            path.moveTo(x, self.db2y(self._in_db(arr, self.x2t(x))))
+            while x < min(x1, self.width() + 2.0):
+                x = min(x1, x + 2.0)
+                path.lineTo(x, self.db2y(self._in_db(arr, self.x2t(x))))
+            p.setBrush(Qt.NoBrush)
+            p.setPen(QPen(col, 1.4, Qt.DashLine))
+            p.drawPath(path)
+            txt = tr("IN {0:+.1f} dB", float(z.get("db", 0)))
+            tw = fm.horizontalAdvance(txt) + 8
+            box = QRectF(max(x0, 0.0) + 2, r.bottom() - HANDLE_H - fm.height() - 4, tw, fm.height() + 2)
+            p.fillRect(box, QColor(0, 0, 0, 170))
+            p.setPen(col)
+            p.drawText(box, Qt.AlignCenter, txt)
+            self._zone_hits.append((i, box))
+
+    @staticmethod
+    def _in_db(arr, t):
+        import math
+        g = float(in_gain_at(arr, t))
+        return max(MIN_DB, min(MAX_DB, 20.0 * math.log10(g))) if g > 1e-6 else MIN_DB
+
+    def _draw_selection(self, p, r):
+        if self.sel is None:
+            return
+        x0, x1 = self.t2x(self.sel[0]), self.t2x(self.sel[1])
+        p.fillRect(QRectF(x0, r.top(), x1 - x0, r.height()), QColor(C_SEL.red(), C_SEL.green(), C_SEL.blue(), 55))
+        p.setPen(QPen(C_SEL, 1))
+        p.drawLine(QPointF(x0, r.top()), QPointF(x0, r.bottom()))
+        p.drawLine(QPointF(x1, r.top()), QPointF(x1, r.bottom()))
+
     def set_point_mode(self, mode):
         self.point_mode = mode if mode in ("volume", "opacity") else "volume"
         self.update()
@@ -320,11 +438,16 @@ class TimelineEditor(QWidget):
             # solo la semionda superiore, appoggiata in basso, bianca (in trasparenza sulle miniature)
             p.setPen(QPen(QColor(255, 255, 255, 150 if self.thumbs is not None else 190), 1))
             full = r.height() * WAVE_H
+            arr = self._in_arrays()           # gain d'ingresso: la forma d'onda si vede già corretta
+            ig = in_gain_at(arr, self.v0 + (np.arange(cols) + 0.5) / cols * (self.v1 - self.v0)) \
+                if arr is not None else None
             for x in range(cols):
                 a, b = i0[x], min(i1[x], n)
                 if a >= n:
                     break
                 v = max(abs(float(mins[a:b].min())), abs(float(maxs[a:b].max())))
+                if ig is not None:
+                    v *= float(ig[x])
                 if v > 0.002:
                     p.drawLine(QPointF(x, r.bottom()), QPointF(x, r.bottom() - min(1.0, v) * full))
         elif self.duration <= 0:
@@ -338,6 +461,8 @@ class TimelineEditor(QWidget):
         # fade in/out automatici
         p.setRenderHint(QPainter.Antialiasing, True)
         c = self.cue
+        self._draw_in_gain(p, r)
+        self._draw_selection(p, r)
         self._draw_envelope(p, r)
         # volume: linea rosa (volume della cue + curva dei punti, con i fade) e punti della curva
         self._draw_volume(p, r)
@@ -845,6 +970,13 @@ class TimelineEditor(QWidget):
         if self.cue is not None and e.key() == Qt.Key_M and not e.modifiers():
             self.add_marker(self.marker_time())
             return
+        if self.sel is not None and e.key() == Qt.Key_Escape:
+            self.sel = None
+            self.update()
+            return
+        if self.sel is not None and e.key() in (Qt.Key_Return, Qt.Key_Enter):
+            self.gain_selection()
+            return
         super().keyPressEvent(e)
 
     # ------------------------------------------------------------ interazione
@@ -866,6 +998,9 @@ class TimelineEditor(QWidget):
         for i, (t, db) in enumerate(self.cue.curve):
             if abs(self.t2x(t) - pos.x()) < 7 and abs(self.pt2y(db) - pos.y()) < 7:
                 return ("point", i)
+        for i, box in self._zone_hits:
+            if box.contains(pos):
+                return ("zone", i)
         env = self._env_hit(pos)
         if env is not None:
             return env
@@ -900,9 +1035,17 @@ class TimelineEditor(QWidget):
         if e.button() == Qt.MiddleButton:
             self.drag = ("pan", pos.x(), self.v0, self.v1, [True])
             return
+        if e.button() == Qt.LeftButton and e.modifiers() & Qt.ShiftModifier and pos.y() > HANDLE_H:
+            t = self.x2t(pos.x())                     # Maiusc+trascina: selezione (per il gain d'ingresso)
+            self.drag = ("sel", t, pos.x())
+            self.sel = None
+            self.update()
+            return
         hit = self._hit(pos)
         if e.button() == Qt.RightButton:
-            if hit and hit[0] in ("point", "opoint"):
+            if hit and hit[0] == "zone":
+                self._zone_menu(e, hit[1])
+            elif hit and hit[0] in ("point", "opoint"):
                 del (self.cue.curve if hit[0] == "point" else self._op_points())[hit[1]]
                 self.changed.emit()
                 self.update()
@@ -949,6 +1092,9 @@ class TimelineEditor(QWidget):
         hit = self._hit(e.position())
         if hit and hit[0] == "umark":
             self.rename_marker(hit[1])
+        elif hit and hit[0] == "zone":
+            self.drag = None
+            self.edit_zone(hit[1])
         elif hit and hit[0] in ("opacity", "oseg"):
             self.drag = None
             self._add_point(e.position(), "opacity")       # doppio clic sulla linea dell'opacità
@@ -1020,6 +1166,14 @@ class TimelineEditor(QWidget):
                            else Qt.PointingHandCursor if hit else Qt.ArrowCursor)
             return
         kind = self.drag[0]
+        if kind == "sel":
+            a, b = sorted((self.drag[1], self.x2t(pos.x())))
+            self.sel = (a, b) if abs(pos.x() - self.drag[2]) >= 3 else None
+            if self.sel is not None:
+                QToolTip.showText(e.globalPosition().toPoint(), tr("{0} – {1} ({2:.2f} s)", fmt_time(a),
+                                                                   fmt_time(b), b - a), self)
+            self.update()
+            return
         if kind == "cursor":
             self._move_cursor(pos.x())
             QToolTip.showText(e.globalPosition().toPoint(), fmt_time(self.cursor_t), self)
@@ -1171,6 +1325,13 @@ class TimelineEditor(QWidget):
             if self.scrub_end_fn is not None and self.playhead is not None:
                 self.scrub_end_fn(self.playhead, d[1])
             return
+        if d[0] == "sel":
+            if self.sel is None:
+                self._move_cursor(e.position().x())     # Maiusc+clic senza trascinare: come un clic
+            else:
+                QToolTip.showText(e.globalPosition().toPoint(), tr("Tasto destro o Invio: gain d'ingresso sulla "
+                                                                   "selezione · Esc: togli la selezione"), self)
+            return
         if d[0] == "point":
             self.cue.curve.sort()
             self.changed.emit()
@@ -1230,6 +1391,12 @@ class TimelineEditor(QWidget):
         act(tr("Elimina marker"), lambda: ms.remove(mk))
         m.exec(e.globalPosition().toPoint())
 
+    def _zone_menu(self, e, i):
+        m = QMenu(self)
+        m.addAction(tr("Modifica il gain d'ingresso…"), lambda: self.edit_zone(i))
+        m.addAction(tr("Elimina il gain d'ingresso"), lambda: self.delete_zone(i))
+        m.exec(e.globalPosition().toPoint())
+
     def _kf_menu(self, e, pt):
         from . import keyframes as kfm
         m = QMenu(self)
@@ -1260,6 +1427,15 @@ class TimelineEditor(QWidget):
             a.triggered.connect(lambda: (fn(), self.changed.emit(), self.update()))
             m.addAction(a)
 
+        if self.sel is not None and self.sel[0] <= t <= self.sel[1]:
+            m.addAction(tr("Gain d'ingresso sulla selezione…"), self.gain_selection)
+            m.addAction(tr("Togli la selezione"), lambda: (setattr(self, "sel", None), self.update()))
+            m.addSeparator()
+        zi = self._zone_at(t)
+        if zi is not None:
+            m.addAction(tr("Modifica il gain d'ingresso…"), lambda: self.edit_zone(zi))
+            m.addAction(tr("Elimina il gain d'ingresso"), lambda: self.delete_zone(zi))
+            m.addSeparator()
         if self.restart_fn is not None:
             m.addAction(tr("▶ Ricomincia da qui"), lambda: self.restart_fn(t))
             m.addSeparator()

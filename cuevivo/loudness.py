@@ -56,9 +56,10 @@ def channel_weights(n):
     return np.ones(n)
 
 
-def measure(data, start=0, end=None, sr=SR, progress=None, cancel=None, chunk_s=10.0):
+def measure(data, start=0, end=None, sr=SR, progress=None, cancel=None, chunk_s=10.0, gain=None):
     """(LUFS integrati, picco in dBFS) di data[start:end] (frames × canali, float o int16).
-    LUFS = −inf se tutto è sotto il gate (silenzio). progress(f) con f tra 0 e 1; cancel() → True per fermarsi."""
+    LUFS = −inf se tutto è sotto il gate (silenzio). progress(f) con f tra 0 e 1; cancel() → True per fermarsi.
+    gain: gain d'ingresso della cue (media.in_gain_arrays), applicato prima della misura."""
     from scipy.signal import sosfilt, sosfilt_zi
     n_total = len(data)
     end = n_total if end is None or end <= 0 or end > n_total else int(end)
@@ -83,6 +84,8 @@ def measure(data, start=0, end=None, sr=SR, progress=None, cancel=None, chunk_s=
         if blk.ndim == 1:
             blk = blk[:, None]
         blk = blk * scale
+        if gain is not None and len(blk):
+            blk = blk * np.interp((pos + np.arange(len(blk))) / sr, gain[0], gain[1])[:, None]
         if len(blk):
             peak = max(peak, float(np.abs(blk).max()))
         y, zi = sosfilt(sos, blk, axis=0, zi=zi)
@@ -122,16 +125,33 @@ def cue_region(cue):
     return cue.file, float(cue.start or 0.0), float(cue.end or 0.0)
 
 
+def norm_signature(cue):
+    """Ciò che cambia la loudness misurata: file, IN/OUT e gain d'ingresso. Salvata da Normalizza nella cue
+    (norm_sig): se poi è diversa, la normalizzazione va rifatta."""
+    from .media import in_gain_zones
+    path, t0, t1 = cue_region(cue)
+    zs = [tuple(round(x, 3) if isinstance(x, float) else x for x in z)
+          for z in in_gain_zones(getattr(cue, "in_gain", None))]
+    return repr((os.path.basename(path or ""), round(t0, 3), round(t1, 3), zs))
+
+
+def needs_renormalize(cue):
+    """La cue è stata normalizzata e poi cambiata (file, IN/OUT o gain d'ingresso)."""
+    sig = getattr(cue, "norm_sig", "") or ""
+    return bool(sig) and sig != norm_signature(cue)
+
+
 def measure_cue(cue, progress=None, cancel=None):
-    """Loudness del tratto IN–OUT della cue: dict {lufs, peak} oppure {error}. I risultati restano in memoria
-    finché file, tratto e data di modifica non cambiano."""
+    """Loudness del tratto IN–OUT della cue (con il gain d'ingresso): dict {lufs, peak} oppure {error}. I risultati
+    restano in memoria finché file, tratto, gain d'ingresso e data di modifica non cambiano."""
     from .i18n import tr
-    from .media import decode_audio_cached
+    from .media import decode_audio_cached, in_gain_arrays
     path, t0, t1 = cue_region(cue)
     if not path or not os.path.isfile(path):
         return {"error": tr("file non trovato")}
+    zones = getattr(cue, "in_gain", None)
     try:
-        key = (os.path.abspath(path), round(t0, 3), round(t1, 3), os.path.getmtime(path))
+        key = (os.path.abspath(path), round(t0, 3), round(t1, 3), os.path.getmtime(path), repr(zones or []))
     except OSError:
         key = None
     if key is not None and key in _CACHE:
@@ -144,7 +164,7 @@ def measure_cue(cue, progress=None, cancel=None):
         return {"error": tr("il file non contiene audio")}
     a = int(t0 * SR)
     b = int(t1 * SR) if t1 > 0 else len(data)
-    lufs, peak = measure(data, a, b, SR, progress, cancel)
+    lufs, peak = measure(data, a, b, SR, progress, cancel, gain=in_gain_arrays(zones))
     if lufs is None:
         return None                                  # annullato
     res = {"lufs": lufs, "peak": peak}

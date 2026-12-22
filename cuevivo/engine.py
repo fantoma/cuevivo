@@ -9,7 +9,7 @@ from PySide6.QtGui import QImage
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 
 from .audio_engine import Voice, build_gains
-from .media import SR, Envelope, curve_arrays, curve_gain, curve_value
+from .media import SR, Envelope, curve_arrays, curve_gain, curve_value, in_gain_arrays
 from . import keyframes as kf
 from .model import db_to_lin
 from .remote import osc_send
@@ -977,6 +977,7 @@ class RoutedVoice(_CurvesMixin):
                 v.stop_after_loop = bool(getattr(c, "loop_stop", False))
             self._calc_total()
             v.curve = curve
+            v.in_gain = in_gain_arrays(getattr(c, "in_gain", None))
             if lvl is not None:
                 if v.ramp is None:                  # rampa breve: nessun click cambiando il volume dal vivo
                     v.ramp = [v.env, lvl, 0, int(0.05 * SR), "scurve", False]
@@ -1012,6 +1013,7 @@ class RoutedVoice(_CurvesMixin):
             data, c.start, c.end, self.loop_on, c.loop_start, c.loop_end, int(c.loop_count or 0),
             db_to_lin(c.level_db), curve_arrays(c.curve), 0.0 if silent else c.fade_in, c.fade_out, gains_fn=None)
         self.voice = v
+        v.in_gain = in_gain_arrays(getattr(c, "in_gain", None))   # gain d'ingresso (clip gain)
         self._live_db = float(c.level_db)
         v.blind = self.blind               # il mixer calcola il vumeter ma non manda il suono all'uscita
         v.duck_db = self.duck_db

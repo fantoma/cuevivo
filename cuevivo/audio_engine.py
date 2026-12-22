@@ -1389,12 +1389,20 @@ class AudioEngine:
         src = v.data[idx]
         if src.dtype == np.int16:
             src = src.astype(np.float32) * I16
+        ig = getattr(v, "in_gain", None)     # gain d'ingresso (clip gain): il primo, sul suono appena letto
+        if ig is not None:
+            src = src.astype(np.float32, copy=False)      # copia già fatta dall'indicizzazione
+            gi = np.interp(idx / SR, ig[0], ig[1]).astype(np.float32)
+            src *= gi[:, None] if src.ndim == 2 else gi
         if idx2 is not None:                 # crossfade del loop a potenza costante: coda ↘, inizio ↗
             k = idx2[:filled] >= 0
             if k.any():
                 head = v.data[idx2[:filled][k]].astype(np.float32)
                 if v.data.dtype == np.int16:
                     head *= I16
+                if ig is not None:
+                    hg = np.interp(idx2[:filled][k] / SR, ig[0], ig[1]).astype(np.float32)
+                    head *= hg[:, None] if head.ndim == 2 else hg
                 wk = wgt[:filled][k][:, None] * (np.pi / 2)
                 src = src.astype(np.float32, copy=False)
                 src[k] = src[k] * np.cos(wk) + head * np.sin(wk)
@@ -1468,6 +1476,7 @@ class Voice:
         self.played = 0
         self.wraps = 0
         self.curve = curve  # (tempi, dB) o None
+        self.in_gain = None  # gain d'ingresso: (tempi del file, guadagno lineare) o None (media.in_gain_arrays)
         self.fade_out = int(max(0.0, fade_out) * SR)
         self.level = level
         if fade_in > 0:

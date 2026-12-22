@@ -9713,6 +9713,168 @@ def t_playhead_follows(w):
         run(0.2)
 
 
+
+def t_in_gain(w):
+    """Gain d'ingresso (clip gain) a zone: Maiusc+trascina sulla timeline seleziona, la finestra imposta guadagno,
+    fade e forma (Annulla non crea la zona), il mixer lo applica al suono appena letto, la forma d'onda si vede
+    corretta, doppio clic e tasto destro sulla zona, ritocchi subito mentre suona."""
+    import numpy as np
+    from PySide6.QtCore import QPoint, QTimer, Qt as _Qt
+    from PySide6.QtTest import QTest
+    from cuevivo.audio_engine import SR, Voice
+    from cuevivo.media import in_gain_arrays, in_gain_at
+    # curva: −6 dB pieni dentro la zona, fade a curva S, 1 fuori; zone sovrapposte si moltiplicano
+    arr = in_gain_arrays([{"t0": 1.0, "t1": 3.0, "db": -6.0, "fade_in": 0.5, "fade_out": 0.0, "shape": "scurve"}])
+    db = lambda t: 20 * np.log10(float(in_gain_at(arr, t)))
+    assert abs(db(0.5)) < 1e-6 and abs(db(2.0) + 6) < 0.01 and -6 < db(1.25) < 0 and abs(db(3.5)) < 1e-6
+    two = in_gain_arrays([{"t0": 0, "t1": 2, "db": 6}, {"t0": 1, "t1": 3, "db": 6}])
+    assert abs(20 * np.log10(float(in_gain_at(two, 1.5))) - 12) < 0.01
+    assert in_gain_arrays([{"t0": 1, "t1": 2, "db": 0}]) is None and in_gain_arrays([]) is None
+    assert abs(20 * np.log10(float(in_gain_at(in_gain_arrays([{"t0": 0, "t1": 9, "db": 40}]), 4))) - 24) < 0.01
+    # mixer: il gain si applica alla posizione del file
+    data = np.full((SR * 4, 1), 0.5, np.float32)
+    v = Voice(data, 0.0, 0.0, False, 0.0, 0.0, 0, 1.0, None, 0.0, 0.0)
+    v.fit_matrix(1)
+    v.in_gain = in_gain_arrays([{"t0": 1.0, "t1": 3.0, "db": -6.0, "fade_in": 0.0, "fade_out": 0.0}])
+    v.pos = 2 * SR
+    out = np.zeros((1000, 1), np.float32)
+    w.audio._mix_voice(v, out, 1000, 1)
+    g = float(out[500, 0]) / max(1e-9, float(w.audio.master)) / 0.5
+    assert abs(20 * np.log10(g) + 6) < 0.05, g
+    v.pos = int(0.5 * SR)
+    out[:] = 0
+    w.audio._mix_voice(v, out, 1000, 1)
+    assert abs(float(out[500, 0]) / max(1e-9, float(w.audio.master)) - 0.5) < 1e-3
+    # timeline: Maiusc+trascina → selezione; Invio → finestra; Annulla: nessuna zona
+    sh = Show()
+    sh.settings["output_fullscreen"] = False
+    a = Cue("audio", number="1", name="Gain", file=tone("ingain.wav", sec=6))
+    sh.cues = [a]
+    w._set_show(sh)
+    run(0.3)
+    w._select_rows([0])
+    run(0.2)
+    w.inspector.tabs.setCurrentIndex(w.inspector._tab_keys.index("Tempi e loop"))
+    run(0.2)
+    tl = w.inspector.timeline
+    assert wait_until(lambda: tl.duration > 5 and tl.peaks is not None, 5)
+    tl.zoom_all()
+    tl.repaint()
+    y = int(tl._plot().center().y())
+    x1, x3 = int(tl.t2x(1.0)), int(tl.t2x(3.0))
+    QTest.mousePress(tl, _Qt.LeftButton, _Qt.ShiftModifier, QPoint(x1, y))
+    QTest.mouseMove(tl, QPoint((x1 + x3) // 2, y))
+    QTest.mouseMove(tl, QPoint(x3, y))
+    QTest.mouseRelease(tl, _Qt.LeftButton, _Qt.ShiftModifier, QPoint(x3, y))
+    assert tl.sel is not None and abs(tl.sel[0] - 1.0) < 0.05 and abs(tl.sel[1] - 3.0) < 0.05, tl.sel
+    QTimer.singleShot(150, lambda: tl._gain_dlg.reject())
+    tl.setFocus()
+    QTest.keyClick(tl, _Qt.Key_Return)
+    assert a.in_gain == [] and tl.sel is not None
+    # con valori: −6 dB, fade 100/200 ms lineari (anteprima: già nella cue mentre la finestra è aperta)
+    seen = []
+
+    def fill():
+        d = tl._gain_dlg
+        d.db.setValue(-6.0)
+        d.fi.setValue(100)
+        d.fo.setValue(200)
+        d.shape.setCurrentIndex(d.shape.findData("linear"))
+        seen.append(len(a.in_gain) == 1 and a.in_gain[0]["db"] == -6.0)
+        d.accept()
+    QTimer.singleShot(150, fill)
+    tl.gain_selection()
+    assert seen == [True] and tl.sel is None and len(a.in_gain) == 1, (seen, a.in_gain)
+    z = a.in_gain[0]
+    assert z["fade_in"] == 0.1 and z["fade_out"] == 0.2 and z["shape"] == "linear" and abs(z["t0"] - 1.0) < 0.05
+    tl.repaint()
+    assert tl._zone_hits, "etichetta della zona non disegnata"
+    assert abs(20 * np.log10(float(in_gain_at(tl._in_arrays(), 2.0))) + 6) < 0.05
+    # doppio clic sull'etichetta: modifica (Annulla rimette i valori)
+    i, box = tl._zone_hits[0]
+
+    def change_cancel():
+        tl._gain_dlg.db.setValue(3.0)
+        seen.append(a.in_gain[0]["db"] == 3.0)
+        tl._gain_dlg.reject()
+    QTimer.singleShot(150, change_cancel)
+    QTest.mouseDClick(tl, _Qt.LeftButton, _Qt.NoModifier, box.center().toPoint())
+    assert seen == [True, True] and a.in_gain[0]["db"] == -6.0, (seen, a.in_gain)
+    # suona: la voce ha il gain; un ritocco vale subito; eliminata la zona sparisce
+    w.go()
+    assert wait_until(lambda: a.id in w.ctrl.instances and w.ctrl.instances[a.id].voice is not None, 3)
+    vv = w.ctrl.instances[a.id].voice
+    assert vv.in_gain is not None and abs(20 * np.log10(float(in_gain_at(vv.in_gain, 2.0))) + 6) < 0.05
+    a.in_gain[0]["db"] = -12.0
+    w.inspector._timeline_changed()
+    run(0.1)
+    assert abs(20 * np.log10(float(in_gain_at(vv.in_gain, 2.0))) + 12) < 0.05
+    tl.delete_zone(0)
+    run(0.1)
+    assert a.in_gain == [] and vv.in_gain is None
+    w.ctrl.stop_all(0)
+    run(0.2)
+    # Esc toglie la selezione; Maiusc+clic senza trascinare = clic (sposta il cursore)
+    tl.sel = (1.0, 2.0)
+    QTest.keyClick(tl, _Qt.Key_Escape)
+    assert tl.sel is None
+    QTest.mouseClick(tl, _Qt.LeftButton, _Qt.ShiftModifier, QPoint(int(tl.t2x(4.0)), y))
+    assert tl.sel is None and abs(tl.cursor_t - 4.0) < 0.05, tl.cursor_t
+
+
+
+def t_normalize_in_gain(w):
+    """Normalizza misura il suono con il gain d'ingresso; dopo Normalizza la cue ricorda com'era (norm_sig): se
+    cambiano gain d'ingresso, IN/OUT o file l'inspector invita a rifare Normalizza (pulsante «Rinormalizza», che apre
+    Normalizza con la cue scelta), rifatta l'invito sparisce."""
+    import math as _m
+    from cuevivo import loudness
+    sh = Show()
+    sh.settings["output_fullscreen"] = False
+    a = Cue("audio", number="1", name="Gain", file=tone("ngain.wav", sec=6))     # seno 0,25 mono
+    b = Cue("audio", number="2", name="Altra", file=tone("ngain2.wav", sec=6))
+    sh.cues = [a, b]
+    w._set_show(sh)
+    run(0.2)
+    base = loudness.measure_cue(a)["lufs"]
+    a.in_gain = [{"t0": 0.0, "t1": 6.0, "db": -6.0, "fade_in": 0.0, "fade_out": 0.0, "shape": "linear"}]
+    lo = loudness.measure_cue(a)["lufs"]
+    assert abs((lo - base) + 6.0) < 0.1, (base, lo)                     # misurata col gain (e non dalla cache)
+    assert not loudness.needs_renormalize(a)                             # mai normalizzata: nessun invito
+    d = w.normalize_dialog()
+    d.target.setValue(-14.0)
+    d.set_checked([a.id])
+    d.analyze()
+    d.wait()
+    d.apply()
+    assert a.norm_sig and not loudness.needs_renormalize(a) and not b.norm_sig
+    assert abs(a.out_trim_db - (-14.0 - lo)) < 0.11, (a.out_trim_db, lo)
+    d.close()
+    w._select_rows([0])
+    run(0.2)
+    btn = w.inspector.renorm_btn
+    assert btn.isHidden()
+    a.in_gain[0]["db"] = -3.0                                            # cambiata: invito
+    w.inspector._timeline_changed()
+    run(0.1)
+    assert loudness.needs_renormalize(a) and not btn.isHidden()
+    btn.click()
+    run(0.2)
+    d = w._norm_dlg
+    assert d.isVisible() and [c.id for c in d.checked()] == [a.id]
+    d.analyze()
+    d.wait()
+    d.apply()
+    w.inspector.refresh_fields()
+    assert not loudness.needs_renormalize(a) and btn.isHidden()
+    assert abs(a.out_trim_db - (-14.0 - (lo + 3.0))) < 0.11
+    a.end = 4.0                                                          # anche IN/OUT
+    assert loudness.needs_renormalize(a)
+    a.end = 0.0
+    assert not loudness.needs_renormalize(a) and _m.isfinite(lo)
+    d.close()
+
+
 def make_pdf(name, n=4):
     """PDF di prova: n pagine A4 orizzontali, ognuna di un colore diverso con il suo numero."""
     from PySide6.QtCore import QMarginsF, QRectF
@@ -10802,6 +10964,8 @@ if __name__ == "__main__":
     check("Matrice audio: fase invertita dei canali d\u2019ingresso", lambda: t_matrix_phase(w))
     check("GO su «Stop gruppo» + «Sposta il playhead»: il playhead resta dove l\u2019ha messo il comando", lambda: t_go_playhead_command(w))
     check("Playhead segue la selezione: clic, doppio clic, pulsante", lambda: t_playhead_follows(w))
+    check("Gain d'ingresso a zone: Maiusc+trascina, finestra, mixer, forma d'onda", lambda: t_in_gain(w))
+    check("Normalizza col gain d'ingresso e invito a rifarla", lambda: t_normalize_in_gain(w))
     check("Video senza traccia audio: scorre (precaricato e no)", lambda: t_video_no_audio(w))
     check("Normalizza: LUFS delle cue, correzione relativa del volume, misuratore in tempo reale", lambda: t_normalize(w))
     check("durante il play: ispettore fermo sulla cue scelta, marker creati e spostati, «Ricomincia da qui»", lambda: t_markers_live(w))
