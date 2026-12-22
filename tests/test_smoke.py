@@ -9790,6 +9790,30 @@ def t_in_gain(w):
     tl.repaint()
     assert tl._zone_hits, "etichetta della zona non disegnata"
     assert abs(20 * np.log10(float(in_gain_at(tl._in_arrays(), 2.0))) + 6) < 0.05
+    # bordi della zona trascinabili (fine da 3 a 4 s, inizio da 1 a 0,5 s), senza agganci
+    tl.set_snap(False)
+
+    def drag(x0, x1):
+        QTest.mousePress(tl, _Qt.LeftButton, _Qt.NoModifier, QPoint(x0, y))
+        QTest.mouseMove(tl, QPoint((x0 + x1) // 2, y))
+        QTest.mouseMove(tl, QPoint(x1, y))
+        QTest.mouseRelease(tl, _Qt.LeftButton, _Qt.NoModifier, QPoint(x1, y))
+    assert tl._hit(QPoint(int(tl.t2x(z["t1"])), y))[0] == "zone_edge"
+    drag(int(tl.t2x(z["t1"])), int(tl.t2x(4.0)))
+    assert abs(z["t1"] - 4.0) < 0.05 and abs(z["t0"] - 1.0) < 0.05, z
+    drag(int(tl.t2x(z["t0"])), int(tl.t2x(0.5)))
+    assert abs(z["t0"] - 0.5) < 0.05 and abs(20 * np.log10(float(in_gain_at(tl._in_arrays(), 3.5))) + 6) < 0.05, z
+    drag(int(tl.t2x(z["t0"])), int(tl.t2x(5.0)))                       # oltre la fine: resta prima della fine
+    assert z["t0"] < z["t1"] and z["t1"] - z["t0"] >= 0.0099, z
+    z["t0"], z["t1"] = 1.0, 3.0
+    # anche i bordi della selezione, prima di applicarla
+    tl.sel = (4.5, 5.0)
+    tl.repaint()
+    drag(int(tl.t2x(5.0)), int(tl.t2x(5.5)))
+    assert tl.sel is not None and abs(tl.sel[0] - 4.5) < 0.05 and abs(tl.sel[1] - 5.5) < 0.05, tl.sel
+    tl.sel = None
+    tl.set_snap(True)
+    tl.repaint()
     # doppio clic sull'etichetta: modifica (Annulla rimette i valori)
     i, box = tl._zone_hits[0]
 

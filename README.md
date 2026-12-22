@@ -669,7 +669,8 @@ Audio and video cues have the same editor in the “Times and loop” tab (its h
   gain, linear in dB), heard and drawn while you change it (Cancel restores). It acts on the sound read from the file,
   first of all — before the cue's effects rack (gate, EQ, compressor), pre sends, volume, volume curve, fades, ducking
   and OUT TRIM — and the waveform is drawn already corrected. Each zone stays as a coloured band (green raised, orange
-  lowered) with its “IN ±x dB” label: double-click the label to edit it, right-click to delete it. Overlapping zones
+  lowered) with its “IN ±x dB” label: double-click the label to edit it, right-click to delete it; **drag its start
+  or end edge** to move it (the selection edges too, before applying; Snap works, Alt not to snap). Overlapping zones
   add up; zones follow the file, so they stay on the same audio when IN/OUT or the loop change; Esc clears the
   selection. Shift+click without dragging works as a plain click.
 - changes made **while the cue is playing** take effect at once: volume and opacity curve points, the cue volume

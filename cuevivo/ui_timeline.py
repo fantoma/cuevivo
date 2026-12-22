@@ -235,6 +235,50 @@ class TimelineEditor(QWidget):
             self._in_arr = in_gain_arrays(zs)
         return self._in_arr
 
+    def _edge_hit(self, pos):
+        """Bordo d'inizio o di fine della selezione o di una zona del gain d'ingresso (dentro il grafico)."""
+        if pos.y() <= HANDLE_H or pos.y() > self._plot().bottom():
+            return None
+        best, bd = None, 5
+        if self.sel is not None:
+            for k in (0, 1):
+                d = abs(self.t2x(self.sel[k]) - pos.x())
+                if d < bd:
+                    best, bd = ("sel_edge", k), d
+        for i, z in enumerate(self._in_zones()):
+            for k, key in ((0, "t0"), (1, "t1")):
+                d = abs(self.t2x(float(z[key])) - pos.x())
+                if d < bd:
+                    best, bd = ("zone_edge", i, key), d
+        return best
+
+    def _drag_edge(self, e, t):
+        """Trascinamento del bordo della selezione o di una zona: almeno 10 ms di zona, dentro il file."""
+        dur = float(self.duration or 0) or t
+        t = max(0.0, min(dur, t))
+        if self.drag[0] == "sel_edge":
+            a, b = self.sel
+            if self.drag[1] == 0:
+                a = min(t, b - 0.01)
+            else:
+                b = max(t, a + 0.01)
+            self.sel = (round(a, 3), round(b, 3))
+            tip = tr("{0} – {1} ({2:.2f} s)", fmt_time(a), fmt_time(b), b - a)
+        else:
+            zs = self._in_zones()
+            i, key = self.drag[1], self.drag[2]
+            if not (0 <= i < len(zs)):
+                return
+            z = zs[i]
+            if key == "t0":
+                z["t0"] = round(min(t, float(z["t1"]) - 0.01), 3)
+            else:
+                z["t1"] = round(max(t, float(z["t0"]) + 0.01), 3)
+            tip = tr("IN {0:+.1f} dB  {1} – {2}", float(z.get("db", 0)), fmt_time(z["t0"]), fmt_time(z["t1"]))
+            self.changed.emit()                       # se la cue suona si sente subito
+        QToolTip.showText(e.globalPosition().toPoint(), tip, self)
+        self.update()
+
     def _zone_at(self, t):
         for i, z in enumerate(self._in_zones()):
             if min(z["t0"], z["t1"]) <= t <= max(z["t0"], z["t1"]):
@@ -951,6 +995,10 @@ class TimelineEditor(QWidget):
         for _x, _y, _tip, pt, ft in getattr(self, "_kf_hits", []):
             if not (kind == "kf" and pt is drag[1]):
                 out.append(float(ft))
+        for i, z in enumerate(self._in_zones()):          # bordi delle zone del gain d'ingresso
+            for key in ("t0", "t1"):
+                if not (kind == "zone_edge" and drag[1] == i):
+                    out.append(float(z[key]))
         return out
 
     def _snap(self, t, kind, drag):
@@ -1013,6 +1061,9 @@ class TimelineEditor(QWidget):
         for i, x, box in getattr(self, "_umark_hits", []):
             if box.contains(pos) or (abs(x - pos.x()) < 5 and pos.y() > HANDLE_H):
                 return ("umark", i)
+        edge = self._edge_hit(pos)
+        if edge is not None:
+            return edge
         best, bd = None, 7
         bottom = self._plot().bottom()
         for name, (t, col, lab) in self._markers().items():
@@ -1160,7 +1211,8 @@ class TimelineEditor(QWidget):
                     break
             hit = self._hit(pos)
             self.setCursor(Qt.SizeHorCursor if hit and hit[0] in ("marker", "fade_in", "fade_out", "afade_in",
-                                                                 "afade_out", "umark", "kf")
+                                                                 "afade_out", "umark", "kf", "sel_edge",
+                                                                 "zone_edge")
                            else Qt.PointingHandCursor if hit and hit[0] == "opoint"
                            else Qt.SizeVerCursor if hit and hit[0] in ("opacity", "level", "seg", "oseg")
                            else Qt.PointingHandCursor if hit else Qt.ArrowCursor)
@@ -1223,8 +1275,12 @@ class TimelineEditor(QWidget):
             return
         t = round(self.x2t(pos.x()), 3)
         c = self.cue
-        if kind in ("point", "opoint", "umark", "kf") and self.snap and not (e.modifiers() & Qt.AltModifier):
+        if kind in ("point", "opoint", "umark", "kf", "sel_edge", "zone_edge") and self.snap \
+                and not (e.modifiers() & Qt.AltModifier):
             t = self._snap(t, kind, self.drag)
+        if kind in ("sel_edge", "zone_edge"):
+            self._drag_edge(e, t)
+            return
         if kind == "umark":
             ms = self._user_markers()
             i = self.drag[1]
@@ -1340,6 +1396,9 @@ class TimelineEditor(QWidget):
             self.changed.emit()
         elif d[0] == "umark":
             self._user_markers().sort(key=lambda m: float(m.get("t", 0)))
+            self.changed.emit()
+        elif d[0] == "zone_edge":
+            self._in_zones().sort(key=lambda z: float(z["t0"]))
             self.changed.emit()
         elif d[0] == "kf":
             self.cue.preset_points.sort(key=lambda p: float(p.get("t", 0)))
