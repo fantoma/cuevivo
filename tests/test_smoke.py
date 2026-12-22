@@ -5115,6 +5115,28 @@ def t_cue_sheet(w):
     dlg.paper.setCurrentIndex(dlg.paper.findData("Letter"))
     assert dlg.options() == {"paper": "Letter", "go_only": True, "lists": [1]}
     dlg.reject()
+    # testo nero anche col tema scuro (la tavolozza dell'app ha il testo grigio chiaro)
+    from PySide6.QtCore import QSizeF
+    from PySide6.QtGui import QColor, QImage, QPainter, QPalette, QTextDocument
+    old_pal = QApplication.palette()
+    dark = QPalette(old_pal)
+    for role in (QPalette.Text, QPalette.WindowText):
+        dark.setColor(role, QColor(220, 220, 220))
+    QApplication.setPalette(dark)
+    try:
+        doc = QTextDocument()
+        doc.setHtml(w._cue_sheet_html(*w.cue_sheet_rows()))
+        body = QSizeF(900, 600)
+        doc.setPageSize(body)
+        img = QImage(900, 600, QImage.Format_RGB32)
+        img.fill(QColor(255, 255, 255))
+        pp = QPainter(img)
+        w._draw_sheet_page(pp, doc, 0, body)
+        pp.end()
+        darkest = min(QColor(img.pixel(x, y)).lightness() for x in range(0, 900, 2) for y in range(0, 200, 2))
+        assert darkest < 40, darkest
+    finally:
+        QApplication.setPalette(old_pal)
     del sh.main.cues[2:]
     c1.start, c1.end = 0.0, 0.0
     p = w.export_cue_sheet(os.path.join(TMP, "sheet.pdf"))

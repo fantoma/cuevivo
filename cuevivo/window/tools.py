@@ -411,16 +411,32 @@ class ToolsMixin:
             for i in range(n):
                 if i:
                     pw.newPage()
-                p.save()
-                p.translate(0, -i * body.height())
-                doc.drawContents(p, QRectF(0, i * body.height(), body.width(), body.height()))
-                p.restore()
+                self._draw_sheet_page(p, doc, i, body)
                 p.setFont(f)
                 p.setPen(Qt.gray)
                 p.drawText(QRectF(0, body.height(), body.width(), foot), Qt.AlignRight | Qt.AlignBottom,
                            f"{i + 1} / {n}")
         finally:
             p.end()
+
+    @staticmethod
+    def _draw_sheet_page(p, doc, i, body):
+        """Pagina i del cue sheet: testo nero qualunque sia il tema (scuro) dell'applicazione: drawContents()
+        usa la tavolozza dell'app, che col tema scuro ha il testo grigio chiaro."""
+        from PySide6.QtCore import QRectF
+        from PySide6.QtGui import QAbstractTextDocumentLayout, QColor, QPalette
+        ctx = QAbstractTextDocumentLayout.PaintContext()
+        pal = QPalette(ctx.palette)
+        for role in (QPalette.Text, QPalette.WindowText, QPalette.ButtonText):
+            pal.setColor(role, QColor(0, 0, 0))
+        pal.setColor(QPalette.Base, QColor(255, 255, 255))
+        ctx.palette = pal
+        ctx.clip = QRectF(0, i * body.height(), body.width(), body.height())
+        p.save()
+        p.translate(0, -i * body.height())
+        p.setClipRect(ctx.clip)
+        doc.documentLayout().draw(p, ctx)
+        p.restore()
 
     def _cue_sheet_html(self, head, lists):
         """HTML del cue sheet da stampare (PDF)."""
