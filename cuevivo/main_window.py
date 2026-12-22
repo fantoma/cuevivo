@@ -1486,6 +1486,9 @@ class MainWindow(HardwareMixin, ClusterMixin, PlaybackMixin, EditingMixin, Group
                 b.setText(short if compact else full)
             if getattr(self, "clock", None) is not None:
                 self.clock.setVisible(not compact)
+            lt = getattr(self, "list_tabs", None)
+            if lt is not None:                   # schermo stretto: testo corto (quello intero nel suggerimento)
+                lt.set_compact(compact)
 
     def closeEvent(self, e):
         if not self._confirm_discard():

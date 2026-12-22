@@ -2,7 +2,7 @@
 from .i18n import tr
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
-from PySide6.QtWidgets import (QButtonGroup, QHBoxLayout, QLabel, QMenu, QPushButton, QTabBar, QToolButton,
+from PySide6.QtWidgets import (QButtonGroup, QHBoxLayout, QLabel, QMenu, QPushButton, QSizePolicy, QTabBar, QToolButton,
                                QVBoxLayout, QWidget)
 
 GO_COL = QColor(40, 170, 80)
@@ -85,11 +85,21 @@ class ListTabs(QWidget):
                                       "sposta il playhead. Acceso: il playhead va sulla cue selezionata e il doppio "
                                       "clic la fa partire. Nelle colonne «#» e «Nome» il doppio clic le modifica."))
         self.follow_btn.setStyleSheet("QToolButton:checked{background:#f2c200;color:black;border:1px solid #b08c00;}")
+        self._follow_tip = self.follow_btn.toolTip()
         h.addWidget(self.follow_btn)
         h.addStretch(1)
         self.kinds = []
         self.disabled = set()
         self._guard = False
+
+    def set_compact(self, on):
+        """Schermi stretti (1366 px): «Playhead segue la selezione» in breve, così la finestra non si allarga."""
+        full = tr("Playhead segue la selezione")
+        self.follow_btn.setText(tr("Segui") if on else full)
+        # stretto: il pulsante può restringersi (non allarga la finestra); il testo intero è nel suggerimento
+        self.follow_btn.setMinimumWidth(28 if on else 0)
+        self.follow_btn.setSizePolicy(QSizePolicy.Preferred if on else QSizePolicy.Fixed, QSizePolicy.Fixed)
+        self.follow_btn.setToolTip((full + " — " if on else "") + self._follow_tip)
 
     def set_lists(self, names, current, go_index, running, kinds=None, disabled=None):
         """names: nomi delle liste ([0] = MAIN) · go_index: lista di GO · running: set di indici in play ·

@@ -3610,6 +3610,8 @@ def t_small_screen(w):
     w.force_compact = w.inspector.force_compact = True
     w._update_compact()
     run(0.2)
+    fb = w.list_tabs.follow_btn                   # «Playhead segue la selezione» in breve (testo intero nel suggerimento)
+    assert fb.text() == "Segui" and "Playhead segue la selezione" in fb.toolTip(), fb.text()
     for c in sh.cues:
         w.inspector.set_cue(None)
         w.inspector.set_cue(c)
@@ -3629,8 +3631,8 @@ def t_small_screen(w):
                 bw = w._bar_widget
                 bl = bw.layout()
                 items = []
-                for k in range(bl.count()):
-                    it = bl.itemAt(k)
+                for j in range(bl.count()):              # (non «k»: è la scala dei caratteri)
+                    it = bl.itemAt(j)
                     x = it.widget()
                     if x is not None and x.isVisible():
                         items.append((type(x).__name__, getattr(x, "text", lambda: "")()[:12],
@@ -3642,7 +3644,8 @@ def t_small_screen(w):
                          "schede": tw.tabBar().minimumSizeHint().width(),
                          "frecce": tw.usesScrollButtons(),
                          "angolo": cw.minimumSizeHint().width() if cw is not None else 0,
-                         "pagina": tw.currentWidget().minimumSizeHint().width()}
+                         "pagina": tw.currentWidget().minimumSizeHint().width(),
+                         "liste": w.list_tabs.minimumSizeHint().width()}
                 parts["scala"] = round(k, 2)
                 raise AssertionError((c.type, w.inspector._tab_keys[i], m, parts))
     w.inspector.set_cue(None)
@@ -3667,6 +3670,8 @@ def t_small_screen(w):
     del w.COMPACT_W
     w.force_compact = w.inspector.force_compact = False
     w._update_compact()
+    if scr_wide:
+        assert fb.text() == "Playhead segue la selezione", fb.text()
 
 
 def t_markers_live(w):
