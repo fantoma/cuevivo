@@ -5071,10 +5071,52 @@ def t_cue_sheet(w):
     p = w.export_cue_sheet(os.path.join(TMP, "sheet.csv"))
     with open(p, encoding="utf-8-sig") as f:
         rows = list(_csv.reader(f, delimiter=";"))
-    assert len(rows) == 4, rows
+    assert len(rows) == 6, rows                                        # + una riga di durata totale per PANEL
     assert rows[1][0] == sh.main.name and rows[1][1] == "1" and "Apertura" in rows[1]
     assert "Al buio" in rows[1] and any("entra attore" in x for x in rows[1])
-    assert rows[2][-1] == "✕" and rows[3][0] == "Effetti" and "Pausa" in rows[3]
+    assert rows[2][-1] == "✕" and rows[4][0] == "Effetti" and "Pausa" in rows[4]
+    assert "Durata totale" in rows[3][3] and rows[5][0] == "Effetti" and "Durata totale" in rows[5][3]
+    # durata totale dai punti IN/OUT delle cue audio e video abilitate
+    assert wait_until(lambda: w.loader.duration(a) > 2.9, 5)
+    c1 = sh.main.cues[0]
+    c1.start, c1.end = 0.5, 2.5
+    sh.main.cues.append(Cue("audio", number="3", name="Altra", file=a))           # 3 s intera
+    sh.main.cues.append(Cue("audio", number="4", name="Spenta", file=a, disabled=True))
+    sh.main.cues.append(Cue("audio", number="5", name="Insieme", file=a, trigger="with_prev"))
+    tot, miss = w.list_total(sh.main)
+    assert abs(tot - 8.0) < 0.05 and miss == 0, (tot, miss)
+    # opzioni: solo alcuni PANEL, solo le cue che partono con il GO
+    head, lists = w.cue_sheet_rows(lists=[0], go_only=True)
+    assert [l.name for l, _r in lists] == [sh.main.name]
+    assert [r[0] for r in lists[0][1]] == ["1", "2", "3", "4"], lists[0][1]          # niente «Insieme»
+    p = w.export_cue_sheet(os.path.join(TMP, "sheet_opt.csv"), options={"lists": [1], "go_only": False})
+    with open(p, encoding="utf-8-sig") as f:
+        rows = list(_csv.reader(f, delimiter=";"))
+    assert {r[0] for r in rows[1:]} == {"Effetti"}, rows
+    htm = w._cue_sheet_html(*w.cue_sheet_rows())
+    assert "Durata totale (IN–OUT delle cue audio e video): 00:08" in htm, htm[:600]
+    # carta Letter e A4 (orizzontali)
+    import re as _re0
+    for paper, size in (("Letter", (792, 612)), ("A4", (842, 595))):
+        p = w.export_cue_sheet(os.path.join(TMP, f"sheet_{paper}.pdf"), options={"paper": paper})
+        with open(p, "rb") as f:
+            box = _re0.search(rb"/MediaBox\s*\[\s*0\s+0\s+([\d.]+)\s+([\d.]+)", f.read())
+        assert box and (round(float(box.group(1))), round(float(box.group(2)))) == size, (paper, box)
+    # finestra delle opzioni: tutti i PANEL spuntati, almeno uno per andare avanti
+    from cuevivo.window.tools import CueSheetOptionsDialog
+    dlg = CueSheetOptionsDialog(sh, w.qs, w)
+    assert dlg.options()["lists"] == [0, 1]
+    for _i, cb in dlg.lists:
+        cb.setChecked(False)
+    from PySide6.QtWidgets import QDialogButtonBox
+    assert not dlg.bb.button(QDialogButtonBox.Ok).isEnabled()
+    dlg.lists[1][1].setChecked(True)
+    dlg.go_only.setChecked(True)
+    dlg.paper.setCurrentIndex(dlg.paper.findData("Letter"))
+    assert dlg.options() == {"paper": "Letter", "go_only": True, "lists": [1]}
+    dlg.reject()
+    del sh.main.cues[2:]
+    c1.start, c1.end = 0.0, 0.0
     p = w.export_cue_sheet(os.path.join(TMP, "sheet.pdf"))
     with open(p, "rb") as f:
         assert f.read(5) == b"%PDF-"

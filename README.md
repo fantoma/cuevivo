@@ -869,7 +869,12 @@ becomes an earlier copy in its turn); **Open the folder** shows the files.
 
 ### Cue sheet
 
-**File › Export cue sheet (PDF / CSV)…** writes all the lists of the active version with the same columns as the
+**File › Export cue sheet (PDF / CSV)…** first asks for the **paper size** of the PDF (A4 or Letter, landscape,
+1.5 cm margins, page numbers at the bottom right), the **PANELs to include** and whether to list **only the cues
+started by GO** (leaving out those that start with or after the previous one, or only with a trigger); the choices
+of paper and GO are remembered. Each PANEL shows its **total duration**: the sum of the IN–OUT stretches of its
+enabled audio and video cues (loops not counted), under its name in the PDF and as a last row in the CSV. It writes
+the chosen lists of the active version with the same columns as the
 cue list (number, type, name, file/target, delay, duration, start) plus, for GRID PANELs, the **button** of each
 cue (Normal, Toggle, or Pushbutton with the cue started on release; without a button of its own it follows the
 PANEL's click), notes, markers and disabled cues: a **PDF** (A4 landscape, a table per list, disabled cues in grey,

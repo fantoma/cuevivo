@@ -9,7 +9,7 @@ import time
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QFileDialog, QHBoxLayout, QLabel, QMenu, QMessageBox, QScrollArea, QToolButton, QVBoxLayout, QWidget,
+    QDialog, QFileDialog, QHBoxLayout, QLabel, QMenu, QMessageBox, QScrollArea, QToolButton, QVBoxLayout, QWidget,
 )
 
 from ..i18n import tr
@@ -268,8 +268,9 @@ class ToolsMixin:
         return float(d) if d else None
 
     # ------------------------------------------------------------------ cue sheet
-    def cue_sheet_rows(self):
-        """Righe del cue sheet di tutte le liste: [(lista, [valori delle colonne])], intestazioni comprese."""
+    def cue_sheet_rows(self, lists=None, go_only=False):
+        """Righe del cue sheet: [(lista, [valori delle colonne])], intestazioni comprese. lists: indici delle liste
+        da includere (None = tutte) · go_only: solo le cue che partono con il GO (avvio «Manuale (GO)»)."""
         from ..ui_cuelist import C_DELAY, C_DUR, C_NAME, C_NUM, C_TARGET, C_TRIG, C_TYPE
         from ..media import fmt_time
         sh, m = self.show_data, self.model
@@ -280,9 +281,13 @@ class ToolsMixin:
         old = sh.view
         try:
             for i, lst in enumerate(sh.lists):
+                if lists is not None and i not in lists:
+                    continue
                 sh.view = i
                 rows = []
                 for r, c in enumerate(lst.cues):
+                    if go_only and getattr(c, "trigger", "manual") != "manual":
+                        continue
                     vals = []
                     for col in cols:
                         v = m.data(m.index(r, col), Qt.DisplayRole)
@@ -298,6 +303,30 @@ class ToolsMixin:
         finally:
             sh.view = old
         return head, out
+
+    def list_total(self, lst):
+        """Durata totale di un PANEL: somma dei tratti IN–OUT delle cue audio e video abilitate (loop non
+        contati). (secondi, cue con file di durata ancora sconosciuta)."""
+        tot, missing = 0.0, 0
+        for c in lst.cues:
+            if c.type not in ("audio", "video") or not c.file or getattr(c, "is_link", False) \
+                    or self.show_data.cue_disabled(c, lst):
+                continue
+            d = self.loader.duration(c.file)
+            if not d:
+                missing += 1
+                continue
+            end = c.end if c.end and c.end > 0 else d
+            tot += max(0.0, min(end, d) - float(c.start or 0))
+        return tot, missing
+
+    def _total_text(self, lst):
+        from ..media import fmt_time
+        tot, missing = self.list_total(lst)
+        txt = tr("Durata totale (IN–OUT delle cue audio e video): {0}", fmt_time(tot))
+        if missing:
+            txt += " " + tr("(+ {0} cue con durata non ancora nota)", missing)
+        return txt
 
     def _grid_button_label(self, c, lst):
         """Cue sheet: tipo di pulsante di una cue di un GRID (Normale, Toggle, Pushbutton con la cue al rilascio);
@@ -315,8 +344,16 @@ class ToolsMixin:
             return txt
         return tr("Toggle") if mode == "toggle" else tr("Normale")
 
-    def export_cue_sheet(self, path=None):
-        """File › Esporta cue sheet: CSV (separatore «;», per Excel/LibreOffice) o PDF da stampare."""
+    def export_cue_sheet(self, path=None, options=None):
+        """File › Esporta cue sheet: CSV (separatore «;», per Excel/LibreOffice) o PDF da stampare. Prima chiede
+        formato della carta, PANEL da includere e se elencare solo le cue che partono con il GO (options: le
+        stesse scelte senza chiedere: {"paper": "A4"|"Letter", "lists": [indici], "go_only": bool})."""
+        if options is None and path is None:
+            dlg = CueSheetOptionsDialog(self.show_data, self.qs, self)
+            if not dlg.exec():
+                return None
+            options = dlg.options()
+        options = options or {}
         if path is None:
             base = os.path.splitext(self.show_data.path or os.path.join(os.path.expanduser("~"), "show"))[0]
             path, flt = QFileDialog.getSaveFileName(self, tr("Esporta cue sheet"), base + " - cue sheet.pdf",
@@ -325,7 +362,7 @@ class ToolsMixin:
                 return None
             if not os.path.splitext(path)[1]:
                 path += ".csv" if "csv" in flt.lower() else ".pdf"
-        head, lists = self.cue_sheet_rows()
+        head, lists = self.cue_sheet_rows(options.get("lists"), bool(options.get("go_only")))
         try:
             if path.lower().endswith(".csv"):
                 with open(path, "w", encoding="utf-8-sig", newline="") as f:
@@ -334,28 +371,56 @@ class ToolsMixin:
                     for lst, rows in lists:
                         for r in rows:
                             w.writerow([lst.name] + r)
+                        w.writerow([lst.name, "", "", self._total_text(lst)])     # durata totale del PANEL
             else:
-                self._cue_sheet_pdf(path, head, lists)
+                self._cue_sheet_pdf(path, head, lists, options.get("paper") or "A4")
         except OSError as e:
             QMessageBox.warning(self, tr("Esporta cue sheet"), str(e))
             return None
         self.status(tr("Cue sheet esportato: {0}", path))
         return path
 
-    def _cue_sheet_pdf(self, path, head, lists):
-        from PySide6.QtCore import QMarginsF
-        from PySide6.QtGui import QPageLayout, QPageSize, QPdfWriter, QTextDocument
+    CUE_SHEET_MARGIN_MM = 15
+
+    def _cue_sheet_pdf(self, path, head, lists, paper="A4"):
+        """PDF orizzontale con margini di 1,5 cm e numero di pagina in basso a destra."""
+        from PySide6.QtCore import QMarginsF, QRectF, QSizeF
+        from PySide6.QtGui import QFont, QPageLayout, QPageSize, QPainter, QPdfWriter, QTextDocument
         sh = self.show_data
         title = os.path.splitext(os.path.basename(sh.path))[0] if sh.path else tr("show senza titolo")
-        doc = QTextDocument()
-        doc.setHtml(self._cue_sheet_html(head, lists))
         pw = QPdfWriter(path)
-        pw.setPageLayout(QPageLayout(QPageSize(QPageSize.A4), QPageLayout.Landscape, QMarginsF(10, 10, 10, 10),
-                                     QPageLayout.Millimeter))
+        mm = self.CUE_SHEET_MARGIN_MM
+        size = QPageSize(QPageSize.Letter if paper == "Letter" else QPageSize.A4)
+        pw.setPageLayout(QPageLayout(size, QPageLayout.Landscape, QMarginsF(mm, mm, mm, mm), QPageLayout.Millimeter))
         pw.setTitle(title)
-        # senza setPageSize: print_() impagina con la risoluzione della stampante (1200 dpi) e i caratteri in punti;
-        # una pagina fissata in pixel della stampante rimpiccioliva tutto di ~12 volte (illeggibile)
-        doc.print_(pw)
+        doc = QTextDocument()
+        # impaginato qui, con la risoluzione del PDF (caratteri in punti giusti): doc.print_() da solo aggiunge
+        # 2 cm di margine suo ai margini della pagina
+        doc.documentLayout().setPaintDevice(pw)
+        doc.setDocumentMargin(0)
+        doc.setHtml(self._cue_sheet_html(head, lists))
+        res = pw.resolution()
+        foot = 6.0 / 25.4 * res                               # 6 mm per il numero di pagina
+        body = QSizeF(pw.width(), max(1.0, pw.height() - foot))
+        doc.setPageSize(body)
+        n = doc.pageCount()
+        p = QPainter(pw)
+        try:
+            f = QFont()
+            f.setPointSizeF(8)
+            for i in range(n):
+                if i:
+                    pw.newPage()
+                p.save()
+                p.translate(0, -i * body.height())
+                doc.drawContents(p, QRectF(0, i * body.height(), body.width(), body.height()))
+                p.restore()
+                p.setFont(f)
+                p.setPen(Qt.gray)
+                p.drawText(QRectF(0, body.height(), body.width(), foot), Qt.AlignRight | Qt.AlignBottom,
+                           f"{i + 1} / {n}")
+        finally:
+            p.end()
 
     def _cue_sheet_html(self, head, lists):
         """HTML del cue sheet da stampare (PDF)."""
@@ -381,7 +446,8 @@ class ToolsMixin:
                         else extra + " style='white-space:nowrap'"
                 txt = e(v).replace(chr(10), '<br>').replace('    ', '&nbsp;&nbsp;&nbsp;&nbsp;')
                 return f"<{tag}{w_}{extra}>{txt}</{tag}>"
-            parts.append(f"<h3>{e(lst.name)}</h3><table border='1' cellspacing='0' cellpadding='3' width='100%'"
+            parts.append(f"<h3>{e(lst.name)}</h3><p style='margin:0 0 4px 0'>{e(self._total_text(lst))}</p>"
+                         "<table border='1' cellspacing='0' cellpadding='3' width='100%'"
                          " style='border-collapse:collapse;font-size:9pt'><thead><tr>"
                          + "".join(cell("th", i, head[i], " style='background:#ddd'") for i in keep) + "</tr></thead>")
             for r in rows:
@@ -480,3 +546,56 @@ class ToolsMixin:
         self.status(tr("Show riportato alla copia del {0}: salvalo per conservarlo",
                        time.strftime("%d/%m/%Y %H:%M:%S", time.localtime(os.path.getmtime(snap)))))
         return True
+
+
+class CueSheetOptionsDialog(QDialog):
+    """Esporta cue sheet: formato della carta (PDF), PANEL da includere, solo le cue che partono con il GO."""
+
+    def __init__(self, show, qs, parent=None):
+        from PySide6.QtWidgets import QCheckBox, QComboBox, QDialogButtonBox, QFormLayout, QGroupBox, QVBoxLayout
+        super().__init__(parent)
+        self.qs = qs
+        self.setWindowTitle(tr("Esporta cue sheet"))
+        v = QVBoxLayout(self)
+        f = QFormLayout()
+        self.paper = QComboBox()
+        self.paper.addItem("A4", "A4")
+        self.paper.addItem("Letter", "Letter")
+        self.paper.setCurrentIndex(max(0, self.paper.findData(str(qs.value("cue_sheet_paper", "A4")))))
+        self.paper.setToolTip(tr("Solo per il PDF (orizzontale, margini di 1,5 cm)"))
+        f.addRow(tr("Formato della carta (PDF)"), self.paper)
+        v.addLayout(f)
+        box = QGroupBox(tr("PANEL da includere"))
+        bl = QVBoxLayout(box)
+        self.lists = []
+        for i, lst in enumerate(show.lists):
+            cb = QCheckBox(lst.name + ("  (GRID)" if getattr(lst, "is_grid", False) else ""))
+            cb.setChecked(True)
+            cb.toggled.connect(lambda _on: self._update())
+            bl.addWidget(cb)
+            self.lists.append((i, cb))
+        v.addWidget(box)
+        self.go_only = QCheckBox(tr("Solo le cue che partono con il GO"))
+        self.go_only.setToolTip(tr("Lascia fuori le cue che partono insieme alla precedente, alla fine della "
+                                   "precedente o solo con un trigger"))
+        self.go_only.setChecked(str(qs.value("cue_sheet_go_only", "false")).lower() in ("true", "1"))
+        v.addWidget(self.go_only)
+        self.bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        self.bb.button(QDialogButtonBox.Ok).setText(tr("Avanti…"))
+        self.bb.accepted.connect(self.accept)
+        self.bb.rejected.connect(self.reject)
+        v.addWidget(self.bb)
+        self._update()
+
+    def _update(self):
+        from PySide6.QtWidgets import QDialogButtonBox
+        self.bb.button(QDialogButtonBox.Ok).setEnabled(any(cb.isChecked() for _i, cb in self.lists))
+
+    def options(self):
+        return {"paper": self.paper.currentData(), "go_only": self.go_only.isChecked(),
+                "lists": [i for i, cb in self.lists if cb.isChecked()]}
+
+    def accept(self):
+        self.qs.setValue("cue_sheet_paper", self.paper.currentData())
+        self.qs.setValue("cue_sheet_go_only", self.go_only.isChecked())
+        super().accept()
