@@ -38,7 +38,8 @@ MIDI_CONTROLS = [
 class SettingsDialog(QDialog):
     PAGES = ("audio", "osc", "midi", "web", "instances", "lists")
 
-    def __init__(self, settings, learn_fn, parent=None, rescan_fn=None, web_fn=None, only=None, title=None):
+    def __init__(self, settings, learn_fn, parent=None, rescan_fn=None, web_fn=None, only=None, title=None,
+                 audio=None):
         """only: schede da mostrare (chiavi di PAGES; None = tutte). Le altre si costruiscono comunque (nascoste),
         così result_settings restituisce sempre le impostazioni complete."""
         super().__init__(parent)
@@ -47,6 +48,8 @@ class SettingsDialog(QDialog):
         self.learn_fn = learn_fn
         self.rescan_fn = rescan_fn
         self.web_fn = web_fn            # web_fn(acceso, porta, pin) -> bool: accende/spegne subito il server
+        from .signal_gen import TestSignal
+        self.test_signal = TestSignal(audio)   # segnale di prova sulla scheda predefinita scelta qui
         v = QVBoxLayout(self)
         from PySide6.QtWidgets import QTabWidget
         self.tabs = QTabWidget()
@@ -72,7 +75,49 @@ class SettingsDialog(QDialog):
         ga = QGroupBox(tr("Audio"))
         fa = QFormLayout(ga)
         self.dev = QComboBox()
-        fa.addRow(tr("Scheda predefinita"), self.dev)
+        # menu più corto (i nomi lunghi restano interi nell'elenco e nel suggerimento); accanto il segnale di prova
+        self.dev.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.dev.setMinimumContentsLength(26)
+        self.dev.view().setMinimumWidth(420)
+        self.dev.currentIndexChanged.connect(lambda _i: self.dev.setToolTip(self.dev.currentText()))
+        devrow = QHBoxLayout()
+        devrow.addWidget(self.dev)
+        devrow.addSpacing(10)
+        devrow.addWidget(QLabel(tr("Segnale di prova")))
+        from .signal_gen import kinds
+        self.sig_kind = QComboBox()
+        for k, label in kinds():
+            self.sig_kind.addItem(label, k)
+            if k in ("brown", "sine:15000"):
+                self.sig_kind.insertSeparator(self.sig_kind.count())
+        self.sig_kind.setCurrentIndex(self.sig_kind.findData("pink"))
+        self.sig_kind.setSizeAdjustPolicy(QComboBox.AdjustToContents)
+        self.sig_kind.setToolTip(tr("Suona su tutti i canali della scheda predefinita scelta qui (anche se non è "
+                                    "ancora salvata). Rumori: livello efficace (RMS); sinusoide e delta di Dirac: "
+                                    "livello di picco. Il Master non lo cambia."))
+        devrow.addWidget(self.sig_kind)
+        self.sig_db = QDoubleSpinBox()
+        self.sig_db.setRange(-60.0, 0.0)
+        self.sig_db.setSingleStep(1.0)
+        self.sig_db.setDecimals(0)
+        self.sig_db.setSuffix(" dBFS")
+        self.sig_db.setValue(-20.0)
+        self.sig_db.setToolTip(tr("Livello del segnale di prova"))
+        devrow.addWidget(self.sig_db)
+        self.sig_btn = QPushButton(tr("Prova"))
+        self.sig_btn.setCheckable(True)
+        self.sig_btn.setToolTip(tr("Accende e spegne il segnale di prova (si spegne anche chiudendo la finestra)"))
+        self.sig_btn.setStyleSheet("QPushButton:checked{background:#f2c200;color:black;font-weight:bold;}")
+        devrow.addWidget(self.sig_btn)
+        devrow.addStretch(1)
+        self.sig_btn.toggled.connect(self._signal_toggled)
+        self.sig_kind.currentIndexChanged.connect(lambda _i: self._signal_restart())
+        self.dev.currentIndexChanged.connect(lambda _i: self._signal_restart())
+        self.sig_db.valueChanged.connect(lambda v: self.test_signal.set_level(v))
+        if audio is None:
+            for wdg in (self.sig_kind, self.sig_db, self.sig_btn):
+                wdg.setEnabled(False)
+        fa.addRow(tr("Scheda predefinita"), devrow)
         chbox = QGroupBox(tr("Canali usati e «tieni sveglio» per ogni scheda"))
         cbl = QVBoxLayout(chbox)
         inner = QWidget()
@@ -772,6 +817,29 @@ class SettingsDialog(QDialog):
         else:
             txt += "<br><span style='color:#888'>" + tr("Telefono e computer devono essere sulla stessa rete.") + "</span>"
         self.web_url.setText(txt)
+
+    # ---- segnale di prova
+    def _signal_toggled(self, on):
+        if on:
+            try:
+                ok = self.test_signal.start(self.sig_kind.currentData(), self.dev.currentData(), self.sig_db.value())
+            except Exception as e:                    # noqa: BLE001 - scheda che non si apre
+                ok = False
+                self.sig_btn.setToolTip(tr("Segnale di prova non riprodotto: {0}", e))
+            if not ok:
+                self.sig_btn.blockSignals(True)
+                self.sig_btn.setChecked(False)
+                self.sig_btn.blockSignals(False)
+        else:
+            self.test_signal.stop()
+
+    def _signal_restart(self):
+        if self.sig_btn.isChecked():
+            self._signal_toggled(True)                 # altro segnale o altra scheda: riparte
+
+    def done(self, r):
+        self.test_signal.stop()                        # chiudendo la finestra il segnale si spegne
+        super().done(r)
 
     def _rescan(self):
         if self.rescan_fn:

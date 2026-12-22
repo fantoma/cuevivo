@@ -942,6 +942,12 @@ channels for hardware cards (`hw:`), 2 for virtual devices (`default`, `pipewire
 declare many channels even when they are stereo. “Rescan connected cards” is for a USB card plugged in after
 start-up. If a chosen card is not connected, the cue plays through the default one and a warning says so.
 
+**Test signal** (next to the default card): white, pink or brown noise, a sine at 50, 100, 500 Hz, 1, 5, 10 or
+15 kHz, or a Dirac delta (one impulse per second), with its level (−60…0 dBFS: RMS for the noises, peak for sine and
+delta) and an on/off button. It plays on all the channels of the card chosen in that menu (even before saving), at the
+chosen level whatever the Master is; the noises repeat every 10 s without clicks. Changing signal or card while it
+plays restarts it there; closing the window stops it.
+
 **Keep awake** (next to each card's channels): instead of digital silence Cuevivo sends an inaudible noise
 (-80 dBFS). Bluetooth headphones — also those with their own USB dongle, such as Jabra Link — and some HDMI TVs
 switch the link off when they receive silence and need a second or two to wake up, so the start of every cue

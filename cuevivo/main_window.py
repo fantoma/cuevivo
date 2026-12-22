@@ -1104,7 +1104,8 @@ class MainWindow(HardwareMixin, ClusterMixin, PlaybackMixin, EditingMixin, Group
         if not isinstance(only, (tuple, list)):      # dal segnale triggered(bool) di un'azione: le schede di serie
             only = ("audio", "osc", "midi")
         d = SettingsDialog(self.show_data.settings, self.learn_midi, self, rescan_fn=self._rescan_audio,
-                           web_fn=self._web_switch, only=only, title=title or tr("Audio, OSC e MIDI"))
+                           web_fn=self._web_switch, only=only, title=title or tr("Audio, OSC e MIDI"),
+                           audio=self.audio)
         if d.exec():
             old = dict(self.show_data.settings)
             self.show_data.settings = d.result_settings()

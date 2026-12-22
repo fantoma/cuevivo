@@ -9899,6 +9899,66 @@ def t_normalize_in_gain(w):
     d.close()
 
 
+
+def t_test_signal(w):
+    """Impostazioni › Audio: segnale di prova accanto alla scheda predefinita (rumore bianco/rosa/marrone,
+    sinusoide 50 Hz…15 kHz, delta di Dirac) con livello e pulsante acceso/spento; suona sulla scheda scelta,
+    ripetuto senza scatti, al livello scelto anche con il Master abbassato; si spegne chiudendo la finestra."""
+    import numpy as np
+    from cuevivo import signal_gen as sg
+    from cuevivo.ui_dialogs import SettingsDialog
+    ks = [k for k, _l in sg.kinds()]
+    assert ks[:3] == ["white", "pink", "brown"] and ks[-1] == "dirac"
+    assert [int(k.split(":")[1]) for k in ks if k.startswith("sine:")] == [50, 100, 500, 1000, 5000, 10000, 15000]
+    for k in ("white", "pink", "brown"):
+        x = sg.generate(k)
+        assert abs(float(np.sqrt(np.mean(x ** 2))) - 1.0) < 1e-3 and abs(float(x.mean())) < 0.01, k
+    # rosa e marrone: meno acuti del bianco (energia sopra 5 kHz rispetto a 100–500 Hz)
+    def ratio(x):
+        s = np.abs(np.fft.rfft(x)) ** 2
+        f = np.fft.rfftfreq(len(x), 1 / 48000)
+        return s[f > 5000].sum() / s[(f > 100) & (f < 500)].sum()
+    rw, rp, rb = (ratio(sg.generate(k)) for k in ("white", "pink", "brown"))
+    assert rw > rp > rb, (rw, rp, rb)
+    s = sg.generate("sine:1000")
+    assert abs(float(abs(s).max()) - 1.0) < 1e-3 and abs(float(s[-1]) - float(np.sin(-2 * np.pi * 1000 / 48000))) < 1e-4
+    d_ = sg.generate("dirac")
+    assert d_[0] == 1.0 and float(abs(d_[1:]).max()) == 0.0
+    # finestra: accende, cambia livello e segnale, si spegne chiudendola
+    old_master = w.audio.master
+    w.audio.master = 0.5
+    try:
+        d = SettingsDialog(w.show_data.settings, w.learn_midi, w, only=("audio",), audio=w.audio)
+        d.show()
+        run(0.2)
+        d.sig_kind.setCurrentIndex(d.sig_kind.findData("sine:1000"))
+        d.sig_db.setValue(-20.0)
+        d.sig_btn.setChecked(True)
+        run(0.2)
+        v = w.audio.voices.get(sg.TestSignal.KEY)
+        assert v is not None and v.loop and len(v.data) == 48000
+        assert abs(v.level * w.audio.master - 0.1) < 1e-4            # −20 dBFS all'uscita, Master compreso
+        assert v.mtx.shape[0] == 1 and np.all(v.mtx == 1.0)             # su tutti i canali
+        d.sig_db.setValue(-30.0)
+        assert v.ramp is not None and abs(v.ramp[1] * w.audio.master - 10 ** (-1.5)) < 1e-4
+        d.sig_kind.setCurrentIndex(d.sig_kind.findData("pink"))         # altro segnale: riparte
+        run(0.2)
+        v2 = w.audio.voices.get(sg.TestSignal.KEY)
+        assert v2 is not v and v2 is not None and len(v2.data) == sg.NOISE_S * 48000
+        d.sig_btn.setChecked(False)
+        assert wait_until(lambda: sg.TestSignal.KEY not in w.audio.voices, 2)
+        d.sig_btn.setChecked(True)
+        run(0.1)
+        assert sg.TestSignal.KEY in w.audio.voices
+        d.reject()
+        assert wait_until(lambda: sg.TestSignal.KEY not in w.audio.voices, 2)
+        d2 = SettingsDialog(w.show_data.settings, w.learn_midi, w, only=("audio",))
+        assert not d2.sig_btn.isEnabled()                               # senza motore audio: spento
+        d2.reject()
+    finally:
+        w.audio.master = old_master
+
+
 def make_pdf(name, n=4):
     """PDF di prova: n pagine A4 orizzontali, ognuna di un colore diverso con il suo numero."""
     from PySide6.QtCore import QMarginsF, QRectF
@@ -10990,6 +11050,7 @@ if __name__ == "__main__":
     check("Playhead segue la selezione: clic, doppio clic, pulsante", lambda: t_playhead_follows(w))
     check("Gain d'ingresso a zone: Maiusc+trascina, finestra, mixer, forma d'onda", lambda: t_in_gain(w))
     check("Normalizza col gain d'ingresso e invito a rifarla", lambda: t_normalize_in_gain(w))
+    check("Segnale di prova nelle impostazioni audio", lambda: t_test_signal(w))
     check("Video senza traccia audio: scorre (precaricato e no)", lambda: t_video_no_audio(w))
     check("Normalizza: LUFS delle cue, correzione relativa del volume, misuratore in tempo reale", lambda: t_normalize(w))
     check("durante il play: ispettore fermo sulla cue scelta, marker creati e spostati, «Ricomincia da qui»", lambda: t_markers_live(w))
