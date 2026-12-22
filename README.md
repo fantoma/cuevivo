@@ -139,7 +139,7 @@ The web interface for phones and tablets and the start-up self-test messages are
 | **Change preset** | Takes a running cue to one of its presets (audio: volume, matrix, output volumes, rack and sends; video: crop, offset, size, perspective, opacity) over the chosen transition time. It only applies to that run: the saved cue does not change. The target list also contains the **effect buses** (“Bus: name”) with their presets: numeric values (level, trims, effect parameters) fade, the rest changes at once |
 | **Bus control** | Changes an effect bus live: return level, mute, physical input on/off and its trim, and for each effect of the bus on/off and its parameters (only the items marked “change”). Numeric values fade over the transition time with the chosen shape. Each cue drives only the items it changes: two Bus control cues on the same bus that change different items work together, while if a newer cue changes an item that another one is still fading, the newer cue takes it over (also when its target value is the current one). An effect level at −60 dB switches the effect output off. The values stay until another cue changes them, the show is reloaded or “Restore” is pressed in the buses window; the saved bus does not change |
 | **Fade** | Takes the volume and/or opacity of another cue to a value, with duration and shape (S, linear, dB). Presets “Fade OUT + stop” and “Fade IN” (starts the target from silence) |
-| **Command** | Play, Stop (with fade), Pause, Resume, **Exit loop** (the target finishes the lap in progress and goes on to OUT), Stop all, Move playhead. With a **group** as target (not “All together”), Stop, Pause, Resume and Exit loop can apply to the **whole group** (the group with all its cues, also in a Sequence) or to **only the current cue** of the group, the one playing at that moment (in a Loop or a Playlist the group then moves on) |
+| **Command** | Play (for an audio or video target also **from a marker**: “From marker”), Stop (with fade), Pause, Resume, **Exit loop** (the target finishes the lap in progress and goes on to OUT), Stop all, Move playhead. With a **group** as target (not “All together”), Stop, Pause, Resume and Exit loop can apply to the **whole group** (the group with all its cues, also in a Sequence) or to **only the current cue** of the group, the one playing at that moment (in a Loop or a Playlist the group then moves on) |
 | **OSC** | Sends an OSC message (host, port, address, automatically typed arguments) |
 | **Video switcher** | Commands to a video switcher (Roland V-8HD, V-1HD via USB-MIDI), run in order: input on program/preset, CUT/AUTO, PinP, DSK, memories, effects, audio |
 | **Projector** | Command to a network video projector: power, shutter, input, freeze, lens, lens memory, specific commands (PJLink driver or plugin) |
@@ -637,7 +637,10 @@ Audio and video cues have the same editor in the “Times and loop” tab (its h
   creates one there (in a fade the fade is taken into account); without points it sets the cue volume. With opacity
   points the **Opacity** field works the same way;
 - below it the **marker table**: for each marker its **name**, **time** (seconds in the file, editable; ⌖ moves the
-  cursor there), a short **notes** field and the **action** performed when playback reaches the marker:
+  cursor there; **▶** plays the cue from the marker; **⌨** sets a **keyboard shortcut**, a **MIDI** trigger and an
+  **OSC** address that play the cue from the marker on — yellow when set; `/cue/<number>/marker/<name or position>`
+  always works too, 1 = the first marker; if the cue is playing it jumps there, if paused it jumps and resumes, if
+  stopped it starts there), a short **notes** field and the **action** performed when playback reaches the marker:
   **None**, **Recall Preset** (the cue goes to one of its presets, audio and video, with a **fade** of the given time and
   shape: S curve, linear, linear in dB) or
   **Call Cue** (starts another cue of any list) or **Stop Cue** (stops this cue, or a chosen one, with the given

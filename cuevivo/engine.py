@@ -2247,6 +2247,8 @@ class ControlInstance(Instance):
             target = ctrl.show.resolve_target(c.target)
             if target is None:
                 ctrl.message.emit(tr("Comando '{0}': cue target '{1}' non trovata", c.label(), c.target))
+            elif act == "start" and getattr(c, "target_marker", "") and target.type in ("audio", "video"):
+                ctrl.start_at_marker(target, c.target_marker)            # Play dal marker scelto
             elif act == "start":
                 ctrl.trigger(target, cascade=True, depth=ctrl._depth + 1)
             elif act in SCOPE_ACTIONS and scope_applies(target) and c.target_scope == "current":
@@ -4291,6 +4293,48 @@ class Controller(QObject):
             if inst.cue.id in ids:
                 inst.stop(fade)
         self.changed.emit()
+
+    @staticmethod
+    def find_marker(cue, ref):
+        """Marker della cue per id, per nome (maiuscole indifferenti) o per numero d'ordine («1» = il primo);
+        anche il dict del marker stesso. None se non c'è."""
+        ms = [m for m in (getattr(cue, "markers", None) or []) if isinstance(m, dict)]
+        if isinstance(ref, dict):
+            return ref if ref in ms else None
+        ref = str(ref or "").strip()
+        if not ref:
+            return None
+        for m in ms:
+            if str(m.get("id") or "") == ref:
+                return m
+        for m in ms:
+            if str(m.get("name") or "").strip().lower() == ref.lower():
+                return m
+        if ref.isdigit():
+            srt = sorted(ms, key=lambda m: float(m.get("t", 0) or 0))
+            k = int(ref) - 1
+            if 0 <= k < len(srt):
+                return srt[k]
+        return None
+
+    def start_at_marker(self, cue, marker):
+        """Play della cue dal marker in poi (scorciatoia, MIDI o OSC del marker, cue Comando «dal marker»): se
+        suona salta lì, se è in pausa salta e riparte, se è ferma parte da lì. False se il marker non c'è."""
+        from .markers import cue_axis, file_to_cue_times
+        m = self.find_marker(cue, marker)
+        if m is None or cue.type not in ("audio", "video"):
+            self.message.emit(tr("Marker «{0}» non trovato nella cue «{1}»", marker if not isinstance(marker, dict)
+                                 else marker.get("name"), cue.label()))
+            return False
+        ft = float(m.get("t", 0) or 0)
+        dur = self.loader.duration(cue.file) if cue.file else 0.0
+        ax = cue_axis(cue, dur) if dur else None
+        ts = file_to_cue_times(ax, ft) if ax is not None else []
+        cue_t = ts[0] if ts else max(0.0, ft - float(cue.start or 0))
+        ok = self.restart_from(cue, cue_t)
+        if ok:
+            self.message.emit(tr("▶ {0} dal marker «{1}»", cue.label(), m.get("name") or "M"))
+        return ok
 
     def restart_from(self, cue, cue_t):
         """«Ricomincia da qui»: la cue suona da «cue_t» secondi del suo percorso (loop compresi). Se sta suonando

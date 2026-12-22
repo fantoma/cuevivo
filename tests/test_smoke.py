@@ -10054,6 +10054,104 @@ def t_test_signal(w):
         w.audio.master = old_master
 
 
+
+def t_marker_triggers(w):
+    """Play da un marker: scorciatoia, MIDI e OSC del marker (anche /cue/<n>/marker/<nome|numero>), pulsante ▶
+    e finestra dei comandi nell'elenco dei marker, cue Comando «Play» dal marker; marker senza id (show vecchi)."""
+    from PySide6.QtCore import QTimer
+    sh = Show()
+    sh.settings["output_fullscreen"] = False
+    a = Cue("audio", number="1", name="Brano", file=tone("mtrig.wav", sec=20))
+    a.markers = [{"t": 2.0, "name": "Strofa"}, {"t": 12.0, "name": "Ritornello"}]      # senza id
+    ctl = Cue("control", number="2", name="Al ritornello", action="start", target="1")
+    sh.cues = [a, ctl]
+    w._set_show(sh)
+    assert wait_until(lambda: w.loader.duration(a.file) > 19, 5)
+    m1, m2 = a.markers
+    fm = w.ctrl.find_marker
+    assert fm(a, "ritornello") is m2 and fm(a, "1") is m1 and fm(a, "2") is m2 and fm(a, "x") is None
+    pos = lambda: w.ctrl.instances[a.id].position() if a.id in w.ctrl.instances else -1.0
+
+    def stop():
+        w.ctrl.stop_all(0)
+        run(0.2)
+    # da ferma parte dal marker; mentre suona salta
+    assert w.ctrl.start_at_marker(a, "Ritornello")
+    assert wait_until(lambda: 11.9 < pos() < 13.5, 3), pos()
+    assert w.ctrl.start_at_marker(a, "1") and wait_until(lambda: 1.9 < pos() < 3.5, 3), pos()
+    stop()
+    assert not w.ctrl.start_at_marker(a, "nessuno")
+    # scorciatoia del marker (con id creato al momento)
+    w.set_marker_hotkey(a, m2, "Shift+F7")
+    from cuevivo.markers import marker_id
+    key = (a.id, "marker:" + marker_id(m2))
+    assert key in w._hotkey_objs and m2["id"]
+    w._hotkey_objs[key].activated.emit()
+    assert wait_until(lambda: 11.9 < pos() < 13.5, 3), pos()
+    stop()
+    assert w._used_keys()["Shift+F7"] == (a, key[1])
+    w.set_hotkey(ctl, "Shift+F7")                # la stessa a una cue: si toglie dal marker passando dal dialogo
+    w._clear_key(a, key[1])
+    assert m2["hotkey"] == ""
+    w.set_hotkey(ctl, "")
+    # MIDI e OSC del marker; OSC /cue/1/marker/<nome o numero>
+    m1["midi"], m2["osc"] = "note 1 61", "/scena/2"
+    w._midi_message("note 1 61")
+    assert wait_until(lambda: 1.9 < pos() < 3.5, 3), pos()
+    w._osc_message("/scena/2", [])
+    assert wait_until(lambda: 11.9 < pos() < 13.5, 3), pos()
+    w._osc_message("/cue/1/marker/1", [])
+    assert wait_until(lambda: 1.9 < pos() < 3.5, 3), pos()
+    w._osc_message("/cue/1/marker/Ritornello", [])
+    assert wait_until(lambda: 11.9 < pos() < 13.5, 3), pos()
+    stop()
+    # cue Comando «Play» dal marker
+    ctl.target_marker = marker_id(m2)
+    w.ctrl.start_cue(ctl)
+    assert wait_until(lambda: 11.9 < pos() < 13.5, 3), pos()
+    stop()
+    ctl.target_marker = ""
+    w.ctrl.start_cue(ctl)                         # senza marker: dall'inizio
+    assert wait_until(lambda: 0 <= pos() < 1.5, 3), pos()
+    stop()
+    # ispettore della cue Comando: riga «Dal marker» con i marker del target
+    w._select_rows([1])
+    run(0.2)
+    ins = w.inspector
+    ins.tabs.setCurrentIndex(ins._tab_keys.index("Comando") if "Comando" in ins._tab_keys else 0)
+    run(0.1)
+    mk = ins.control_marker_combo
+    assert mk.count() == 3 and mk.itemData(2) == m2["id"], [mk.itemText(i) for i in range(mk.count())]
+    mk.setCurrentIndex(2)
+    assert ctl.target_marker == m2["id"]
+    # elenco dei marker: ▶ e finestra dei comandi
+    w._select_rows([0])
+    run(0.2)
+    ins.tabs.setCurrentIndex(ins._tab_keys.index("Tempi e loop"))
+    run(0.2)
+    mp = ins.markers_panel
+    from PySide6.QtWidgets import QToolButton
+    btns = {}
+    for b in mp.findChildren(QToolButton):                       # i pulsanti del primo marker
+        btns.setdefault(b.text(), b)
+    btns["▶"].click()
+    assert wait_until(lambda: 1.9 < pos() < 3.5, 3), pos()           # il primo marker
+    stop()
+
+    def fill():
+        d = mp._trig_dlg
+        d.midi.setText("cc 1 20")
+        d.osc.setText("vai/strofa")
+        d.accept()
+    QTimer.singleShot(150, fill)
+    btns["⌨"].click()
+    assert m1["midi"] == "cc 1 20" and m1["osc"] == "/vai/strofa", m1
+    QTimer.singleShot(150, lambda: mp._trig_dlg.reject())
+    btns["⌨"].click()
+    assert m1["osc"] == "/vai/strofa"
+    stop()
+
+
 def make_pdf(name, n=4):
     """PDF di prova: n pagine A4 orizzontali, ognuna di un colore diverso con il suo numero."""
     from PySide6.QtCore import QMarginsF, QRectF
@@ -11144,6 +11242,7 @@ if __name__ == "__main__":
     check("Gain d'ingresso a zone: Maiusc+trascina, finestra, mixer, forma d'onda", lambda: t_in_gain(w))
     check("Normalizza col gain d'ingresso e invito a rifarla", lambda: t_normalize_in_gain(w))
     check("Segnale di prova nelle impostazioni audio", lambda: t_test_signal(w))
+    check("Play da un marker: scorciatoia, MIDI, OSC, pulsante e cue Comando", lambda: t_marker_triggers(w))
     check("Video senza traccia audio: scorre (precaricato e no)", lambda: t_video_no_audio(w))
     check("Normalizza: LUFS delle cue, correzione relativa del volume, misuratore in tempo reale", lambda: t_normalize(w))
     check("durante il play: ispettore fermo sulla cue scelta, marker creati e spostati, «Ricomincia da qui»", lambda: t_markers_live(w))

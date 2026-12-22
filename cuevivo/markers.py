@@ -46,6 +46,26 @@ class Axis:
         return self.total if self.total else self.first
 
 
+def marker_id(m):
+    """Id stabile del marker (lo crea se manca: i marker degli show precedenti non l'hanno)."""
+    if not m.get("id"):
+        import uuid
+        m["id"] = uuid.uuid4().hex[:10]
+    return m["id"]
+
+
+def marker_triggers(show):
+    """[(cue, marker)] dei marker con una scorciatoia, un MIDI o un OSC che fa play da lì."""
+    out = []
+    for c in show.all_cues():
+        if c.type not in ("audio", "video") or getattr(c, "is_link", False):
+            continue
+        for m in getattr(c, "markers", None) or []:
+            if isinstance(m, dict) and (m.get("hotkey") or m.get("midi") or m.get("osc")):
+                out.append((c, m))
+    return out
+
+
 def cue_axis(cue, duration):
     """duration = durata del file (audio/video), ignorata per le immagini."""
     if cue.type in ("audio", "video"):

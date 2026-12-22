@@ -149,3 +149,4 @@
 - Cue sheet: 1.5 cm margins in the PDF (Qt added 2 cm of its own) with page numbers; before saving it asks for the paper size (A4 / Letter), the PANELs to include and whether to list only the cues started by GO; each PANEL shows its total duration (sum of the IN–OUT of its enabled audio and video cues).
 - Cue sheet PDF: text printed black also with the dark theme (it came out light grey).
 - 1366 px screens: the "Playhead follows selection" button is shortened to "Follow" (full name in the tooltip) and may shrink, so the main window no longer gets wider than the screen (Windows CI).
+- Markers: each marker can have a keyboard shortcut, a MIDI trigger and an OSC address that play the cue from that marker on (⌨ in the marker table; ▶ plays from there); `/cue/<number>/marker/<name or position>` always works. Command cue "Play" can start an audio or video target from one of its markers ("From marker"). Also replicated on redundancy instances.

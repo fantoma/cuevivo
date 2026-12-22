@@ -898,6 +898,11 @@ class MediaTabsMixin:
         from ..ui_markers import MarkersPanel
         mp = MarkersPanel(cue, self.show_fn)
         self.markers_panel = mp
+        from ..markers import marker_id
+        mp.play_fn = lambda m, c=cue: self.ctrl.start_at_marker(c, marker_id(m))
+        mp.key_fn = (lambda m, c=cue: self.marker_key_fn(c, m)) if self.marker_key_fn else None
+        mp.clear_key_fn = (lambda m, c=cue: self.marker_key_set_fn(c, m, "")) if self.marker_key_set_fn else None
+        mp.midi_fn = lambda cb: self.learnMidi.emit(cb)
 
         def panel_changed():
             self.show_fn().dirty = True

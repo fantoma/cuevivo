@@ -933,6 +933,8 @@ class TimelineEditor(QWidget):
                 k += 1
             name = f"M{k}"
         m = {"t": round(max(0.0, min(float(t), self.duration or float(t))), 3), "name": name}
+        from .markers import marker_id
+        marker_id(m)
         ms.append(m)
         ms.sort(key=lambda x: float(x.get("t", 0)))
         self.changed.emit()

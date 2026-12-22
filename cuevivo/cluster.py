@@ -55,7 +55,7 @@ OSC_CLIENT_TTL = 30.0           # programma OSC che non si presenta più da tant
 REPLICATED = ("go", "start_cue", "trigger", "stop_cue", "stop_all", "stop_list", "pause_cue", "pause_all",
               "resume_all", "set_playhead", "step_playhead", "playhead_to", "crossfade", "set_crossfader",
               "set_live_level", "set_live_opacity", "exit_captured_groups", "text_step", "text_goto",
-              "group_tap", "set_blind")
+              "group_tap", "set_blind", "start_at_marker")
 GUARDED = ("_tick",)             # chiamate interne: quello che fanno non va ritrasmesso
 
 

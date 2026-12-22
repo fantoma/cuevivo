@@ -29,16 +29,51 @@ class ControlTabsMixin:
                             "tutte le sue cue; «Solo la cue corrente» solo la cue del gruppo che sta suonando in quel "
                             "momento (in un Loop o in una Playlist il gruppo passa alla successiva)."))
 
+        # Play: da un marker del target (audio o video) invece che dall'inizio
+        mk_lab = QLabel(tr("Dal marker"))
+        mk = QComboBox()
+        mk.setToolTip(tr("Play del target da questo marker in poi (se suona salta lì, se è in pausa salta e "
+                         "riparte, se è fermo parte da lì)"))
+
+        def fill_markers(tg):
+            from ..markers import marker_id
+            from ..ui_markers import fmt_hms
+            mk.blockSignals(True)
+            mk.clear()
+            mk.addItem(tr("— dall'inizio —"), "")
+            ms = sorted((m for m in (getattr(tg, "markers", None) or []) if isinstance(m, dict)),
+                        key=lambda m: float(m.get("t", 0) or 0)) if tg is not None else []
+            for m in ms:
+                mk.addItem(f"{m.get('name') or 'M'} · {fmt_hms(float(m.get('t', 0) or 0))}", marker_id(m))
+            j = mk.findData(cue.target_marker or "")
+            if j < 0 and cue.target_marker:
+                mk.addItem(tr("⚠ marker non trovato"), cue.target_marker)
+                j = mk.count() - 1
+            mk.setCurrentIndex(max(0, j))
+            mk.blockSignals(False)
+
+        def mk_changed(i):
+            cue.target_marker = mk.itemData(i) or ""
+            self._emit()
+        mk.currentIndexChanged.connect(mk_changed)
+
         def sync():
             try:
                 tg = self.show_fn().resolve_target(cue.target) if cue.target else None
                 on = cue.action in SCOPE_ACTIONS and scope_applies(tg)
                 scope.setVisible(on)
                 scope_lab.setVisible(on)
+                mon = cue.action == "start" and tg is not None and tg.type in ("audio", "video")
+                mk.setVisible(mon)
+                mk_lab.setVisible(mon)
+                if mon:
+                    fill_markers(tg)
             except RuntimeError:
                 pass
         f.addRow(tr("Cue target"), self._target_combo(on_change=sync))
         f.addRow(scope_lab, scope)
+        f.addRow(mk_lab, mk)
+        self.control_marker_combo = mk                       # per le prove
         f.addRow(tr("Fade sullo stop"), self._dspin("stop_fade", 0, 600, 0.1, 2))
         act.currentIndexChanged.connect(lambda _i: QTimer.singleShot(0, sync))
         sync()

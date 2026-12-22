@@ -176,6 +176,18 @@ class RemoteMixin:
                 self.stop_list(lst)
             else:
                 self.show_list(self.show_data.lists.index(lst))
+        elif len(parts) == 4 and parts[0].lower() == "cue" and parts[2].lower() == "marker":
+            # /cue/<numero>/marker/<nome, numero d'ordine o id>: play dal marker
+            c = self.show_data.by_number(parts[1])
+            if c is None:
+                self.status(tr("OSC: cue «{0}» non trovata", parts[1]))
+                return
+            m = self.ctrl.find_marker(c, parts[3])
+            if m is None:
+                self.status(tr("Marker «{0}» non trovato nella cue «{1}»", parts[3], c.label()))
+                return
+            from ..markers import marker_id
+            ctrl.start_at_marker(c, marker_id(m))
         elif len(parts) == 3 and parts[0].lower() == "cue":
             c = self.show_data.by_number(parts[1])
             cmd = parts[2].lower()
@@ -199,6 +211,11 @@ class RemoteMixin:
                                  "scurve", False)
         else:
             hit = False
+            from ..markers import marker_id, marker_triggers
+            for c, m in marker_triggers(self.show_data):      # indirizzo OSC del marker: play da lì
+                if m.get("osc") and str(m["osc"]).rstrip("/").lower() == a:
+                    ctrl.start_at_marker(c, marker_id(m))
+                    hit = True
             for c in self.show_data.all_cues():
                 if c.osc_trigger and c.osc_trigger.rstrip("/").lower() == a:
                     ctrl.trigger(c, cascade=True)
@@ -371,6 +388,12 @@ class RemoteMixin:
         for c in self.show_data.all_cues():
             if c.type == "group" and c.group_tap_midi and spec_matches(c.group_tap_midi, spec, port):
                 self.ctrl.group_tap(c.id)
+                return
+        from ..markers import marker_id, marker_triggers
+        for c, m in marker_triggers(self.show_data):          # play dal marker
+            if m.get("midi") and spec_matches(m["midi"], spec, port):
+                self.ctrl.start_at_marker(c, marker_id(m))
+                self.status(tr("MIDI ← {0}: cue {1} dal marker «{2}»", spec, c.label(), m.get("name") or "M"))
                 return
         for c in self.show_data.all_cues():
             if c.midi and spec_matches(c.midi, spec, port):

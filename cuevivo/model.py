@@ -135,6 +135,7 @@ class Cue:
         "midi_vol": "",          # controllo MIDI continuo per il volume (es. "cc 1 7")
         "midi_op": "",           # controllo MIDI continuo per la trasparenza (es. "cc 1 8")
         "osc_trigger": "",       # indirizzo OSC aggiuntivo che avvia questa cue
+        "target_marker": "",     # cue Comando «Play»: id del marker del target da cui partire ("" = dall'inizio)
         # eventi che avviano la cue: «duck_on» il ducking riceve segnale (sopra soglia), «duck_off» smette
         # (sotto soglia); «master_lost» (istanza secondaria) il master non risponde più; «promoted» questa
         # secondaria diventa indipendente / master

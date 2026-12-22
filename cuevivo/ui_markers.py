@@ -6,7 +6,7 @@ marker» (salta su un altro marker della cue senza fermarsi). Le esegue il motor
 marker."""
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
-    QComboBox, QDoubleSpinBox, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QToolButton, QWidget,
+    QComboBox, QDialog, QDoubleSpinBox, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QToolButton, QWidget,
 )
 
 from .i18n import tr
@@ -71,6 +71,11 @@ class MarkersPanel(QWidget):
         super().__init__(parent)
         self.cue = cue
         self.show_fn = show_fn
+        # impostate da chi usa il pannello (ispettore): play dal marker, «impara» scorciatoia e MIDI
+        self.play_fn = None             # (marker) -> None
+        self.key_fn = None              # (marker) -> tasto o None (annullato)
+        self.clear_key_fn = None        # (marker) -> toglie la scorciatoia
+        self.midi_fn = None             # (callback(spec)) -> apre «Impara MIDI»
         self._sig = None
         self._rows = []
         from PySide6.QtWidgets import QVBoxLayout
@@ -176,6 +181,32 @@ class MarkersPanel(QWidget):
         th.setSpacing(2)
         th.addWidget(tm)
         th.addWidget(go)
+        play = QToolButton()
+        play.setText("▶")
+        play.setToolTip(tr("Play della cue da questo marker"))
+        play.clicked.connect(lambda: self.play_fn(m) if self.play_fn else None)
+        th.addWidget(play)
+        trig = QToolButton()
+        trig.setText("⌨")
+
+        def trig_look():
+            parts = [x for x in (m.get("hotkey"), m.get("midi") and "MIDI " + m["midi"],
+                                 m.get("osc") and "OSC " + m["osc"]) if x]
+            trig.setStyleSheet("QToolButton{color:#f2c200;font-weight:bold;}" if parts else "")
+            trig.setToolTip(tr("Scorciatoia, MIDI o OSC che fa play della cue da questo marker") +
+                            ("\n" + " · ".join(parts) if parts else ""))
+        trig_look()
+
+        def trig_edit():
+            dlg = MarkerTriggersDialog(self.cue, m, self, key_fn=self.key_fn, clear_key_fn=self.clear_key_fn,
+                                       midi_fn=self.midi_fn)
+            self._trig_dlg = dlg                     # per le prove
+            if dlg.exec():
+                self.changed.emit()
+            self._trig_dlg = None
+            trig_look()
+        trig.clicked.connect(trig_edit)
+        th.addWidget(trig)
 
         notes = QLineEdit(str(m.get("notes") or ""))
         notes.setPlaceholderText(tr("note"))
@@ -396,3 +427,73 @@ class MarkersPanel(QWidget):
                 w.addItem(tr("{0} (non trovata)", cur), cur)
                 i = w.count() - 1
         w.setCurrentIndex(max(0, i))
+
+
+class MarkerTriggersDialog(QDialog):
+    """Comandi che fanno play della cue dal marker: scorciatoia da tastiera, MIDI, indirizzo OSC. La scorciatoia
+    si imposta subito (come quella delle cue); MIDI e OSC con OK."""
+
+    def __init__(self, cue, m, parent=None, key_fn=None, clear_key_fn=None, midi_fn=None):
+        from PySide6.QtGui import QKeySequence
+        from PySide6.QtWidgets import QDialogButtonBox, QFormLayout, QVBoxLayout
+        from .markers import marker_id
+        super().__init__(parent)
+        self.m = m
+        marker_id(m)
+        self.setWindowTitle(tr("Play dal marker «{0}»", m.get("name") or "M"))
+        v = QVBoxLayout(self)
+        f = QFormLayout()
+        kr = QHBoxLayout()
+        self.key_lab = QLabel()
+        self.key_lab.setMinimumWidth(90)
+
+        def show_key():
+            k = m.get("hotkey") or ""
+            self.key_lab.setText(QKeySequence.fromString(k, QKeySequence.PortableText).toString(
+                QKeySequence.NativeText) if k else tr("— nessuna —"))
+            kx.setEnabled(bool(k))
+        kb = QPushButton(tr("Impara…"))
+        kb.setEnabled(key_fn is not None)
+        kx = QPushButton("✕")
+        kx.setFixedWidth(28)
+        kx.setToolTip(tr("Togli la scorciatoia"))
+        kb.clicked.connect(lambda: (key_fn(m), show_key()))
+        kx.clicked.connect(lambda: ((clear_key_fn or (lambda mm: mm.__setitem__("hotkey", "")))(m), show_key()))
+        kr.addWidget(self.key_lab)
+        kr.addWidget(kb)
+        kr.addWidget(kx)
+        kr.addStretch(1)
+        f.addRow(tr("Scorciatoia"), kr)
+        show_key()
+        mr = QHBoxLayout()
+        self.midi = QLineEdit(str(m.get("midi") or ""))
+        self.midi.setPlaceholderText(tr("es. note 1 60  /  cc 1 20  /  pc 1 5  (canale 0 = tutti)"))
+        mr.addWidget(self.midi)
+        mb = QPushButton(tr("Impara"))
+        mb.setEnabled(midi_fn is not None)
+        mb.clicked.connect(lambda: midi_fn(lambda spec: self.midi.setText(spec)))
+        mr.addWidget(mb)
+        f.addRow(tr("Trigger MIDI"), mr)
+        self.osc = QLineEdit(str(m.get("osc") or ""))
+        self.osc.setPlaceholderText(tr("es. /scena/2"))
+        f.addRow(tr("Trigger OSC"), self.osc)
+        v.addLayout(f)
+        num = str(cue.number or "").strip() or tr("<numero>")
+        info = QLabel(tr("Sempre valido anche l'OSC /cue/{0}/marker/{1} (nome del marker o numero d'ordine, 1 = il "
+                         "primo). Se la cue suona salta al marker, se è in pausa salta e riparte, se è ferma parte "
+                         "da lì.", num, m.get("name") or "1"))
+        info.setWordWrap(True)
+        info.setStyleSheet("color:#888;")
+        v.addWidget(info)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        v.addWidget(bb)
+
+    def accept(self):
+        self.m["midi"] = self.midi.text().strip()
+        osc = self.osc.text().strip()
+        if osc and not osc.startswith("/"):
+            osc = "/" + osc
+        self.m["osc"] = osc
+        super().accept()

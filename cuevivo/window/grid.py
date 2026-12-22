@@ -307,14 +307,52 @@ class GridMixin:
         return out
 
     def _used_keys(self, exclude=None):
-        """{tasto: (cue, campo)} delle scorciatoie già date alle cue (avvio e Tap Tempo)."""
+        """{tasto: (cue, campo)} delle scorciatoie già date alle cue (avvio e Tap Tempo) e ai marker (campo
+        «marker:<id>»: play dal marker)."""
+        from ..markers import marker_id, marker_triggers
         out = {}
         for c in self.show_data.all_cues():
             for field in ("hotkey", "group_tap_key"):
                 k = getattr(c, field, "")
                 if k and (c, field) != exclude:
                     out[k] = (c, field)
+        for c, m in marker_triggers(self.show_data):
+            k = m.get("hotkey") or ""
+            f = "marker:" + marker_id(m)
+            if k and (c, f) != exclude:
+                out[k] = (c, f)
         return out
+
+    def _clear_key(self, cue, field):
+        """Toglie la scorciatoia (passata a un'altra cue o marker)."""
+        if field.startswith("marker:"):
+            m = self.ctrl.find_marker(cue, field[7:])
+            if m is not None:
+                m["hotkey"] = ""
+        else:
+            setattr(cue, field, "")
+
+    def learn_marker_hotkey(self, cue, m):
+        """«Impara» la scorciatoia che fa play della cue dal marker m. Ritorna il tasto, o None se annullato."""
+        from ..markers import marker_id
+        from ..ui_grid import HotkeyDialog
+        field = "marker:" + marker_id(m)
+        dlg = HotkeyDialog(cue, self._reserved_keys(), self._used_keys(exclude=(cue, field)), self,
+                           current=m.get("hotkey") or "",
+                           purpose=tr("play dal marker «{0}» di ", m.get("name") or "M"))
+        if dlg.exec() != QDialog.Accepted:
+            return None
+        if dlg.steal is not None:
+            self._clear_key(*dlg.steal)
+        self.set_marker_hotkey(cue, m, dlg.key())
+        return m["hotkey"]
+
+    def set_marker_hotkey(self, cue, m, key):
+        m["hotkey"] = key or ""
+        self.show_data.dirty = True
+        self._rebuild_hotkeys(force=True)
+        self.status(tr("Scorciatoia {0} → {1} dal marker «{2}»", key, cue.label(), m.get("name") or "M") if key
+                    else tr("Scorciatoia tolta dal marker «{0}»", m.get("name") or "M"))
 
     def learn_hotkey(self, cue, field="hotkey"):
         from ..ui_grid import HotkeyDialog
@@ -326,8 +364,7 @@ class GridMixin:
             return
         k = dlg.key()
         if dlg.steal is not None:
-            sc, sf = dlg.steal
-            setattr(sc, sf, "")
+            self._clear_key(*dlg.steal)
         self.set_hotkey(cue, k, field)
 
     def set_hotkey(self, cue, key, field="hotkey"):
@@ -340,8 +377,11 @@ class GridMixin:
         self.status(tr("Scorciatoia {0} → {1}", key, cue.label()) if key else tr("Scorciatoia tolta da {0}", cue.label()))
 
     def _rebuild_hotkeys(self, force=False):
+        from ..markers import marker_id, marker_triggers
         sig = tuple((c.id, field, getattr(c, field), getattr(c, "grid_button", "")) for c in self.show_data.all_cues()
                     for field in ("hotkey", "group_tap_key") if getattr(c, field, ""))
+        sig += tuple((c.id, "marker:" + marker_id(m), m["hotkey"], "") for c, m in marker_triggers(self.show_data)
+                     if m.get("hotkey"))
         if not force and sig == getattr(self, "_hotkey_sig", None):
             return
         self._hotkey_sig = sig
@@ -366,6 +406,9 @@ class GridMixin:
             if field == "group_tap_key":
                 s.setAutoRepeat(False)          # tenere premuto non deve battere il tempo
                 s.activated.connect(lambda cid=cid: self.ctrl.group_tap(cid))
+            elif field.startswith("marker:"):     # play della cue dal marker
+                s.setAutoRepeat(False)
+                s.activated.connect(lambda cid=cid, mid=field[7:]: self._marker_fired(cid, mid))
             else:
                 c_ = self.show_data.by_id(cid)
                 if c_ is not None and getattr(c_, "grid_button", "") == "push":
@@ -374,6 +417,11 @@ class GridMixin:
                     self._push_keys[cid] = ks[0].key()
                 s.activated.connect(lambda cid=cid: self._hotkey_fired(cid))
             self._hotkey_objs[(cid, field)] = s
+
+    def _marker_fired(self, cid, mid):
+        c = self.show_data.by_id(cid)
+        if c is not None:
+            self.ctrl.start_at_marker(c, mid)
 
     def _install_push_filter(self):
         """Filtro sui tasti rilasciati: il rilascio della scorciatoia di un pushbutton ferma la cue."""

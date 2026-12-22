@@ -625,6 +625,8 @@ class MainWindow(HardwareMixin, ClusterMixin, PlaybackMixin, EditingMixin, Group
         self.inspector.learnMidi.connect(self.learn_midi)
         self.inspector.learnMidiControl.connect(lambda cb: self.learn_midi(cb, None, "control"))
         self.inspector.hotkey_fn = self.learn_hotkey
+        self.inspector.marker_key_fn = self.learn_marker_hotkey
+        self.inspector.marker_key_set_fn = self.set_marker_hotkey
         self.inspector.set_hotkey_fn = self.set_hotkey
         self.inspector.color_fn = self.grid_set_color
         self.inspector.oscSend.connect(self._send_osc_now)
