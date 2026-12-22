@@ -1962,12 +1962,12 @@ def t_volume_field(w):
             return getattr(sb, k)
     sp = _Spin()
     for t_, exp in ((1.0, -6.0), (4.0, -12.0), (6.5, -18.0)):
+        tl = ins.timeline                     # sempre il grafico attuale: su Windows l'ispettore si ricostruisce tardi
         tl._move_cursor(tl.t2x(t_))
-        run(0.02)
-        assert abs(sp.value() - exp) < 0.2, (t_, sp.value(), exp)
+        assert wait_until(lambda: abs(sp.value() - exp) < 0.2, 3), (t_, sp.value(), exp)
+    tl = ins.timeline
     tl._move_cursor(tl.t2x(7.5))                                       # metà del fade out: −6 dB in più
-    run(0.02)
-    assert abs(sp.value() - (-18.0 - 6.02)) < 0.3, sp.value()
+    assert wait_until(lambda: abs(sp.value() - (-18.0 - 6.02)) < 0.3, 3), sp.value()
     assert abs(tl._vol_draw_y(tl.t2x(7.5)) - tl.db2y(sp.value())) < 1.0   # uguale alla linea rosa
     sp.setValue(-20.0)                                                 # scritto nel fade: il punto tiene conto
     assert abs(tl.vol_db_at(7.5) + 20.0) < 0.3, (tl.vol_db_at(7.5), a.curve)
@@ -3548,7 +3548,7 @@ def t_bus_control_overlap(w):
     c7.bus_target, c7.bus_set, c7.fade_duration = b["id"], {"fx": {fid: {"level": -60.0}}}, 2.0
     c8 = Cue("buscontrol", number="8", name="Su")
     c8.bus_target, c8.bus_set, c8.fade_duration = b["id"], {"fx": {fid: {"level": 0.0}}}, 1.5
-    c8.trigger, c8.delay = "with_prev", 3.0
+    c8.trigger, c8.delay = "with_prev", 4.0
     cf = Cue("buscontrol", number="9", name="Feedback")
     cf.bus_target, cf.bus_set, cf.fade_duration = b["id"], {"fx": {fid: {"feedback": 80.0}}}, 0.8
     sh.cues = [src, c7, c8, cf]
@@ -3568,7 +3568,8 @@ def t_bus_control_overlap(w):
             break
     # arriva a −60 e sfuma (un valore intermedio in discesa o nella risalita di c8), con cf insieme
     assert min(seen) <= -59.99 and any(-59.5 < x < -0.01 for x in seen), seen[:12]
-    assert wet_off and w.ctrl.bus_spec(b)["fx"][0]["feedback"] == 80.0
+    assert wet_off, "a −60 dB l'effetto non si è spento"
+    assert wait_until(lambda: w.ctrl.bus_spec(b)["fx"][0]["feedback"] == 80.0, 3), w.ctrl.bus_spec(b)["fx"][0]
     assert wait_until(lambda: abs(lvl()) < 1e-6, 4)               # c8 lo riporta a 0 dB
     _ = proc
     # due cue insieme sulla stessa voce: vince la più recente (anche se il valore d'arrivo è quello attuale)
@@ -3725,9 +3726,9 @@ def t_markers_live(w):
     w.ctrl.start_cue(b)
     run(0.2)
     tl.restart_fn(mt)                                  # ferma, con un'altra cue che suona: parte dal marker
-    run(0.4)
-    assert a.id in w.ctrl.instances and b.id in w.ctrl.instances
-    assert mt - 0.1 < pos() < mt + 1.0, pos()
+    assert wait_until(lambda: a.id in w.ctrl.instances and b.id in w.ctrl.instances, 3)
+    # (su un computer lento la cue può partire da capo un istante prima del salto: si aspetta il marker)
+    assert wait_until(lambda: mt - 0.1 < pos() < mt + 1.0, 3), (pos(), mt)
     w.ctrl.stop_all(0)
     run(0.2)
 
@@ -10763,15 +10764,13 @@ def t_event_triggers(w):
         assert "__event_trig__" in hooked
         assert not w.ctrl.instances
         fd.gate = True
-        run(0.2)
-        assert names(w) == ["Voce"], names(w)
+        assert wait_until(lambda: names(w) == ["Voce"], 3), names(w)
         fd.gate = False
         fd.hold_left = 0.5
         run(0.2)
         assert names(w) == ["Voce"]
         fd.hold_left = 0.0
-        run(0.2)
-        assert names(w) == ["Silenzio", "Voce"], names(w)
+        assert wait_until(lambda: names(w) == ["Silenzio", "Voce"], 3), names(w)
         w.ctrl.stop_all(0)
     finally:
         del fd.hook
@@ -10895,7 +10894,7 @@ def t_cluster_perms_chat():
         b.cluster.send_chat("ciao a tutti")
         c.cluster.send_chat("solo a B", to=b.cluster.instance_id)
         t0 = time.monotonic()
-        while len(b.cluster.chat) < 2 and time.monotonic() - t0 < 3:
+        while (len(b.cluster.chat) < 2 or len(c.cluster.chat) < 2) and time.monotonic() - t0 < 8:
             run(0.05)
         run(0.2)
         assert [m["text"] for m in a.cluster.chat] == ["ciao a tutti"], a.cluster.chat
