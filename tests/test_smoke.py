@@ -1972,17 +1972,20 @@ def t_volume_field(w):
     sp.setValue(-20.0)                                                 # scritto nel fade: il punto tiene conto
     assert abs(tl.vol_db_at(7.5) + 20.0) < 0.3, (tl.vol_db_at(7.5), a.curve)
     a.curve = [[2.0, 0.0], [6.0, -12.0]]
+    tl = ins.timeline                         # sempre il grafico attuale (l'ispettore si può ricostruire)
     tl.update()
+    run(0.05)
     x4 = int(round(tl.t2x(4.0)))
     QTest.mousePress(tl, Qt.LeftButton, Qt.NoModifier, QPoint(x4, int(round(tl._vol_draw_y(x4)))))
     QTest.mouseRelease(tl, Qt.LeftButton, Qt.NoModifier, QPoint(x4, int(round(tl._vol_draw_y(x4)))))
-    run(0.02)
-    assert abs(tl.cursor_t - 4.0) < 0.05 and abs(sp.value() + 12.0) < 0.3, (tl.cursor_t, sp.value())
+    assert wait_until(lambda: abs(tl.cursor_t - 4.0) < 0.05 and abs(sp.value() + 12.0) < 0.3, 3), \
+        (tl.cursor_t, sp.value())
+    tl = ins.timeline
     x2 = int(round(tl.t2x(2.0)))
     QTest.mousePress(tl, Qt.LeftButton, Qt.NoModifier, QPoint(x2, int(round(tl.pt2y(0.0)))))
     QTest.mouseMove(tl, QPoint(x2, int(round(tl.db2y(-16.0)))))
-    run(0.02)
-    assert abs(tl.cursor_t - 2.0) < 0.05 and abs(sp.value() + 16.0) < 0.6, (tl.cursor_t, sp.value())
+    assert wait_until(lambda: abs(tl.cursor_t - 2.0) < 0.05 and abs(sp.value() + 16.0) < 0.6, 3), \
+        (tl.cursor_t, sp.value())
     QTest.mouseRelease(tl, Qt.LeftButton, Qt.NoModifier, QPoint(x2, int(round(tl.db2y(-16.0)))))
     # durante il play il campo segue la posizione in riproduzione, poi torna al cursore
     a.curve = [[0.0, 0.0], [8.0, -24.0]]
@@ -10186,24 +10189,30 @@ def t_play_range(w):
                   "stop_unit": "s"}, pr
     assert play_range_file_times(a, 8.0, sh.settings) == (2.5, 4.0)
     assert play_range_file_times(b, 8.0, sh.settings) == (None, None)          # niente timeline
+    t0 = time.monotonic()
     w.ctrl.start_cue(a)
     run(0.15)
-    assert 2.4 < pos() < 3.0, pos()                             # posizione nel file: IN 1 s + 1,5 s
+    el = time.monotonic() - t0                                  # (su un computer lento passa più tempo)
+    assert 2.4 < pos() < 2.6 + el, (pos(), el)                  # posizione nel file: IN 1 s + 1,5 s
     assert wait_until(lambda: a.id not in w.ctrl.instances, 4), pos()        # fermata a 3 s dall'IN (4 s)
     # Stop dentro un loop: il loop resta, la cue si ferma al punto di Stop
     a.loop, a.loop_start, a.loop_end = True, 2.0, 5.0
     cb_s.setChecked(False)
+    t0 = time.monotonic()
     w.ctrl.start_cue(a)
     run(0.15)
-    assert 0.9 <= pos() < 1.6, pos()                             # Start spento: dall'IN
+    el = time.monotonic() - t0
+    assert 0.9 <= pos() < 1.1 + el, (pos(), el)                 # Start spento: dall'IN
     assert wait_until(lambda: a.id not in w.ctrl.instances, 5), pos()
     a.loop = False
     # «Ricomincia da qui» (e il play dai marker) vincono su Start
     cb_s.setChecked(True)
     cb_e.setChecked(False)
+    t0 = time.monotonic()
     w.ctrl.restart_from(a, 4.0)                                 # 4 s della cue = 5 s del file
     run(0.15)
-    assert 4.9 < pos() < 5.5, pos()
+    el = time.monotonic() - t0
+    assert 4.9 < pos() < 5.1 + el, (pos(), el)
     w.ctrl.stop_all(0)
     run(0.2)
     # finestra staccata: la sua riga è allineata
