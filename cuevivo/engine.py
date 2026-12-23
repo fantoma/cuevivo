@@ -9,7 +9,7 @@ from PySide6.QtGui import QImage
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 
 from .audio_engine import Voice, build_gains
-from .media import SR, Envelope, curve_arrays, curve_gain, curve_value, in_gain_arrays
+from .media import SR, Envelope, curve_arrays, curve_gain, curve_value, fmt_time, in_gain_arrays
 from . import keyframes as kf
 from .model import db_to_lin
 from .remote import osc_send
@@ -4079,6 +4079,7 @@ class Controller(QObject):
                     inst.finish()
                     inst = None
                 if inst is not None:
+                    self._play_range_start(cue, inst)
                     self.cueStarted.emit(cue.id)
                     if cue.is_visual() and self.visual_started:
                         self.visual_started()
@@ -4092,6 +4093,52 @@ class Controller(QObject):
             self._depth = prev_depth
         self.changed.emit()
         return inst if (inst is not None and not inst.done) else None
+
+    # ---------------------------------------------------- Start at / Stop at (finestra delle cue attive)
+    def _play_range_times(self, cue):
+        from .markers import play_range_file_times
+        dur = self.loader.duration(cue.file) if cue.file else 0.0
+        return play_range_file_times(cue, dur, self.show.settings)
+
+    def _play_range_start(self, cue, inst):
+        """Start at attivo: la cue audio/video parte dal punto scelto (relativo a IN/OUT) invece che dall'IN.
+        Prima di tutte le altre opzioni; «Ricomincia da qui» e il play da un marker poi la spostano dove chiedono."""
+        if cue.type not in ("audio", "video"):
+            return
+        st, _sp = self._play_range_times(cue)
+        if st is None or st <= max(0.0, float(cue.start or 0)) + 1e-3:
+            return
+        from .markers import cue_axis, file_to_cue_times
+        ax = cue_axis(cue, self.loader.duration(cue.file))
+        ts = file_to_cue_times(ax, st) if ax is not None else []
+        if ts and hasattr(inst, "seek_to"):
+            inst.seek_to(ts[0])
+
+    def _play_range_tick(self):
+        """Stop at attivo: la cue audio/video si ferma quando la riproduzione arriva al punto scelto (anche
+        dentro un loop: il loop resta, la cue si ferma lì)."""
+        from .markers import play_range
+        if not play_range(self.show.settings)["stop_on"]:
+            return
+        for inst in list(self.instances.values()):
+            cue = inst.cue
+            if inst.done or cue.type not in ("audio", "video") or getattr(inst, "_closing", False) \
+                    or getattr(inst, "user_stopped", False):
+                continue
+            _st, sp = self._play_range_times(cue)
+            if sp is None:
+                continue
+            try:
+                ft = float(inst.position())             # posizione nel file (audio e video)
+            except Exception:  # noqa: BLE001
+                ft = None
+            last = getattr(inst, "_range_last_ft", None)
+            inst._range_last_ft = ft
+            if ft is None or last is None:
+                continue
+            if last < sp <= ft:
+                inst.stop(0.03)                       # al punto di Stop (sfumata cortissima, senza click)
+                self.message.emit(tr("Stop at: {0} fermata a {1}", cue.label(), fmt_time(sp)))
 
     def _start_subtitles(self, cue, depth=0):
         """Una cue audio/video è partita: partono anche le cue SRT agganciate a lei con «parte con la cue»
@@ -4463,6 +4510,7 @@ class Controller(QObject):
                 inst.finish()
             if inst.cue.is_visual():
                 visual = True
+        self._play_range_tick()
         self._xf_tick()
         self._tempo_tick()
         if visual or self.comp.layers:

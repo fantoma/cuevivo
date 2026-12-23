@@ -66,6 +66,46 @@ def marker_triggers(show):
     return out
 
 
+PLAY_RANGE_DEFAULT = {"start_on": False, "start": 0.0, "start_unit": "s",
+                      "stop_on": False, "stop": -10.0, "stop_unit": "s"}
+
+
+def play_range(settings):
+    """Start at / Stop at per tutte le cue (finestra delle cue attive), con i valori di serie per i campi che
+    mancano. unit «s» = secondi, «%» = percentuale del tratto IN–OUT; un valore negativo conta dalla fine."""
+    pr = dict(PLAY_RANGE_DEFAULT)
+    pr.update({k: v for k, v in (settings.get("play_range") or {}).items() if k in PLAY_RANGE_DEFAULT})
+    return pr
+
+
+def play_range_point(value, unit, length):
+    """Secondi dall'IN del punto Start/Stop: positivo dall'IN, negativo dall'OUT; in % del tratto IN–OUT."""
+    v = float(value or 0)
+    off = length * v / 100.0 if unit == "%" else v
+    if v < 0:
+        off = length + off
+    return max(0.0, min(length, off))
+
+
+def play_range_file_times(cue, duration, settings):
+    """(tempo del file di Start o None, tempo del file di Stop o None) per una cue audio/video, relativi a IN e
+    OUT; None se l'opzione è spenta o la cue non ha una timeline."""
+    pr = play_range(settings)
+    if cue.type not in ("audio", "video") or not (pr["start_on"] or pr["stop_on"]):
+        return None, None
+    dur = float(duration or 0)
+    if dur <= 0:
+        return None, None
+    a = max(0.0, float(cue.start or 0))
+    b = min(dur, float(cue.end) if cue.end and cue.end > 0 else dur)
+    if b <= a:
+        return None, None
+    L = b - a
+    st = a + play_range_point(pr["start"], pr["start_unit"], L) if pr["start_on"] else None
+    sp = a + play_range_point(pr["stop"], pr["stop_unit"], L) if pr["stop_on"] else None
+    return st, sp
+
+
 def cue_axis(cue, duration):
     """duration = durata del file (audio/video), ignorata per le immagini."""
     if cue.type in ("audio", "video"):

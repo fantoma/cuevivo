@@ -121,6 +121,8 @@ class FilesMixin:
         self.ctrl.set_show(show)
         self.comp.blank, self.comp.frozen = False, None     # un altro show: uscita né nera né bloccata
         self.show_data = show
+        if hasattr(self, "sync_play_range_bars"):
+            self.sync_play_range_bars()                     # Start at / Stop at dello show
         self.model.set_show(show)
         self.inspector.set_cue(None)
         self._apply_settings(old=old)

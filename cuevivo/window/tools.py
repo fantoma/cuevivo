@@ -29,6 +29,7 @@ class _ActiveWindow(QWidget):
         v = QVBoxLayout(self)
         v.setContentsMargins(4, 4, 4, 4)
         v.addLayout(mw._active_header(floating=True))
+        v.addWidget(mw._play_range_bar())
         self.panel = ActivePanel(mw.ctrl)
         mw._wire_active(self.panel)
         sa = QScrollArea()
@@ -108,6 +109,38 @@ class ToolsMixin:
         row.addWidget(det)
         return row
 
+    def _play_range_bar(self):
+        """Riga Start at / Stop at (per tutte le cue audio e video): una nel pannello e una nella finestra
+        staccata, sempre allineate."""
+        from ..ui_playrange import PlayRangeBar
+        bar = PlayRangeBar(self.show_data.settings)
+        bar.changed.connect(self.set_play_range)
+        if not hasattr(self, "_range_bars"):
+            self._range_bars = []
+        self._range_bars.append(bar)
+        bar.destroyed.connect(lambda *_a, b=bar: self._range_bars.remove(b) if b in self._range_bars else None)
+        return bar
+
+    def set_play_range(self, values):
+        """Start at / Stop at per tutte le cue (salvati con lo show): valgono dalla prossima partenza (Start) e
+        subito per le cue che suonano (Stop)."""
+        old = self.show_data.settings.get("play_range") or {}
+        if old == values:
+            return
+        self.show_data.settings["play_range"] = dict(values)
+        self.show_data.dirty = True
+        self.sync_play_range_bars()
+        on = [tr("Start at") if values.get("start_on") else "", tr("Stop at") if values.get("stop_on") else ""]
+        on = " + ".join(x for x in on if x)
+        self.status(tr("{0} attivo per tutte le cue audio e video", on) if on else tr("Start at / Stop at spenti"))
+
+    def sync_play_range_bars(self):
+        for b in list(getattr(self, "_range_bars", [])):
+            try:
+                b.load(self.show_data.settings)
+            except RuntimeError:
+                self._range_bars.remove(b)
+
     def set_active_view(self, scale_index=None, hide_groups=None, only_media=None):
         if scale_index is not None:
             self.qs.setValue("active_scale", int(scale_index))
@@ -166,7 +199,14 @@ class ToolsMixin:
         self.active = ActivePanel(self.ctrl)
         self._wire_active(self.active)
         sa = QScrollArea()
-        sa.setWidget(self.active)
+        # Start at / Stop at in cima all'area che scorre: non alza l'altezza minima della finestra (1366×768)
+        cont = QWidget()
+        cv = QVBoxLayout(cont)
+        cv.setContentsMargins(0, 0, 0, 0)
+        cv.setSpacing(2)
+        cv.addWidget(self._play_range_bar())
+        cv.addWidget(self.active, 1)
+        sa.setWidget(cont)
         sa.setWidgetResizable(True)
         v.addWidget(sa, 1)
         layout.addWidget(self.active_dock, 2)

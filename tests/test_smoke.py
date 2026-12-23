@@ -10152,6 +10152,86 @@ def t_marker_triggers(w):
     stop()
 
 
+
+def t_play_range(w):
+    """Cue attive › Start at / Stop at per tutte le cue audio e video: relativi a IN e OUT, negativi dalla fine,
+    in tempo o in %, accesi e spenti; Stop anche dentro un loop; «Ricomincia da qui» vince su Start; la riga
+    della finestra staccata resta allineata; salvati con lo show."""
+    from cuevivo.markers import play_range_point, play_range_file_times
+    from cuevivo.ui_playrange import parse_range_time
+    assert play_range_point(4, "s", 16) == 4 and play_range_point(-4, "s", 16) == 12
+    assert play_range_point(25, "%", 16) == 4 and play_range_point(-25, "%", 16) == 12
+    assert play_range_point(99, "s", 16) == 16 and play_range_point(-99, "s", 16) == 0
+    assert parse_range_time("−1:02.5") == -62.5 and parse_range_time("1:00:00") == 3600
+    sh = Show()
+    sh.settings["output_fullscreen"] = False
+    a = Cue("audio", number="1", name="Brano", file=tone("prange.wav", sec=8))
+    a.start, a.end = 1.0, 7.0                                   # tratto IN–OUT di 6 s
+    b = Cue("text", number="2", name="Testo")
+    sh.cues = [a, b]
+    w._set_show(sh)
+    assert wait_until(lambda: w.loader.duration(a.file) > 7.9, 5)
+    pos = lambda: w.ctrl.instances[a.id].position() if a.id in w.ctrl.instances else -1.0
+    bar = w._range_bars[0]
+    cb_s, sp_s, un_s = bar.parts["start"]
+    cb_e, sp_e, un_e = bar.parts["stop"]
+    # Start at 25 % (1,5 s dopo l'IN), Stop at −3 s (a 3 s dall'OUT: 3 s dopo l'IN)
+    un_s.setCurrentIndex(un_s.findData("%"))
+    sp_s.setValue(25.0)
+    sp_e.setValue(-3.0)
+    cb_s.setChecked(True)
+    cb_e.setChecked(True)
+    pr = sh.settings["play_range"]
+    assert pr == {"start_on": True, "start": 25.0, "start_unit": "%", "stop_on": True, "stop": -3.0,
+                  "stop_unit": "s"}, pr
+    assert play_range_file_times(a, 8.0, sh.settings) == (2.5, 4.0)
+    assert play_range_file_times(b, 8.0, sh.settings) == (None, None)          # niente timeline
+    w.ctrl.start_cue(a)
+    run(0.15)
+    assert 2.4 < pos() < 3.0, pos()                             # posizione nel file: IN 1 s + 1,5 s
+    assert wait_until(lambda: a.id not in w.ctrl.instances, 4), pos()        # fermata a 3 s dall'IN (4 s)
+    # Stop dentro un loop: il loop resta, la cue si ferma al punto di Stop
+    a.loop, a.loop_start, a.loop_end = True, 2.0, 5.0
+    cb_s.setChecked(False)
+    w.ctrl.start_cue(a)
+    run(0.15)
+    assert 0.9 <= pos() < 1.6, pos()                             # Start spento: dall'IN
+    assert wait_until(lambda: a.id not in w.ctrl.instances, 5), pos()
+    a.loop = False
+    # «Ricomincia da qui» (e il play dai marker) vincono su Start
+    cb_s.setChecked(True)
+    cb_e.setChecked(False)
+    w.ctrl.restart_from(a, 4.0)                                 # 4 s della cue = 5 s del file
+    run(0.15)
+    assert 4.9 < pos() < 5.5, pos()
+    w.ctrl.stop_all(0)
+    run(0.2)
+    # finestra staccata: la sua riga è allineata
+    w.float_active()
+    run(0.2)
+    assert len(w._range_bars) == 2
+    b2 = w._range_bars[1]
+    assert b2.parts["start"][0].isChecked() and b2.parts["start"][2].currentData() == "%"
+    b2.parts["start"][0].setChecked(False)
+    assert not cb_s.isChecked() and not sh.settings["play_range"]["start_on"]
+    w.dock_active()
+    run(0.2)
+    # salvati con lo show; un altro show li riporta ai suoi
+    sh.settings["play_range"]["stop_on"] = True
+    p = os.path.join(TMP, "prange.cuestage")
+    sh.save(p)
+    w._set_show(Show())
+    run(0.1)
+    assert not w._range_bars[0].parts["stop"][0].isChecked()
+    from cuevivo.model import Show as _S
+    w._set_show(_S.load(p))
+    run(0.1)
+    assert w._range_bars[0].parts["stop"][0].isChecked() and w._range_bars[0].parts["stop"][1].value() == -3.0
+    w._set_show(Show())
+    run(0.1)
+    assert not any(cb.isChecked() for cb, _s, _u in w._range_bars[0].parts.values())
+
+
 def make_pdf(name, n=4):
     """PDF di prova: n pagine A4 orizzontali, ognuna di un colore diverso con il suo numero."""
     from PySide6.QtCore import QMarginsF, QRectF
@@ -11243,6 +11323,7 @@ if __name__ == "__main__":
     check("Normalizza col gain d'ingresso e invito a rifarla", lambda: t_normalize_in_gain(w))
     check("Segnale di prova nelle impostazioni audio", lambda: t_test_signal(w))
     check("Play da un marker: scorciatoia, MIDI, OSC, pulsante e cue Comando", lambda: t_marker_triggers(w))
+    check("Cue attive: Start at / Stop at per tutte le cue", lambda: t_play_range(w))
     check("Video senza traccia audio: scorre (precaricato e no)", lambda: t_video_no_audio(w))
     check("Normalizza: LUFS delle cue, correzione relativa del volume, misuratore in tempo reale", lambda: t_normalize(w))
     check("durante il play: ispettore fermo sulla cue scelta, marker creati e spostati, «Ricomincia da qui»", lambda: t_markers_live(w))

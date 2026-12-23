@@ -595,6 +595,15 @@ audio, video, images, PDF and texts**. **⧉** detaches the panel into a **separ
 monitor); closing that window, or the “dock” link left in its place, puts it back. Size, filters, window position
 and detached state are remembered on this computer.
 
+**Start at / Stop at** (at the top of the Active cues, in the panel and in the detached window): a start and an
+end point for **all audio and video cues**, each with its own on/off box, as a **time** (shown as on the timeline,
+`mm:ss.d`, `h:mm:ss.d` beyond one hour; seconds can be typed too) or a **percentage** of the IN–OUT stretch. They
+are relative to IN and OUT: a positive value counts from IN, a **negative** one from OUT (−30 = 30 s before OUT,
+−10 % = at 90 %). When on they override the other options: every audio/video cue that starts (GO, triggers,
+groups…) starts from the Start point, and every playing cue stops at the Stop point — also inside a loop (the loop
+stays, the cue stops there). “Restart from here” and playing from a marker still go where they ask. The row turns
+yellow while one of them is on, so it is not forgotten during the show; the values are saved with the show.
+
 Programs connected via OSC — such as **Script Follower** — can show the active cues in their own interface and
 stop or pause them: they subscribe with `/cuestage/client/active/subscribe` and receive the state as JSON
 (protocol in [OSC_CLIENTS.md](OSC_CLIENTS.md)).
